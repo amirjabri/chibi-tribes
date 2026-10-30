@@ -1,0 +1,6 @@
+# Core runtime (NumPy fallback harness, HSO, filter, CBF, server).
+numpy>=1.26
+
+# Optional: install PyTorch to turn URPHarness into a trainable nn.Module.
+# The application detects it automatically at import time.
+# torch>=2.2

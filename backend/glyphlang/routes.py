@@ -20,6 +20,7 @@ from .dag import (
     BUILTIN_DAGS,
     GlyphDAG,
     dag_summary,
+    expand_node,
     get_dag,
     run_dag_trace,
     validate_dag,
@@ -493,6 +494,35 @@ def dag_detail(key: str) -> dict:
         "source": "builtin" if key in BUILTIN_DAGS else "user",
         "dag": dag.model_dump(mode="json"),
         "summary": dag_summary(dag, _preset),
+    }
+
+
+@router.get("/dags/{key}/nodes/{node_id}")
+def dag_node_detail(key: str, node_id: str) -> dict:
+    """One node expanded to a full triad, with its overrides applied.
+
+    This is what the canvas asks for when the user drills into a node: the
+    expansion (and therefore the override validation) happens here, so the client
+    never assembles a triad of its own.
+    """
+    dag = _dag(key)
+    node = next((item for item in dag.nodes if item.id == node_id), None)
+    if node is None:
+        raise HTTPException(
+            status_code=404, detail="node %r is not in graph %r" % (node_id, key)
+        )
+    triad = expand_node(node, _preset)
+    overridden = {
+        vessel: sorted((node.override or {}).get(vessel, {}) or {})
+        for vessel in TRIAD_KEYS
+    }
+    return {
+        "ok": True,
+        "key": key,
+        "node": node.model_dump(mode="json"),
+        "triad": triad.model_dump(mode="json"),
+        "physics": evaluate_triad_physics(triad),
+        "overridden": overridden,
     }
 
 

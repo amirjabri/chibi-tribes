@@ -375,7 +375,11 @@ class GraphCanvasTests(unittest.TestCase):
             "function fitWorld(",
             "function zoomAt(",
             "function setDag(",
+            "function setDagIssues(",
             "function drawDagWorld(",
+            "function nodeAt(",
+            "overridden",
+            "1.2 + 3.4 * weight",
             "camera.scale",
         ):
             self.assertIn(needle, source)
@@ -391,6 +395,11 @@ class GraphCanvasTests(unittest.TestCase):
             "/api/glyph/dags/trace",
             "Engine.setDag(",
             "Engine.fitWorld(",
+            "Engine.setDagIssues(",
+            "function openNode(",
+            "function setNodeOverride(",
+            'data-node-id',
+            '"dblclick"',
         ):
             self.assertIn(needle, script)
         html = (STUDIO / "index.html").read_text()
@@ -411,6 +420,70 @@ class GraphCanvasTests(unittest.TestCase):
         self.assertEqual(routes.FRAME_BUDGET_MACRO_MS, 12.0)
         body = self.client.get("/api/glyph/selftest-report").json()
         self.assertEqual(body["macro_budget_ms"], 12.0)
+
+    def test_node_override_round_trips_through_save_and_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"URP_PRESET_DIR": tmp}):
+                spec = BUILTIN_DAGS[BUILTIN].model_dump(mode="json")
+                spec["key"] = "override_graph"
+                target_node = spec["nodes"][1]
+                target_node["override"] = {
+                    "A": {"crown": "iso_lock", "stock": 0.9},
+                    "B": {"affect": "calm"},
+                }
+                created = self.client.post("/api/glyph/dags", json=spec)
+                self.assertEqual(created.status_code, 201, created.text)
+
+                detail = self.client.get("/api/glyph/dags/override_graph").json()
+                stored = next(
+                    node for node in detail["dag"]["nodes"] if node["id"] == target_node["id"]
+                )
+                self.assertEqual(stored["override"]["A"]["crown"], "iso_lock")
+                self.assertAlmostEqual(stored["override"]["A"]["stock"], 0.9, places=6)
+
+                node = self.client.get(
+                    "/api/glyph/dags/override_graph/nodes/%s" % target_node["id"]
+                ).json()
+                self.assertEqual(node["triad"]["holons"]["A"]["crown"], "iso_lock")
+                self.assertEqual(node["triad"]["holons"]["B"]["affect"], "calm")
+                self.assertAlmostEqual(node["triad"]["holons"]["A"]["stock"], 0.9, places=6)
+                self.assertEqual(node["overridden"]["A"], ["crown", "stock"])
+                self.assertEqual(node["overridden"]["M"], [])
+
+    def test_node_endpoint_refuses_unknown_node(self):
+        self.assertEqual(
+            self.client.get("/api/glyph/dags/%s/nodes/ghost" % BUILTIN).status_code, 404
+        )
+
+    def test_invalid_override_is_refused_by_the_graph_validator(self):
+        spec = BUILTIN_DAGS[BUILTIN].model_dump(mode="json")
+        spec["key"] = "bad_override"
+        spec["nodes"][0]["override"] = {"A": {"crown": "not_a_glyph"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"URP_PRESET_DIR": tmp}):
+                response = self.client.post("/api/glyph/dags", json=spec)
+        self.assertEqual(response.status_code, 422)
+        self.assertTrue(
+            any("not_a_glyph" in str(issue) for issue in response.json()["detail"])
+            or "node" in str(response.json()["detail"])
+        )
+
+    def test_override_changes_a_node_score_and_its_barrier(self):
+        base = self.client.get(
+            "/api/glyph/dags/%s/nodes/agri_branch" % BUILTIN
+        ).json()
+        spec = BUILTIN_DAGS[BUILTIN].model_dump(mode="json")
+        spec["key"] = "override_scores"
+        for node in spec["nodes"]:
+            if node["id"] == "agri_branch":
+                node["override"] = {"A": {"crown": "iso_lock", "affect": "inspired"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"URP_PRESET_DIR": tmp}):
+                self.client.post("/api/glyph/dags", json=spec)
+                boosted = self.client.get(
+                    "/api/glyph/dags/%s/nodes/agri_branch" % spec["key"]
+                ).json()
+        self.assertGreater(boosted["physics"]["cbf_hx"], base["physics"]["cbf_hx"])
 
 
 if __name__ == "__main__":

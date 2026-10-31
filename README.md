@@ -24,7 +24,7 @@ own tests; it is not described here.
 
 | | |
 |---|---|
-| Tests | **207**, stdlib `unittest`, no pytest required |
+| Tests | **211**, stdlib `unittest`, no pytest required |
 | Presets | **4** authored scenarios, **39 holons** each (3 → 9 → 27 lattice) |
 | Barrier | `h ≥ 0` gate with safety target `h ≥ 0.05`, evaluated per step |
 | Conservation | `Σstock` invariant; only `form_6` may create, and must declare it |
@@ -78,8 +78,11 @@ camera zooms `0.25×`…`16×` at the cursor, drags to pan, and `0` fits the gra
 ![The graph view: four nodes, split and merge pipes, master h_dag](docs/shots/graph-macro.png)
 
 A plan is accepted only when every branch and the merge sink clear `h >= 0.05`
-simultaneously; one starved branch rejects the whole network. See
-[tutorial 08](docs/tutorials/08-compose-a-dag.md).
+simultaneously; one starved branch rejects the whole network. Each node can carry
+**per-node slot overrides** (marked with a dotted accent on the card), pipes
+thicken with their coupling weight and their particles speed up with the
+delivered flow, and double-clicking a node drills into its server-expanded triad.
+See [tutorial 08](docs/tutorials/08-compose-a-dag.md).
 
 ## The silent demo
 
@@ -301,7 +304,7 @@ cybernetic_harness/
 │   ├── studio/{index.html,studio.js,engine.js,studio.css}   # v2 studio
 │   └── index.html, app.js, selftest.*                        # v1 dashboards
 ├── experiments/ablate.py    # the table above, reproducible
-├── tests/                   # 207 stdlib unittest cases
+├── tests/                   # 211 stdlib unittest cases
 ├── .github/workflows/tests.yml
 ├── requirements.txt
 └── LICENSE                  # MIT
@@ -322,7 +325,7 @@ cybernetic_harness/
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -v      # 207 tests
+python -m unittest discover -s tests -v      # 211 tests
 python -m experiments.ablate                 # deterministic arm needs no key
 ```
 

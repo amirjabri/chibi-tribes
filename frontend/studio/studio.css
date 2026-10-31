@@ -226,6 +226,21 @@ button.ghost { background: transparent; }
 #dag-edges .slot-edit {
   grid-template-columns: 64px 1fr auto;
 }
+.dag-node { grid-template-columns: 64px 1fr auto auto; }
+.dag-override {
+  grid-template-columns: 14px repeat(4, auto) 66px;
+  margin-left: 10px;
+  background: rgba(105, 210, 255, 0.05);
+}
+.dag-override input {
+  width: 62px;
+  padding: 3px 5px;
+  font: 11px var(--mono);
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  background: rgba(8, 6, 15, 0.6);
+  color: var(--ink);
+}
 #dag-status { margin: 0; min-height: 16px; }
 
 .canvas-wrap, .stage canvas {

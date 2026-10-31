@@ -406,6 +406,7 @@ const Engine = (function () {
   const CAMERA_MAX = 16;
   let dagWorld = null;
   let dagTrace = null;
+  let dagIssues = [];
 
   function setCamera(scale, panX, panY) {
     camera.scale = Math.max(CAMERA_MIN, Math.min(CAMERA_MAX, Number(scale) || 1));
@@ -478,9 +479,11 @@ const Engine = (function () {
     Object.keys(columns).forEach(function (key) {
       const column = columns[key];
       column.forEach(function (node, index) {
+        const override = node.override || {};
         placed[node.id] = {
           id: node.id,
           preset: node.preset,
+          overridden: Object.keys(override).length > 0,
           x: Number(key) * 460,
           y: (index - (column.length - 1) / 2) * 320,
         };
@@ -503,6 +506,16 @@ const Engine = (function () {
     };
   }
 
+  function setDagIssues(issues) {
+    dagIssues = Array.isArray(issues) ? issues.slice() : [];
+  }
+
+  function dagNodeIssues(nodeId) {
+    return dagIssues.some(function (issue) {
+      return String(issue).indexOf(nodeId) !== -1;
+    });
+  }
+
   function setDag(dag, frame) {
     dagWorld = dag ? layoutDag(dag) : null;
     dagTrace = frame || null;
@@ -516,10 +529,24 @@ const Engine = (function () {
   function clearDag() {
     dagWorld = null;
     dagTrace = null;
+    dagIssues = [];
   }
 
   function dagActive() {
     return Boolean(dagWorld && dagWorld.nodes.length);
+  }
+
+  function nodeAt(screenX, screenY) {
+    if (!dagActive()) return null;
+    const worldX = (screenX - camera.panX) / camera.scale;
+    const worldY = (screenY - camera.panY) / camera.scale;
+    for (let i = 0; i < dagWorld.nodes.length; i += 1) {
+      const node = dagWorld.nodes[i];
+      if (Math.abs(worldX - node.x) <= 150 && Math.abs(worldY - node.y) <= 100) {
+        return node.id;
+      }
+    }
+    return null;
   }
 
   function dagBounds() {
@@ -576,11 +603,15 @@ const Engine = (function () {
     const halfH = 100;
     const telemetry = dagNodeTelemetry(node.id);
     const safe = telemetry ? Boolean(telemetry.safe) : false;
+    // A branch named in the trace issues pulses instead of sitting still.
+    const flagged = dagNodeIssues(node.id);
+    const pulse = 0.45 + 0.55 * Math.abs(Math.sin(state.t * 3.2));
     target.save();
     target.translate(node.x, node.y);
     target.fillStyle = "rgba(18,13,29,0.92)";
     target.strokeStyle = safe ? "#2dd4bf" : "#f43f5e";
     target.lineWidth = 2.5;
+    if (flagged) target.globalAlpha = pulse;
     target.beginPath();
     if (target.roundRect) {
       target.roundRect(-halfW, -halfH, halfW * 2, halfH * 2, 24);
@@ -589,6 +620,24 @@ const Engine = (function () {
     }
     target.fill();
     target.stroke();
+    target.globalAlpha = 1;
+
+    if (node.overridden) {
+      // Custom slot override: a dotted inner accent, and no extra text.
+      target.save();
+      target.strokeStyle = "rgba(105,210,255,0.7)";
+      target.setLineDash([5, 5]);
+      target.lineWidth = 1.5;
+      target.beginPath();
+      if (target.roundRect) {
+        target.roundRect(-halfW + 8, -halfH + 8, halfW * 2 - 16, halfH * 2 - 16, 18);
+      } else {
+        target.rect(-halfW + 8, -halfH + 8, halfW * 2 - 16, halfH * 2 - 16);
+      }
+      target.stroke();
+      target.setLineDash([]);
+      target.restore();
+    }
 
     ["A", "M", "B"].forEach(function (key, index) {
       const cx = (index - 1) * 88;
@@ -625,6 +674,22 @@ const Engine = (function () {
       );
     });
 
+    const operator = telemetry && telemetry.operator ? telemetry.operator : null;
+    const wazn = operator ? (window.__waznParts || {})[operator.key] : null;
+    if (wazn && wazn.pictogram) {
+      sprite(target, wazn.pictogram, halfW - 26, -halfH + 24, 22);
+    }
+
+    const norms = telemetry && telemetry.block_norms ? telemetry.block_norms : null;
+    if (norms) {
+      Object.keys(norms).forEach(function (key, index) {
+        const value = Math.max(0, Math.min(1, Number(norms[key]) || 0));
+        const height = 4 + value * 22;
+        target.fillStyle = "rgba(105,210,255,0.5)";
+        target.fillRect(-halfW + 16 + index * 10, halfH - 20 - height, 6, height);
+      });
+    }
+
     text(
       target,
       node.id,
@@ -650,32 +715,44 @@ const Engine = (function () {
     const from = { x: edge.src.x + 150, y: edge.src.y };
     const to = { x: edge.dst.x - 150, y: edge.dst.y };
     const dx = Math.max(70, Math.abs(to.x - from.x) * 0.45);
-    const blocked =
+    const flow =
       dagTrace && dagTrace.flows
-        ? dagTrace.flows.some(function (flow) {
-            return flow.edge === edge.id && flow.blocked;
-          })
-        : false;
+        ? dagTrace.flows.filter(function (item) { return item.edge === edge.id; })[0]
+        : null;
+    const blocked = Boolean(flow && flow.blocked);
+    const weight = Math.max(0.05, Math.min(1, Number(edge.weight) || 0.5));
+    const load = flow ? Math.max(0, Math.min(1, (Number(flow.moved) || 0) / 0.05)) : 0;
+    // Thickness is the coupling weight; particle speed is the delivered flow.
+    const width = 1.2 + 3.4 * weight;
 
     target.save();
     target.strokeStyle = blocked
-      ? "rgba(148,163,184,0.45)"
+      ? "rgba(148,163,184,0.4)"
       : edge.form === "form_8" || edge.form === "form_3"
       ? "rgba(244,63,94,0.5)"
       : "rgba(45,212,191,0.55)";
-    target.lineWidth = 3;
+    target.lineWidth = width + 5;
+    target.globalAlpha = 0.16;
+    target.beginPath();
+    target.moveTo(from.x, from.y);
+    target.bezierCurveTo(from.x + dx, from.y, to.x - dx, to.y, to.x, to.y);
+    target.stroke();
+    target.globalAlpha = 1;
+    target.lineWidth = width;
     target.beginPath();
     target.moveTo(from.x, from.y);
     target.bezierCurveTo(from.x + dx, from.y, to.x - dx, to.y, to.x, to.y);
     target.stroke();
 
     if (!blocked) {
+      const speed = 0.18 + 0.8 * load;
+      const radius = 2.4 + 2.2 * weight;
       for (let i = 0; i < 4; i += 1) {
-        const u = (state.t * 0.35 + i / 4) % 1;
+        const u = (state.t * speed + i / 4) % 1;
         const point = bezierPoint(from, to, dx, u);
         target.beginPath();
-        target.arc(point.x, point.y, 3.2, 0, TAU);
-        target.fillStyle = "rgba(226,232,240,0.7)";
+        target.arc(point.x, point.y, radius, 0, TAU);
+        target.fillStyle = "rgba(226,232,240,0.75)";
         target.fill();
       }
     }
@@ -882,9 +959,11 @@ const Engine = (function () {
     fitWorld: fitWorld,
     setDag: setDag,
     setDagFrame: setDagFrame,
+    setDagIssues: setDagIssues,
     clearDag: clearDag,
     dagActive: dagActive,
     dagBounds: dagBounds,
+    nodeAt: nodeAt,
     buildAtlas: buildAtlas,
     layout: layout,
     frame: frame,

@@ -189,6 +189,14 @@
     return getJSON("/api/glyph/dags/" + encodeURIComponent(key))
       .then(function (detail) {
         app.dag = detail.dag;
+        // Adopt the loaded graph as the draft so its nodes and overrides are
+        // immediately editable rather than only visible on the canvas.
+        app.dagDraft = {
+          key: detail.dag.key,
+          title: detail.dag.title,
+          nodes: JSON.parse(JSON.stringify(detail.dag.nodes || [])),
+          edges: JSON.parse(JSON.stringify(detail.dag.edges || [])),
+        };
         return getJSON("/api/glyph/dags/trace", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -199,6 +207,7 @@
         app.dagTrace = payload.trace;
         applyDagFrame(payload.trace.frames.length - 1);
         Engine.setDag(app.dag, (payload.trace.frames || []).slice(-1)[0]);
+        Engine.setDagIssues((payload.trace && payload.trace.issues) || []);
         fitDag();
         renderDagStatus(payload);
         renderDagDraft();
@@ -206,6 +215,36 @@
       })
       .catch(function (error) {
         renderWarnings(["graph: " + error.message]);
+        return null;
+      });
+  }
+
+  function openNode(nodeId) {
+    if (!app.dag) return Promise.resolve(null);
+    var graphKey = app.dag.key;
+    return getJSON(
+      "/api/glyph/dags/" + encodeURIComponent(graphKey) + "/nodes/" + encodeURIComponent(nodeId)
+    )
+      .then(function (detail) {
+        // Drill into the node: the server expanded the preset with its overrides.
+        Engine.clearDag();
+        Engine.setPreset({ triad: detail.triad });
+        Engine.setStepPhysics(null);
+        app.dag = null;
+        app.dagTrace = null;
+        app.physics = detail.physics;
+        app.nodeView = { graph: graphKey, node: nodeId };
+        updateChrome(detail.physics, null);
+        renderCrumbs();
+        setDagStatus(
+          "node " + nodeId + " \u00b7 h " + Number(detail.physics.cbf_hx).toFixed(3),
+          Boolean(detail.physics.safe)
+        );
+        syncUrl();
+        return detail;
+      })
+      .catch(function (error) {
+        renderWarnings(["node: " + error.message]);
         return null;
       });
   }
@@ -624,6 +663,12 @@
           try { canvas.releasePointerCapture(event.pointerId); } catch (error) { /* ignore */ }
         }
         syncDagHud();
+      });
+      canvas.addEventListener("dblclick", function (event) {
+        if (!Engine.dagActive()) return;
+        var rect = canvas.getBoundingClientRect();
+        var nodeId = Engine.nodeAt(event.clientX - rect.left, event.clientY - rect.top);
+        if (nodeId) openNode(nodeId);
       });
     }
     document.addEventListener("keydown", function (event) {
@@ -1154,24 +1199,9 @@
     var nodeHost = $("dag-nodes");
     if (nodeHost) {
       nodeHost.innerHTML = draft.nodes.length
-        ? draft.nodes
-            .map(function (node) {
-              return (
-                '<div class="slot-edit"><b>' + node.id + "</b><span>" + node.preset +
-                '</span><button type="button" class="chip" data-drop-node="' + node.id +
-                '">drop</button></div>'
-              );
-            })
-            .join("")
+        ? draft.nodes.map(nodeRowHtml).join("")
         : '<p class="dim">no nodes yet</p>';
-      Array.prototype.forEach.call(
-        nodeHost.querySelectorAll("[data-drop-node]"),
-        function (button) {
-          button.addEventListener("click", function () {
-            dropDagNode(button.dataset.dropNode);
-          });
-        }
-      );
+      bindNodeRows(nodeHost);
     }
     var edgeHost = $("dag-edges");
     if (edgeHost) {
@@ -1188,6 +1218,113 @@
         : '<p class="dim">no pipes yet</p>';
     }
     syncDagSelects();
+  }
+
+  function nodeRowHtml(node) {
+    var editing = app.dagEditing === node.id;
+    var custom = node.override && Object.keys(node.override).length;
+    return (
+      '<div class="slot-edit dag-node">' +
+      "<b>" + node.id + "</b>" +
+      "<span>" + node.preset + (custom ? ' <em class="chip">custom</em>' : "") + "</span>" +
+      '<button type="button" class="chip" data-edit-node="' + node.id + '">' +
+      (editing ? "close" : "edit") + "</button>" +
+      '<button type="button" class="chip" data-drop-node="' + node.id + '">drop</button>' +
+      "</div>" +
+      (editing ? nodeEditorHtml(node) : "")
+    );
+  }
+
+  function nodeEditorHtml(node) {
+    var slots = ["crown", "wall", "affect", "base"];
+    var vocab = (app.grammar && app.grammar.radicals) || {};
+    return ["A", "B"]
+      .map(function (vessel) {
+        var override = (node.override || {})[vessel] || {};
+        var selects = slots.map(function (slot) {
+          var options = ['<option value="">\u2014 preset \u2014</option>'];
+          (vocab[slot] || []).forEach(function (glyph) {
+            var chosen = override[slot] === glyph.key ? " selected" : "";
+            options.push(
+              '<option value="' + glyph.key + '"' + chosen + ">" +
+              glyph.pictogram + " " + glyph.key + "</option>"
+            );
+          });
+          return (
+            '<select data-node-id="' + node.id + '" data-vessel="' + vessel +
+            '" data-slot="' + slot + '">' + options.join("") + "</select>"
+          );
+        });
+        return (
+          '<div class="slot-edit dag-override"><b>' + vessel + "</b>" + selects.join("") +
+          '<input type="number" min="0.05" max="0.98" step="0.01" placeholder="stock" value="' +
+          (override.stock != null ? override.stock : "") + '" data-node-stock="' + node.id +
+          '" data-vessel="' + vessel + '" /></div>'
+        );
+      })
+      .join("");
+  }
+
+  function nodeOverride(nodeId) {
+    var draft = dagDraft();
+    for (var i = 0; i < draft.nodes.length; i += 1) {
+      if (draft.nodes[i].id === nodeId) return draft.nodes[i];
+    }
+    return null;
+  }
+
+  function setNodeOverride(nodeId, vessel, slot, glyphKey) {
+    var node = nodeOverride(nodeId);
+    if (!node) return;
+    node.override = node.override || {};
+    node.override[vessel] = node.override[vessel] || {};
+    if (glyphKey) node.override[vessel][slot] = glyphKey;
+    else delete node.override[vessel][slot];
+    if (!Object.keys(node.override[vessel]).length) delete node.override[vessel];
+    if (!Object.keys(node.override).length) delete node.override;
+    renderDagDraft();
+  }
+
+  function setNodeStock(nodeId, vessel, value) {
+    var node = nodeOverride(nodeId);
+    if (!node) return;
+    node.override = node.override || {};
+    node.override[vessel] = node.override[vessel] || {};
+    if (value === "") delete node.override[vessel].stock;
+    else node.override[vessel].stock = Number(value);
+    if (!Object.keys(node.override[vessel]).length) delete node.override[vessel];
+    if (!Object.keys(node.override).length) delete node.override;
+    renderDagDraft();
+  }
+
+  function bindNodeRows(host) {
+    Array.prototype.forEach.call(host.querySelectorAll("[data-edit-node]"), function (button) {
+      button.addEventListener("click", function () {
+        app.dagEditing =
+          app.dagEditing === button.dataset.editNode ? null : button.dataset.editNode;
+        renderDagDraft();
+      });
+    });
+    Array.prototype.forEach.call(host.querySelectorAll("[data-drop-node]"), function (button) {
+      button.addEventListener("click", function () {
+        dropDagNode(button.dataset.dropNode);
+      });
+    });
+    Array.prototype.forEach.call(host.querySelectorAll("select[data-node-id]"), function (select) {
+      select.addEventListener("change", function () {
+        setNodeOverride(
+          select.dataset.nodeId,
+          select.dataset.vessel,
+          select.dataset.slot,
+          select.value
+        );
+      });
+    });
+    Array.prototype.forEach.call(host.querySelectorAll("[data-node-stock]"), function (input) {
+      input.addEventListener("change", function () {
+        setNodeStock(input.dataset.nodeStock, input.dataset.vessel, input.value);
+      });
+    });
   }
 
   function dropDagNode(id) {

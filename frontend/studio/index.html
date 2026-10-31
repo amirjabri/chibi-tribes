@@ -50,14 +50,34 @@
 
       <div class="head inline"><h2>3 &middot; Slots</h2></div>
       <div id="slot-panel" class="slots"></div>
+
+      <div class="head inline"><h2>8 &middot; Compose</h2></div>
+      <div id="compose" class="compose">
+        <label class="lbl" for="compose-key">Key</label>
+        <input id="compose-key" type="text" placeholder="my_motif" spellcheck="false" />
+        <label class="lbl" for="compose-title">Title</label>
+        <input id="compose-title" type="text" placeholder="My motif" />
+        <div id="compose-slots" class="slots"></div>
+        <div class="row">
+          <button id="btn-fork" class="ghost" type="button">Fork</button>
+          <button id="btn-save" class="primary" type="button">Save</button>
+          <button id="btn-export" class="ghost" type="button">Export</button>
+          <button id="btn-delete" class="ghost" type="button">Delete</button>
+        </div>
+        <label class="lbl" for="compose-import">Import JSON</label>
+        <input id="compose-import" type="file" accept="application/json" />
+        <p id="compose-status" class="mono small dim">&mdash;</p>
+      </div>
     </div>
   </section>
 
   <section class="panel stage" aria-label="Fractal canvas">
     <div class="head">
       <h2>4 &middot; Fractal holon canvas</h2>
-      <span class="mono small dim" id="hud-hint">drag a fluid level &middot; click a pipe to cycle the operator</span>
+      <span id="crumbs" class="crumbs mono small"></span>
+      <span class="mono small dim" id="hud-hint">wheel to zoom &middot; click a vessel at 16&times; to descend</span>
       <div class="zoom" role="group" aria-label="Canvas zoom level">
+        <button id="btn-up" class="zoom-btn" type="button" aria-label="Ascend one level" disabled>&#8593;</button>
         <button type="button" class="zoom-btn is-on" data-zoom="1" aria-pressed="true">1&times;</button>
         <button type="button" class="zoom-btn" data-zoom="4" aria-pressed="false">4&times;</button>
         <button type="button" class="zoom-btn" data-zoom="16" aria-pressed="false">16&times;</button>

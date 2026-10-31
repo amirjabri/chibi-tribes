@@ -158,6 +158,59 @@ button.ghost { background: transparent; }
   background: rgba(245, 185, 66, 0.16);
 }
 
+/* Breadcrumbs: the path down the 3 -> 9 -> 27 holon lattice. */
+.crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.crumb {
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  background: transparent;
+  color: var(--dim);
+  font: 11px var(--mono);
+  cursor: pointer;
+}
+.crumb:hover { color: var(--ink); border-color: var(--cyan); }
+.crumb-sep { color: var(--dim); font-size: 11px; }
+#btn-up { min-width: 26px; }
+#btn-up:disabled { opacity: 0.35; cursor: default; }
+
+/* Compose panel: author a motif from the fixed 24-glyph alphabet. */
+.compose { display: grid; gap: 6px; }
+.compose input[type="text"] {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--edge);
+  background: rgba(8, 6, 15, 0.6);
+  color: var(--ink);
+  font: 12.5px var(--mono);
+}
+.slot-edit {
+  display: grid;
+  grid-template-columns: 12px repeat(4, auto) auto 62px;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: rgba(8, 6, 15, 0.4);
+}
+.slot-edit select {
+  width: auto;
+  max-width: 88px;
+  padding: 3px 5px;
+  font: 11px var(--mono);
+}
+.slot-edit input[data-stock] {
+  width: 62px;
+  padding: 3px 5px;
+  font: 11px var(--mono);
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  background: rgba(8, 6, 15, 0.6);
+  color: var(--ink);
+}
+#compose-status { margin: 2px 0 0; min-height: 16px; }
+
 .canvas-wrap, .stage canvas {
   display: block;
   width: 100%;

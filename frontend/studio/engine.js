@@ -30,6 +30,9 @@ const Engine = (function () {
   //: Per-step telemetry from a trace; takes precedence over the preset physics
   //: so the barrier on screen follows the chain instead of standing still.
   let stepPhysics = null;
+  //: Trail of triads we have drilled into, newest last.  This is what makes the
+  //: lattice navigable: zoom is traversal, not just scale.
+  const ancestors = [];
 
   const state = {
     triad: null,
@@ -115,6 +118,51 @@ const Engine = (function () {
 
   function getSuppression() {
     return { attempts: attempts, suppressed: suppressed, leaked: leaked, muted: muted };
+  }
+
+  function canDescend(key) {
+    return Boolean(
+      state.triad && state.triad.holons[key] && state.triad.holons[key].children
+    );
+  }
+
+  function descend(key) {
+    if (!canDescend(key)) return false;
+    const child = state.triad.holons[key].children;
+    ancestors.push({
+      triad: state.triad,
+      stocks: { A: state.stocks.A, M: state.stocks.M, B: state.stocks.B },
+      focus: key,
+    });
+    state.triad = child;
+    state.stocks = {
+      A: child.holons.A.stock,
+      M: child.holons.M.stock,
+      B: child.holons.B.stock,
+    };
+    state.trace = null;
+    state.stepIndex = -1;
+    stepPhysics = null;
+    bumpLabels();
+    return true;
+  }
+
+  function ascend() {
+    const previous = ancestors.pop();
+    if (!previous) return false;
+    state.triad = previous.triad;
+    state.stocks = previous.stocks;
+    stepPhysics = null;
+    bumpLabels();
+    return true;
+  }
+
+  function depth() {
+    return ancestors.length;
+  }
+
+  function focusPath() {
+    return ancestors.map(function (entry) { return entry.focus; });
   }
 
   function resetSuppression() {
@@ -426,6 +474,7 @@ const Engine = (function () {
     },
     setPreset: function (payload) {
       state.triad = payload.triad;
+      ancestors.length = 0;
       state.trace = null;
       state.stepIndex = -1;
       state.stocks = {
@@ -478,6 +527,12 @@ const Engine = (function () {
     resetSuppression: resetSuppression,
     setZoom: setZoom,
     getZoom: getZoom,
+    // Lattice traversal: zoom is semantic, not only a scale factor.
+    canDescend: canDescend,
+    descend: descend,
+    ascend: ascend,
+    depth: depth,
+    focusPath: focusPath,
     buildAtlas: buildAtlas,
     layout: layout,
     frame: frame,

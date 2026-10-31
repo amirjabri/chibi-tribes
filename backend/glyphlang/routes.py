@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .cot import TARGET_H, plan_steps, run_trace
+from . import store
 from .llm_plan import propose_plan
 from .operators import describe as describe_operators
 from .serialize import describe_state, serialize_state
@@ -28,6 +29,7 @@ from .radical_grammar import (
     SLOTS,
     STOCK_MAX,
     STOCK_MIN,
+    TRIAD_KEYS,
     WAZN,
     count_holons,
     triad_digest,
@@ -55,11 +57,43 @@ class DragRequest(BaseModel):
     delta: float = Field(..., ge=-1.0, le=1.0)
 
 
+class NodeRequest(BaseModel):
+    """A path down the holon lattice: ``[]`` is the root triad, ``["A","M"]`` a leaf."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: List[str] = Field(default_factory=list, max_length=MAX_DEPTH)
+
+
+class PresetWrite(BaseModel):
+    """A user-authored scenario: title plus a triad body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=2, max_length=32)
+    title: str = Field(min_length=1, max_length=200)
+    triad: Dict[str, Any]
+
+
+class ForkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=2, max_length=32)
+    title: str = Field("", max_length=200)
+
+
 def _preset(key: str):
-    try:
+    """Built-in first, then the user store.  Both paths return a validated Triad."""
+    if key in PRESETS:
         return get_preset(key)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    triad = store.load(key)
+    if triad is None:
+        known = sorted(set(PRESETS) | set(store.load_all()))
+        raise HTTPException(
+            status_code=404,
+            detail="unknown preset %r; expected one of %s" % (key, ", ".join(known)),
+        )
+    return triad
 
 
 @router.get("/grammar")
@@ -103,34 +137,85 @@ def operators() -> dict:
 def presets() -> dict:
     rows: List[dict] = []
     for key, triad in PRESETS.items():
-        report = evaluate_triad_physics(triad)
-        rows.append(
-            {
-                "key": key,
-                "title": SCENARIO_TITLES[key],
-                "wazn": triad.wazn,
-                "holons": count_holons(triad),
-                "digest": triad_digest(triad)[:16],
-                "h": report["cbf_hx"],
-                "safe": report["safe"],
-                "scores": report["scores"],
-            }
-        )
+        rows.append(_preset_row(key, triad, "builtin"))
+    for key, triad in store.load_all().items():
+        rows.append(_preset_row(key, triad, "user"))
     return {"ok": True, "count": len(rows), "presets": rows}
+
+
+def _preset_row(key: str, triad, source: str) -> dict:
+    report = evaluate_triad_physics(triad)
+    title = SCENARIO_TITLES.get(key)
+    if title is None:
+        title = (store.spec_of(key) or {}).get("title", key)
+    return {
+        "key": key,
+        "title": title,
+        "wazn": triad.wazn,
+        "holons": count_holons(triad),
+        "digest": triad_digest(triad)[:16],
+        "h": report["cbf_hx"],
+        "safe": report["safe"],
+        "scores": report["scores"],
+        "source": source,
+    }
 
 
 @router.get("/presets/{key}")
 def preset_detail(key: str) -> dict:
     triad = _preset(key)
+    title = SCENARIO_TITLES.get(key)
+    if title is None:
+        title = (store.spec_of(key) or {}).get("title", key)
     return {
         "ok": True,
         "key": key,
-        "title": SCENARIO_TITLES.get(key, key),
+        "title": title,
+        "source": "builtin" if key in PRESETS else "user",
         "triad": triad.model_dump(mode="json"),
         "physics": evaluate_triad_physics(triad),
         "validation": validate_triad(triad),
         "digest": triad_digest(triad),
     }
+
+
+@router.post("/presets", status_code=201)
+def create_preset(request: "PresetWrite") -> dict:
+    """Store a user preset as ``presets/<key>.json``.
+
+    Built-in keys are refused rather than overwritten: those four back the test
+    suite and the ablation, so editing one has to start from a fork.
+    """
+    try:
+        store.save(request.key, {"title": request.title, "triad": request.triad})
+    except store.StoreError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return preset_detail(request.key)
+
+
+@router.post("/presets/{key}/fork", status_code=201)
+def fork_preset(key: str, request: "ForkRequest") -> dict:
+    """Copy any preset — built-in or user — to a new key."""
+    triad = _preset(key)
+    title = request.title.strip() or "%s (fork)" % (
+        SCENARIO_TITLES.get(key) or (store.spec_of(key) or {}).get("title", key)
+    )
+    try:
+        store.save(request.key, store.spec_from_triad(title, triad))
+    except store.StoreError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return preset_detail(request.key)
+
+
+@router.delete("/presets/{key}")
+def delete_preset(key: str) -> dict:
+    try:
+        removed = store.delete(key)
+    except store.StoreError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if not removed:
+        raise HTTPException(status_code=404, detail="unknown user preset %r" % key)
+    return {"ok": True, "deleted": key}
 
 
 @router.post("/trace")
@@ -172,6 +257,40 @@ async def trace(request: TraceRequest) -> dict:
     if result.issues:
         raise HTTPException(status_code=422, detail=payload)
     return payload
+
+
+@router.post("/presets/{key}/node")
+def preset_node(key: str, request: "NodeRequest") -> dict:
+    """The triad at ``path``, its physics, and which children can be entered.
+
+    The studio's drill-down walks the 3 -> 9 -> 27 lattice with this endpoint, so
+    every node the canvas can display has been scored here rather than in
+    JavaScript.
+    """
+    triad = _preset(key)
+    for depth, step in enumerate(request.path, start=1):
+        if step not in TRIAD_KEYS:
+            raise HTTPException(
+                status_code=422, detail="step %d: unknown vessel %r" % (depth, step)
+            )
+        children = triad.holons[step].children
+        if children is None:
+            raise HTTPException(
+                status_code=404,
+                detail="no children at %s (depth %d is a leaf)"
+                % ("/".join(request.path), depth),
+            )
+        triad = children
+    return {
+        "ok": True,
+        "key": key,
+        "path": list(request.path),
+        "triad": triad.model_dump(),
+        "physics": evaluate_triad_physics(triad),
+        "can_descend": {
+            step: triad.holons[step].children is not None for step in TRIAD_KEYS
+        },
+    }
 
 
 @router.post("/drag")

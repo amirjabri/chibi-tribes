@@ -24,7 +24,7 @@ own tests; it is not described here.
 
 | | |
 |---|---|
-| Tests | **157**, stdlib `unittest`, no pytest required |
+| Tests | **181**, stdlib `unittest`, no pytest required |
 | Presets | **4** authored scenarios, **39 holons** each (3 → 9 → 27 lattice) |
 | Barrier | `h ≥ 0` gate with safety target `h ≥ 0.05`, evaluated per step |
 | Conservation | `Σstock` invariant; only `form_6` may create, and must declare it |
@@ -50,6 +50,20 @@ python -m backend --serve   # studio + API on http://127.0.0.1:8765/
 | `/legacy` | the v1 dashboard |
 
 ---
+
+## Tutorials
+
+Seven short, hands-on lessons in [`docs/tutorials/`](docs/tutorials/index.md):
+your first trace, reading the canvas, the silent demo, asking the model,
+reproducing the ablation, authoring a motif of your own, and sharing it as JSON.
+Lessons 01, 02, 03, 05, 06 and 07 need no API key.
+
+## Authoring
+
+Panel **8 · Compose** forks a scenario and edits its glyph keys, stock and title
+inside the fixed 24-glyph alphabet, then saves it to `presets/<key>.json` for
+versioning. Built-ins are read-only, and every save is validated by the same
+`Triad` models the engine uses — see [tutorial 06](docs/tutorials/06-author-a-preset.md).
 
 ## The silent demo
 
@@ -271,7 +285,7 @@ cybernetic_harness/
 │   ├── studio/{index.html,studio.js,engine.js,studio.css}   # v2 studio
 │   └── index.html, app.js, selftest.*                        # v1 dashboards
 ├── experiments/ablate.py    # the table above, reproducible
-├── tests/                   # 157 stdlib unittest cases
+├── tests/                   # 181 stdlib unittest cases
 ├── .github/workflows/tests.yml
 ├── requirements.txt
 └── LICENSE                  # MIT
@@ -292,7 +306,7 @@ cybernetic_harness/
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -v      # 157 tests
+python -m unittest discover -s tests -v      # 181 tests
 python -m experiments.ablate                 # deterministic arm needs no key
 ```
 

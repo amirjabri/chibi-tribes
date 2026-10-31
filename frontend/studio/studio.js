@@ -9,6 +9,11 @@
 
   var $ = function (id) { return document.getElementById(id); };
 
+  //: Captured before anything can rewrite the address bar; ``loadPreset`` syncs
+  //: the URL on every load, so re-reading ``location.search`` later would lose
+  //: the deep link we are trying to apply.
+  var INITIAL_PARAMS = new URLSearchParams(window.location.search);
+
   var app = {
     preset: "neighborhood",
     physics: null,
@@ -66,8 +71,12 @@
         });
         bindCanvas();
         bindZoom();
+        bindZoomInput();
         bindDemo();
-        return loadPreset();
+        bindCompose();
+        return loadPreset().then(function () {
+          return applyUrlState();
+        });
       })
       .then(function () {
         requestAnimationFrame(loop);
@@ -95,12 +104,16 @@
       .then(function (payload) {
         Engine.setPreset(payload);
         Engine.setStepPhysics(null);
+        app.payload = payload;
         app.physics = payload.physics;
         app.trace = null;
         app.step = -1;
         $("preset-title").textContent = payload.title;
         buildAtlas(payload.triad);
         renderSlots(payload.triad, payload.physics);
+        renderCompose();
+        renderCrumbs();
+        syncUrl();
         $("step-list").innerHTML = "";
         $("plan-source").textContent = "idle";
         $("plan-source").className = "pill idle mono";
@@ -296,7 +309,15 @@
       Engine.setDrag(null);
     });
     canvas.addEventListener("click", function (event) {
-      if (pick(event)) cycleOperator();
+      var key = pick(event);
+      if (!key) return;
+      // At 16x a click descends into the vessel's child triad; below that it
+      // keeps its old meaning (cycle the conduit operator).
+      if (Engine.getZoom() >= 16 && Engine.canDescend(key)) {
+        enterVessel(key);
+        return;
+      }
+      cycleOperator();
     });
   }
 
@@ -307,25 +328,176 @@
 
   function syncZoomUi() {
     var level = Engine.getZoom();
-    Array.prototype.forEach.call(document.querySelectorAll(".zoom-btn"), function (btn) {
-      var on = Number(btn.dataset.zoom) === level;
-      btn.classList.toggle("is-on", on);
-      btn.setAttribute("aria-pressed", on ? "true" : "false");
-    });
+    Array.prototype.forEach.call(
+      document.querySelectorAll(".zoom-btn[data-zoom]"),
+      function (btn) {
+        var on = Number(btn.dataset.zoom) === level;
+        btn.classList.toggle("is-on", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      }
+    );
   }
 
   function setZoom(level) {
     Engine.setZoom(level);
     syncZoomUi();
+    syncUrl();
   }
 
   function bindZoom() {
-    Array.prototype.forEach.call(document.querySelectorAll(".zoom-btn"), function (btn) {
-      btn.addEventListener("click", function () {
-        setZoom(Number(btn.dataset.zoom));
+    Array.prototype.forEach.call(
+      document.querySelectorAll(".zoom-btn[data-zoom]"),
+      function (btn) {
+        btn.addEventListener("click", function () {
+          setZoom(Number(btn.dataset.zoom));
+        });
+      }
+    );
+    var up = $("btn-up");
+    if (up) {
+      up.addEventListener("click", function () { leaveVessel(); });
+    }
+    syncZoomUi();
+  }
+
+  /* -- fractal drill-down ------------------------------------------------
+     The lattice is 3 -> 9 -> 27 holons deep.  Raising the zoom level only
+     decorates the root; descending swaps the engine's triad for a vessel's
+     child triad, so the same renderer draws the deeper structure.  Physics for
+     the node comes from the server: the client never scores a triad. */
+
+  function nodeRequest(path) {
+    return getJSON(
+      "/api/glyph/presets/" + encodeURIComponent(app.preset) + "/node",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: path }),
+      }
+    );
+  }
+
+  function renderCrumbs() {
+    var host = $("crumbs");
+    if (!host) return;
+    var path = Engine.focusPath();
+    var html = ['<button type="button" class="crumb" data-depth="0">root</button>'];
+    path.forEach(function (key, index) {
+      html.push('<span class="crumb-sep">&rsaquo;</span>');
+      html.push(
+        '<button type="button" class="crumb" data-depth="' + (index + 1) + '">' + key + "</button>"
+      );
+    });
+    host.innerHTML = html.join("");
+    Array.prototype.forEach.call(host.querySelectorAll(".crumb"), function (chip) {
+      chip.addEventListener("click", function () {
+        leaveVessel(Number(chip.dataset.depth));
       });
     });
-    syncZoomUi();
+    var up = $("btn-up");
+    if (up) up.disabled = !path.length;
+  }
+
+  function applyNode(payload) {
+    app.physics = payload.physics;
+    Engine.setStepPhysics(null);
+    updateChrome(payload.physics, null);
+    return payload;
+  }
+
+  function enterVessel(key) {
+    if (!Engine.descend(key)) return Promise.resolve(null);
+    app.trace = null;
+    app.step = -1;
+    $("step-list").innerHTML = "";
+    renderCrumbs();
+    syncUrl();
+    return nodeRequest(Engine.focusPath())
+      .then(applyNode)
+      .catch(function (error) {
+        renderWarnings([String(error.message)]);
+        return null;
+      });
+  }
+
+  function leaveVessel(toDepth) {
+    var target = typeof toDepth === "number" ? toDepth : Engine.depth() - 1;
+    while (Engine.depth() > target) {
+      if (!Engine.ascend()) break;
+    }
+    renderCrumbs();
+    syncUrl();
+    return nodeRequest(Engine.focusPath())
+      .then(applyNode)
+      .catch(function () { return null; });
+  }
+
+  function syncUrl() {
+    if (app.suppressUrl || demoActive()) return;
+    if (!window.history || !window.history.replaceState) return;
+    var params = new URLSearchParams(window.location.search);
+    var zoom = Engine.getZoom();
+    if (zoom === 1) params.delete("z");
+    else params.set("z", String(zoom));
+    var path = Engine.focusPath();
+    if (path.length) params.set("focus", path.join("."));
+    else params.delete("focus");
+    var query = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + (query ? "?" + query : "")
+    );
+  }
+
+  function applyUrlState() {
+    var params = INITIAL_PARAMS;
+    var zoom = Number(params.get("z") || 1);
+    app.suppressUrl = true;
+    if (zoom === 4 || zoom === 16) setZoom(zoom);
+    var chain = Promise.resolve(null);
+    (params.get("focus") || "")
+      .split(".")
+      .filter(Boolean)
+      .forEach(function (key) {
+        chain = chain.then(function () { return enterVessel(key); });
+      });
+    return chain.then(function (result) {
+      app.suppressUrl = false;
+      syncUrl();
+      return result;
+    });
+  }
+
+  function stepZoom(direction) {
+    var ladder = [1, 4, 16];
+    var index = ladder.indexOf(Engine.getZoom());
+    if (index < 0) index = 0;
+    index = Math.max(0, Math.min(ladder.length - 1, index + direction));
+    setZoom(ladder[index]);
+  }
+
+  function bindZoomInput() {
+    var canvas = $("stage-canvas");
+    if (canvas) {
+      canvas.addEventListener("wheel", function (event) {
+        event.preventDefault();
+        stepZoom(event.deltaY < 0 ? 1 : -1);
+      }, { passive: false });
+    }
+    document.addEventListener("keydown", function (event) {
+      if (demoActive()) return;
+      if (event.key === "+" || event.key === "=") stepZoom(1);
+      else if (event.key === "-" || event.key === "_") stepZoom(-1);
+      else if (event.key === "Enter") {
+        if (Engine.state.hover) enterVessel(Engine.state.hover);
+      } else if (event.key === "Backspace") {
+        event.preventDefault();
+        leaveVessel();
+      } else if (event.key === "Escape") {
+        leaveVessel(0);
+      }
+    });
   }
 
   /* -- silent demo -------------------------------------------------------
@@ -592,6 +764,174 @@
     $("pill-text").className = "pill " + (app.muted ? "bad" : "ok");
   }
 
+  /* -- compose ------------------------------------------------------------
+     Authoring stays inside the fixed alphabet: you pick glyph keys, stock and a
+     title, and the server validates the result through the same Triad models the
+     built-ins use.  Built-ins are read-only, so editing one starts with Fork. */
+
+  function setComposeStatus(text, ok) {
+    var node = $("compose-status");
+    if (!node) return;
+    node.textContent = text;
+    node.className = "mono small " + (ok ? "ok-text" : "bad-text");
+  }
+
+  function currentTriad() {
+    return app.payload && app.payload.triad ? app.payload.triad : null;
+  }
+
+  function renderCompose() {
+    var host = $("compose-slots");
+    if (!host) return;
+    var triad = currentTriad();
+    if (!triad) {
+      host.innerHTML = "";
+      return;
+    }
+    var vocab = (app.grammar && app.grammar.radicals) || {};
+    var slots = (app.grammar && app.grammar.slots) || ["crown", "wall", "affect", "base"];
+    var rows = [];
+    ["A", "M", "B"].forEach(function (vessel) {
+      var holon = triad.holons[vessel];
+      var cells = slots.map(function (slot) {
+        var options = (vocab[slot] || []).map(function (glyph) {
+          var chosen = glyph.key === holon[slot] ? " selected" : "";
+          return '<option value="' + glyph.key + '"' + chosen + ">" + glyph.pictogram + "</option>";
+        });
+        return (
+          '<select data-vessel="' + vessel + '" data-slot="' + slot + '" title="' + slot + '">' +
+          options.join("") +
+          "</select>"
+        );
+      });
+      rows.push(
+        '<div class="slot-edit mono small"><b>' + vessel + "</b>" + cells.join("") +
+          '<input data-stock="' + vessel + '" type="number" min="0.05" max="0.98" ' +
+          'step="0.01" value="' + Number(holon.stock).toFixed(2) + '" title="stock" /></div>'
+      );
+    });
+    host.innerHTML = rows.join("");
+    if ($("compose-key") && !$("compose-key").value) {
+      $("compose-key").value = app.preset + "_copy";
+    }
+    if ($("compose-title") && !$("compose-title").value) {
+      $("compose-title").value = (app.payload.title || app.preset) + " (motif)";
+    }
+  }
+
+  function composeSpec() {
+    var triad = currentTriad();
+    if (!triad) return null;
+    var spec = JSON.parse(JSON.stringify(triad));
+    Array.prototype.forEach.call(
+      document.querySelectorAll("#compose-slots select"),
+      function (sel) {
+        spec.holons[sel.dataset.vessel][sel.dataset.slot] = sel.value;
+      }
+    );
+    Array.prototype.forEach.call(
+      document.querySelectorAll("#compose-slots input[data-stock]"),
+      function (input) {
+        spec.holons[input.dataset.stock].stock = Number(input.value);
+      }
+    );
+    return {
+      title: ($("compose-title").value || "").trim() || "Custom motif",
+      triad: spec,
+    };
+  }
+
+  function refreshPresetList() {
+    return getJSON("/api/glyph/presets").then(function (payload) {
+      var select = $("preset");
+      select.innerHTML = payload.presets
+        .map(function (row) {
+          var label = row.title + (row.source === "user" ? "  (custom)" : "");
+          return '<option value="' + row.key + '">' + label + "</option>";
+        })
+        .join("");
+      select.value = app.preset;
+      return payload;
+    });
+  }
+
+  function bindCompose() {
+    if (!$("compose")) return;
+
+    $("btn-fork").addEventListener("click", function () {
+      var key = ($("compose-key").value || "").trim();
+      if (!key) return setComposeStatus("key required", false);
+      postJSON("/api/glyph/presets/" + encodeURIComponent(app.preset) + "/fork", { key: key })
+        .then(function () { app.preset = key; return refreshPresetList(); })
+        .then(function () { return loadPreset(); })
+        .then(function () { setComposeStatus("forked to " + app.preset, true); })
+        .catch(function (error) { setComposeStatus("fork failed: " + error.message, false); });
+    });
+
+    $("btn-save").addEventListener("click", function () {
+      var spec = composeSpec();
+      var key = ($("compose-key").value || "").trim();
+      if (!spec || !key) return setComposeStatus("key and triad required", false);
+      postJSON("/api/glyph/presets", { key: key, title: spec.title, triad: spec.triad })
+        .then(function () { app.preset = key; return refreshPresetList(); })
+        .then(function () { return loadPreset(); })
+        .then(function () { setComposeStatus("saved presets/" + key + ".json", true); })
+        .catch(function (error) { setComposeStatus("rejected: " + error.message, false); });
+    });
+
+    $("btn-delete").addEventListener("click", function () {
+      var key = ($("compose-key").value || "").trim();
+      if (!key) return setComposeStatus("key required", false);
+      fetch("/api/glyph/presets/" + encodeURIComponent(key), { method: "DELETE" })
+        .then(function (response) { return response.json(); })
+        .then(function (body) {
+          setComposeStatus(body.ok ? "deleted " + key : "not deleted", Boolean(body.ok));
+          if (!body.ok) return null;
+          app.preset = "neighborhood";
+          return refreshPresetList().then(loadPreset);
+        })
+        .catch(function (error) { setComposeStatus("delete failed: " + error.message, false); });
+    });
+
+    $("btn-export").addEventListener("click", function () {
+      var spec = composeSpec();
+      if (!spec) return;
+      var blob = new Blob([JSON.stringify(spec, null, 2)], { type: "application/json" });
+      var link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = (($("compose-key").value || "preset").trim() + ".json").replace(/\//g, "_");
+      link.click();
+      URL.revokeObjectURL(link.href);
+      setComposeStatus("exported " + link.download, true);
+    });
+
+    $("compose-import").addEventListener("change", function (event) {
+      var file = event.target.files && event.target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var body;
+        try {
+          body = JSON.parse(String(reader.result));
+        } catch (error) {
+          setComposeStatus("import: not JSON", false);
+          return;
+        }
+        var spec = body.spec || body;
+        var key = body.key || ($("compose-key").value || "").trim();
+        if (!key || !spec || !spec.triad) {
+          setComposeStatus("import: needs key and triad", false);
+          return;
+        }
+        postJSON("/api/glyph/presets", { key: key, title: spec.title, triad: spec.triad })
+          .then(function () { app.preset = key; return refreshPresetList(); })
+          .then(function () { return loadPreset(); })
+          .then(function () { setComposeStatus("imported " + key, true); })
+          .catch(function (error) { setComposeStatus("import rejected: " + error.message, false); });
+      };
+      reader.readAsText(file);
+    });
+  }
   window.URPStudio = app;
   app.runSelftest = runSelftest;
   document.addEventListener("DOMContentLoaded", function () {

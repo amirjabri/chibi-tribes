@@ -497,5 +497,114 @@ class SilentDemoTests(unittest.TestCase):
             self.assertEqual(step["cbf_hx"], step["h"])
 
 
+class LatticeTests(unittest.TestCase):
+    """Drill-down: the 3 -> 9 -> 27 lattice, scored on the server."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(app)
+
+    def node(self, preset, path):
+        return self.client.post("/api/glyph/presets/%s/node" % preset, json={"path": path})
+
+    def test_root_node_matches_the_preset(self):
+        root = self.node("neighborhood", []).json()
+        self.assertEqual(sorted(root["triad"]["holons"]), ["A", "B", "M"])
+        self.assertTrue(all(root["can_descend"].values()))
+        preset = self.client.get("/api/glyph/presets/neighborhood").json()
+        self.assertAlmostEqual(
+            root["physics"]["cbf_hx"], preset["physics"]["cbf_hx"], places=9
+        )
+
+    def test_child_node_has_three_vessels_and_its_own_physics(self):
+        child = self.node("neighborhood", ["A"]).json()
+        self.assertEqual(len(child["triad"]["holons"]), 3)
+        self.assertEqual(child["path"], ["A"])
+        self.assertIn("cbf_hx", child["physics"])
+        self.assertTrue(all(child["can_descend"].values()))
+
+    def test_leaf_node_has_micro_rules_and_no_children(self):
+        leaf = self.node("neighborhood", ["A", "M"]).json()
+        self.assertFalse(any(leaf["can_descend"].values()))
+        for holon in leaf["triad"]["holons"].values():
+            self.assertEqual(len(holon["micro"]), 3)
+            self.assertIsNone(holon["children"])
+
+    def test_beyond_the_lattice_is_refused(self):
+        self.assertEqual(self.node("neighborhood", ["A", "M", "B"]).status_code, 422)
+        self.assertEqual(self.node("neighborhood", ["Z"]).status_code, 422)
+        self.assertEqual(self.node("nope", []).status_code, 404)
+
+
+class DrillDownUiTests(unittest.TestCase):
+    """The canvas can now traverse the lattice, not just scale it."""
+
+    def test_engine_exposes_traversal(self):
+        source = (STUDIO / "engine.js").read_text()
+        for needle in (
+            "function descend(key)",
+            "function ascend()",
+            "function focusPath()",
+            "function canDescend(key)",
+            "descend: descend",
+        ):
+            self.assertIn(needle, source)
+
+    def test_studio_wires_wheel_keys_and_url_state(self):
+        source = (STUDIO / "studio.js").read_text()
+        for needle in (
+            'params.set("focus"',
+            'params.set("z"',
+            'addEventListener("wheel"',
+            '"Backspace"',
+            "enterVessel",
+            "leaveVessel",
+        ):
+            self.assertIn(needle, source)
+
+    def test_breadcrumbs_and_ascend_control_exist(self):
+        html = (STUDIO / "index.html").read_text()
+        self.assertIn('id="crumbs"', html)
+        self.assertIn('id="btn-up"', html)
+
+
+class ComposeUiTests(unittest.TestCase):
+    """Authoring UI: scenario-only, inside the fixed alphabet, server-validated."""
+
+    def test_compose_panel_is_present(self):
+        html = (STUDIO / "index.html").read_text()
+        for needle in (
+            'id="compose"',
+            'id="compose-slots"',
+            'id="compose-key"',
+            'id="compose-title"',
+            'id="btn-fork"',
+            'id="btn-save"',
+            'id="btn-export"',
+            'id="btn-delete"',
+            'id="compose-import"',
+        ):
+            self.assertIn(needle, html)
+
+    def test_compose_wiring_uses_the_store_routes(self):
+        source = (STUDIO / "studio.js").read_text()
+        for needle in (
+            "function composeSpec()",
+            "function refreshPresetList()",
+            'postJSON("/api/glyph/presets"',
+            "/fork\"",
+            'method: "DELETE"',
+            "FileReader",
+        ):
+            self.assertIn(needle, source)
+
+    def test_alphabet_is_not_extensible_from_the_ui(self):
+        # Scenario authoring only: no glyph-composer controls, which is what keeps
+        # the 24-glyph basis and the LLM vocabulary contract fixed.
+        source = (STUDIO / "studio.js").read_text()
+        for forbidden in ("btn-add-glyph", "postGlyph", "/api/glyph/glyphs"):
+            self.assertNotIn(forbidden, source)
+
+
 if __name__ == "__main__":
     unittest.main()

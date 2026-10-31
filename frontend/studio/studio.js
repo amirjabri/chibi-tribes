@@ -1,0 +1,608 @@
+/* ==========================================================================
+   Radical Algebra Studio - UI wiring.
+   Every number displayed comes from the API; the client never re-derives a
+   verdict, so the screen cannot drift from the verified engine.
+   ========================================================================== */
+
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  var app = {
+    preset: "neighborhood",
+    physics: null,
+    trace: null,
+    step: -1,
+    muted: false,
+    target: 0.05,
+    grammar: null,
+    dragging: null,
+    lastViolations: 0,
+  };
+
+  function getJSON(path, options) {
+    var init = Object.assign({ cache: "no-store" }, options || {});
+    return fetch(path, init).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (body) {
+        if (!response.ok) {
+          var error = new Error("HTTP " + response.status);
+          error.payload = body;
+          throw error;
+        }
+        return body;
+      });
+    });
+  }
+
+  function boot() {
+    Engine.attach($("stage-canvas"));
+    return getJSON("/api/glyph/grammar")
+      .then(function (grammar) {
+        app.grammar = grammar;
+        prepareVocabularies(grammar);
+        $("pill-link").textContent = "connected";
+        $("pill-link").className = "pill ok";
+        return getJSON("/api/glyph/presets");
+      })
+      .then(function (presets) {
+        var select = $("preset");
+        select.innerHTML = presets.presets
+          .map(function (row) {
+            return '<option value="' + row.key + '">' + row.title + "</option>";
+          })
+          .join("");
+        select.addEventListener("change", function () {
+          app.preset = select.value;
+          loadPreset();
+        });
+        $("btn-trace").addEventListener("click", function () { runTrace(false); });
+        $("btn-llm").addEventListener("click", function () { runTrace(true); });
+        $("btn-mute").addEventListener("click", toggleMute);
+        $("btn-selftest").addEventListener("click", function () { runSelftest(); });
+        $("target").addEventListener("input", function () {
+          app.target = Number($("target").value);
+          $("target-val").textContent = app.target.toFixed(2);
+        });
+        bindCanvas();
+        bindZoom();
+        bindDemo();
+        return loadPreset();
+      })
+      .then(function () {
+        requestAnimationFrame(loop);
+      })
+      .catch(function (error) {
+        $("pill-link").textContent = "offline";
+        $("pill-link").className = "pill bad";
+        renderWarnings([String(error.message)]);
+      });
+  }
+
+  function prepareVocabularies(grammar) {
+    var pictograms = {};
+    Object.keys(grammar.radicals).forEach(function (slot) {
+      grammar.radicals[slot].forEach(function (glyph) {
+        pictograms[glyph.key] = glyph.pictogram;
+      });
+    });
+    window.__glyphPictograms = pictograms;
+    window.__waznParts = grammar.wazn;
+  }
+
+  function loadPreset() {
+    return getJSON("/api/glyph/presets/" + encodeURIComponent(app.preset))
+      .then(function (payload) {
+        Engine.setPreset(payload);
+        Engine.setStepPhysics(null);
+        app.physics = payload.physics;
+        app.trace = null;
+        app.step = -1;
+        $("preset-title").textContent = payload.title;
+        buildAtlas(payload.triad);
+        renderSlots(payload.triad, payload.physics);
+        $("step-list").innerHTML = "";
+        $("plan-source").textContent = "idle";
+        $("plan-source").className = "pill idle mono";
+        renderWarnings([]);
+        updateChrome(payload.physics, payload.triad.wazn);
+      });
+  }
+
+  function buildAtlas(triad) {
+    var pictograms = [];
+    Object.keys(window.__glyphPictograms).forEach(function (key) {
+      pictograms.push(window.__glyphPictograms[key]);
+    });
+    ["A", "M", "B"].forEach(function (key) {
+      var holon = triad.holons[key];
+      pictograms.push(holon.subject);
+      (holon.organs || []).forEach(function (organ) {
+        pictograms.push(organ.icon);
+      });
+    });
+    Engine.buildAtlas(pictograms);
+  }
+
+  function runTrace(useLlm) {
+    var button = useLlm ? $("btn-llm") : $("btn-trace");
+    button.disabled = true;
+    button.textContent = useLlm ? "asking..." : "running...";
+    getJSON("/api/glyph/trace", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        preset: app.preset,
+        target: app.target,
+        use_llm: Boolean(useLlm),
+        prompt: $("prompt").value || "",
+      }),
+    })
+      .then(function (payload) {
+        app.trace = payload.trace;
+        renderTrace(payload.trace, payload.plan);
+        playTrace();
+      })
+      .catch(function (error) {
+        var detail = error.payload && error.payload.detail;
+        if (detail && detail.trace) {
+          app.trace = detail.trace;
+          renderTrace(detail.trace, detail.plan);
+          renderWarnings((detail.trace.issues || []).concat(["trace rejected"]));
+        } else {
+          renderWarnings([String(error.message)]);
+        }
+      })
+      .then(function () {
+        button.disabled = false;
+        button.textContent = useLlm ? "Ask model" : "Run 4-step trace";
+      });
+  }
+
+  function renderTrace(trace, plan) {
+    var list = $("step-list");
+    list.innerHTML = (trace.steps || [])
+      .map(function (step, index) {
+        var h = (step.h >= 0 ? "+" : "") + step.h.toFixed(3);
+        return '<li data-step="' + index + '"><span class="mono">' + step.form +
+          "</span> <b>" + step.name + "</b> " +
+          '<span class="mono dim">h ' + h + "</span> " +
+          '<span class="mono dim">A ' + step.scores.A.toFixed(1) +
+          " / B " + step.scores.B.toFixed(1) + "</span></li>";
+      })
+      .join("");
+    Array.prototype.forEach.call(list.querySelectorAll("li"), function (node) {
+      node.addEventListener("click", function () {
+        app.step = Number(node.dataset.step);
+        var step = app.trace.steps[app.step];
+        Engine.setTrace(app.trace, app.step);
+        Engine.setStepPhysics(step);
+        updateChrome(step, step.form);
+      });
+    });
+    var source = (plan && plan.source) || "deterministic";
+    $("plan-source").textContent = source;
+    $("plan-source").className = "pill mono " + (source === "llm" ? "ok" : "idle");
+    renderWarnings(((plan && plan.warnings) || []).concat(trace.issues || []));
+  }
+
+  function playTrace(intervalMs) {
+    if (!app.trace) return;
+    var gap = intervalMs || 900;
+    var index = 0;
+    var tick = function () {
+      if (!app.trace || index >= app.trace.steps.length) return;
+      app.step = index;
+      var step = app.trace.steps[index];
+      Engine.setTrace(app.trace, index);
+      Engine.setStepPhysics(step);
+      updateChrome(step, step.form);
+      index += 1;
+      setTimeout(tick, gap);
+    };
+    tick();
+  }
+
+  function renderWarnings(items) {
+    var list = (items || []).filter(Boolean);
+    $("warnings").innerHTML = list.length
+      ? list.map(function (item) { return "<li>" + String(item) + "</li>"; }).join("")
+      : "<li class='dim'>none</li>";
+  }
+
+  function renderSlots(triad, physics) {
+    var glyphs = window.__glyphPictograms || {};
+    $("vessel-panel").innerHTML = ["A", "M", "B"]
+      .map(function (key) {
+        var holon = triad.holons[key];
+        return '<div class="vessel-row"><span class="dot" style="background:' +
+          holon.color + '"></span><span>' + holon.title + "</span>" +
+          '<span class="mono dim">' + physics.scores[key].toFixed(1) + "</span>" +
+          '<span class="mono dim">' + Math.round(holon.stock * 100) + "%</span></div>";
+      })
+      .join("");
+    $("slot-panel").innerHTML = ["A", "M", "B"]
+      .map(function (key) {
+        var holon = triad.holons[key];
+        var chips = ["crown", "wall", "affect", "base"]
+          .map(function (slot) {
+            return '<span class="chip">' + slot + " " +
+              (glyphs[holon[slot]] || holon[slot]) + "</span>";
+          })
+          .join("");
+        return '<div class="slot-row"><b style="color:' + holon.color + '">' +
+          key + "</b>" + chips + "</div>";
+      })
+      .join("");
+  }
+
+  function updateChrome(physics, wazn) {
+    if (physics) {
+      // A trace step and a preset report are both telemetry packets; steps name
+      // the barrier `h`, preset reports name it `cbf_hx`.
+      var hx = physics.cbf_hx !== undefined ? physics.cbf_hx : physics.h;
+      $("pill-cbf").textContent =
+        "h " + (hx >= 0 ? "+" : "") + hx.toFixed(3);
+      $("pill-cbf").className = "pill " + (physics.safe ? "ok" : "bad");
+      $("cert").innerHTML = "<div>status <b>" + physics.cbf.smt_status + "</b> " +
+        (physics.safe ? "mizan safe" : "fracture") + "</div>" +
+        "<div>margins A " + physics.cbf.margins.A.toFixed(3) + " / B " +
+        physics.cbf.margins.B.toFixed(3) + "</div>" +
+        "<div>binding " + physics.binding + " imbalance " +
+        physics.imbalance.toFixed(2) + "</div>" +
+        "<div>total stock " + physics.total_stock.toFixed(6) + "</div>" +
+        "<div>operator " + (wazn || "") + " (" + physics.operator.pipe_op +
+        ", conserves=" + physics.operator.conserves + ")</div>";
+    }
+    var stocks = Engine.state.stocks;
+    $("conservation").textContent = "\u03A3stock " +
+      (stocks.A + stocks.M + stocks.B).toFixed(6);
+    $("expression").textContent = wazn ? "wazn " + wazn : "";
+    $("pill-perf").textContent = Engine.hud.fps.toFixed(0) + " fps";
+  }
+
+  function bindCanvas() {
+    var canvas = $("stage-canvas");
+    var pick = function (event) {
+      var rect = canvas.getBoundingClientRect();
+      var x = event.clientX - rect.left;
+      var y = event.clientY - rect.top;
+      var info = Engine.layout(rect.width, rect.height);
+      var best = null;
+      ["A", "M", "B"].forEach(function (key) {
+        if (Math.hypot(info[key].x - x, info[key].y - y) < info.radius * 1.3) {
+          best = key;
+        }
+      });
+      return best;
+    };
+    canvas.addEventListener("mousedown", function (event) {
+      var key = pick(event);
+      if (!key) return;
+      app.dragging = { key: key, y: event.clientY };
+      Engine.setDrag(key);
+    });
+    window.addEventListener("mousemove", function (event) {
+      if (!app.dragging) return;
+      var rect = canvas.getBoundingClientRect();
+      var radius = Engine.layout(rect.width, rect.height).radius;
+      var delta = (app.dragging.y - event.clientY) / (radius * 2);
+      app.dragging.y = event.clientY;
+      if (Math.abs(delta) > 1e-4) pushDrag(app.dragging.key, delta);
+    });
+    window.addEventListener("mouseup", function () {
+      if (!app.dragging) return;
+      app.dragging = null;
+      Engine.setDrag(null);
+    });
+    canvas.addEventListener("click", function (event) {
+      if (pick(event)) cycleOperator();
+    });
+  }
+
+  /* -- level of detail ---------------------------------------------------
+     The engine already renders three LODs; these buttons are the only way to
+     reach them interactively (1x vessels, 4x slot ring, 16x organ satellites).
+     1x / 4x / 16x map onto Engine.setZoom. */
+
+  function syncZoomUi() {
+    var level = Engine.getZoom();
+    Array.prototype.forEach.call(document.querySelectorAll(".zoom-btn"), function (btn) {
+      var on = Number(btn.dataset.zoom) === level;
+      btn.classList.toggle("is-on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  function setZoom(level) {
+    Engine.setZoom(level);
+    syncZoomUi();
+  }
+
+  function bindZoom() {
+    Array.prototype.forEach.call(document.querySelectorAll(".zoom-btn"), function (btn) {
+      btn.addEventListener("click", function () {
+        setZoom(Number(btn.dataset.zoom));
+      });
+    });
+    syncZoomUi();
+  }
+
+  /* -- silent demo -------------------------------------------------------
+     The claim under test: a multi-variable conflict resolves with no English
+     on screen.  The canvas gate is muted, the prose chrome is hidden, and the
+     deterministic four-step chain runs so the barrier itself is the narration. */
+
+  var DEMO_PRESET = "cognitive_watershed_collapse";
+  var DEMO_STEP_MS = 1400;
+
+  function demoActive() {
+    return document.body.classList.contains("demo-silent");
+  }
+
+  function startSilentDemo() {
+    if (demoActive()) {
+      return Promise.resolve(null);
+    }
+    app.demoReturn = { preset: app.preset, muted: app.muted };
+    document.body.classList.add("demo-silent");
+    app.muted = true;
+    Engine.setMute(true);
+    syncMuteUi();
+    app.preset = DEMO_PRESET;
+    $("preset").value = DEMO_PRESET;
+    return loadPreset()
+      .then(function () {
+        return getJSON("/api/glyph/trace", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            preset: DEMO_PRESET,
+            target: app.target,
+            use_llm: false,
+            prompt: "",
+          }),
+        });
+      })
+      .then(function (payload) {
+        app.trace = payload.trace;
+        renderTrace(payload.trace, payload.plan);
+        playTrace(DEMO_STEP_MS);
+        return payload;
+      })
+      .catch(function (error) {
+        stopSilentDemo();
+        renderWarnings([String(error.message)]);
+        return null;
+      });
+  }
+
+  function stopSilentDemo() {
+    if (!demoActive()) {
+      return;
+    }
+    document.body.classList.remove("demo-silent");
+    var restore = app.demoReturn || {};
+    app.muted = Boolean(restore.muted);
+    Engine.setMute(app.muted);
+    Engine.setStepPhysics(null);
+    syncMuteUi();
+    if (restore.preset && restore.preset !== app.preset) {
+      app.preset = restore.preset;
+      $("preset").value = app.preset;
+      loadPreset();
+    }
+  }
+
+  function bindDemo() {
+    var start = $("btn-demo");
+    if (start) {
+      start.addEventListener("click", function () { startSilentDemo(); });
+    }
+    var exit = $("demo-exit");
+    if (exit) {
+      exit.addEventListener("click", stopSilentDemo);
+    }
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") {
+        stopSilentDemo();
+      }
+    });
+  }
+
+  var dragQueue = Promise.resolve();
+  function pushDrag(key, delta) {
+    var step = Math.max(-0.25, Math.min(0.25, delta));
+    dragQueue = dragQueue.then(function () {
+      return getJSON("/api/glyph/drag", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          preset: app.preset,
+          stocks: Engine.state.stocks,
+          vessel: key,
+          delta: step,
+        }),
+      })
+        .then(function (payload) {
+          Engine.setStocks(payload.stocks);
+          app.physics = payload.physics;
+          updateChrome(payload.physics, Engine.state.triad.wazn);
+        })
+        .catch(function (error) {
+          renderWarnings([String(error.message)]);
+        });
+    });
+  }
+
+  function cycleOperator() {
+    var order = Object.keys(app.grammar.wazn);
+    var current = Engine.state.triad.wazn;
+    var next = order[(order.indexOf(current) + 1) % order.length];
+    Engine.setWazn(next);
+    var meta = window.__waznParts[next] || {};
+    $("expression").textContent = "wazn " + next + " (" + (meta.label || "") + ")";
+  }
+
+  function toggleMute() {
+    app.muted = !app.muted;
+    Engine.setMute(app.muted);
+    syncMuteUi();
+  }
+
+  var loopTicks = 0;
+  function loop(time) {
+    // A throwing frame must never take the animation loop down with it: report
+    // once and keep scheduling, otherwise the canvas stays blank forever.
+    try {
+      Engine.frame(time, app.physics);
+    } catch (error) {
+      var message = "render error: " + String(error && error.message);
+      if (app.lastRenderError !== message) {
+        app.lastRenderError = message;
+        renderWarnings([message]);
+      }
+    }
+    var stats = Engine.getSuppression();
+    if (stats.suppressed !== app.lastViolations) {
+      app.lastViolations = stats.suppressed;
+      $("filltext-count").textContent = String(stats.suppressed);
+    }
+    loopTicks += 1;
+    if (loopTicks % 15 === 0) {
+      $("pill-perf").textContent = Engine.hud.fps.toFixed(0) + " fps";
+    }
+    requestAnimationFrame(loop);
+  }
+
+  /* -- browser self-test -------------------------------------------------
+     Runs a real Canvas2D pass at 1x / 4x / 16x with words muted, then posts
+     the measurements to the server so a browser run is verifiable from the
+     FastAPI log rather than from a claim in a README. */
+
+  function percentile(values, p) {
+    if (!values.length) return 0;
+    var sorted = values.slice().sort(function (a, b) { return a - b; });
+    var index = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+    return sorted[index];
+  }
+
+  function postJSON(path, payload) {
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (body) {
+        if (!response.ok) {
+          var error = new Error("HTTP " + response.status);
+          error.payload = body;
+          throw error;
+        }
+        return body;
+      });
+    });
+  }
+
+  function reportStatus(text, ok) {
+    var node = $("selftest-status");
+    if (!node) return;
+    node.textContent = text;
+    node.className = "mono small " + (ok ? "ok-text" : "bad-text");
+  }
+
+  function runSelftest() {
+    var canvas = $("stage-canvas");
+    var rect = canvas.getBoundingClientRect();
+    if (rect.width < 2 || !app.physics) {
+      reportStatus("self-test needs a sized canvas", false);
+      return Promise.resolve(null);
+    }
+    var previousZoom = Engine.getZoom();
+    var framesPerZoom = 30;
+    var passes = [];
+    var wasMuted = app.muted;
+    app.muted = true;
+    Engine.setMute(true);
+    syncMuteUi();
+    reportStatus("running 1x/4x/16x...", true);
+
+    [1, 4, 16].forEach(function (zoom) {
+      Engine.setZoom(zoom);
+      // Warm the path so the first-frame JIT cost is not the p95.
+      for (var warm = 0; warm < 5; warm += 1) {
+        Engine.frame(performance.now(), app.physics);
+      }
+      Engine.resetSuppression();
+      var times = [];
+      for (var i = 0; i < framesPerZoom; i += 1) {
+        var started = performance.now();
+        Engine.frame(started, app.physics);
+        times.push(performance.now() - started);
+      }
+      var stats = Engine.getSuppression();
+      passes.push({
+        zoom: zoom,
+        frames: framesPerZoom,
+        p50_ms: percentile(times, 50),
+        p95_ms: percentile(times, 95),
+        max_ms: times[times.length - 1] || 0,
+        filltext_leaks: stats.leaked,
+        suppressed: stats.suppressed,
+      });
+    });
+
+    Engine.setZoom(previousZoom);
+    syncZoomUi();
+    if (!wasMuted) {
+      app.muted = false;
+      Engine.setMute(false);
+      syncMuteUi();
+    }
+
+    var payload = {
+      user_agent: String(navigator.userAgent || "").slice(0, 300),
+      muted: true,
+      zoom_passes: passes,
+      note: "auto self-test from the studio",
+    };
+    return postJSON("/api/glyph/selftest-report", payload)
+      .then(function (result) {
+        var worst = 0;
+        passes.forEach(function (pass) { worst = Math.max(worst, pass.p95_ms); });
+        var suppressed = passes.reduce(function (a, p) { return a + p.suppressed; }, 0);
+        var leaks = passes.reduce(function (a, p) { return a + p.filltext_leaks; }, 0);
+        reportStatus(
+          (result.ok ? "PASS" : "FAIL") + " · p95 " + worst.toFixed(2) + "ms · suppressed " +
+          suppressed + " · leaks " + leaks,
+          result.ok
+        );
+        return result;
+      })
+      .catch(function (error) {
+        reportStatus("self-test POST failed: " + error.message, false);
+        return null;
+      });
+  }
+
+  function syncMuteUi() {
+    $("btn-mute").textContent = app.muted ? "Show words" : "Mute all words";
+    $("mute-state").textContent = "muted: " + (app.muted ? "yes" : "no");
+    $("pill-text").textContent = app.muted ? "text: muted" : "text: on";
+    $("pill-text").className = "pill " + (app.muted ? "bad" : "ok");
+  }
+
+  window.URPStudio = app;
+  app.runSelftest = runSelftest;
+  document.addEventListener("DOMContentLoaded", function () {
+    boot().then(function () {
+      var params = new URLSearchParams(window.location.search);
+      if (params.get("selftest") === "1") {
+        setTimeout(runSelftest, 400);
+      }
+      if (params.get("demo") === "1") {
+        setTimeout(startSilentDemo, 400);
+      }
+    });
+  });
+})();

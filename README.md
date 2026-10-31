@@ -1,388 +1,341 @@
-# URP Cyber-Harness
+# URP cyber-harness
 
-A modular Python + HTML5/JavaScript implementation of the **Universal Resonance
-Protocol (URP)** cyber-harness: a residual-stream → macro-basin projector, a
-checksum-sealed Holographic State Object (HSO), a three-level Personal
-Holographic Filter, a non-convex consensus/CBF loop, and a live canvas dashboard
-with a causal meme-glyph, a phase-space manifold, and a click-to-zoom Rub el
-Hizb dependency tree.
+A neuro-symbolic harness in which a language model **proposes symbols** and a
+deterministic engine **decides**, then renders the decision as a live canvas.
 
-![URP cyber-harness dashboard](frontend/preview.png)
+> A model chooses pictogram glyphs and Arabic *wazn* operators. It never emits a
+> number. A Python engine scores the result, certifies a Control Barrier
+> `h(x) = min((A-θ)/(1-θ), (B-θ)/(1-θ))`, checks stock conservation, and either
+> accepts the chain or hands the failing inequality back for one repair attempt.
+> The browser canvas draws only verified telemetry — including a mode where every
+> word on screen is suppressed.
 
-> The Al-Mīzān / Dào octave and Solfeggio frequencies are treated as a symbolic
-> resonance vocabulary in this system. They are not a medical device or a
-> scientific claim about health.
+![Silent demo: three fluid vessels resolving from fracture to safe with all on-screen text suppressed](docs/silent_demo.png)
+
+*`/?demo=1` — the barrier moves from `h = −1.456` to `h = +0.055`; no word is drawn.*
+
+This is the v2 radical-algebra compiler. The earlier v1 residual-stream / HSO
+surface still exists (`backend/hso.py`, `backend/safety.py`, `/legacy`) with its
+own tests; it is not described here.
+
+---
+
+## What runs today
+
+| | |
+|---|---|
+| Tests | **157**, stdlib `unittest`, no pytest required |
+| Presets | **4** authored scenarios, **39 holons** each (3 → 9 → 27 lattice) |
+| Barrier | `h ≥ 0` gate with safety target `h ≥ 0.05`, evaluated per step |
+| Conservation | `Σstock` invariant; only `form_6` may create, and must declare it |
+| Operators | **40×40** analytic matrices (5 slot blocks × 8 octave anchors) |
+| Frame budget | browser self-test asserts **p95 ≤ 6 ms** at 1× / 4× / 16× |
+| LLM | JSON-mode planner, numeric fields barred, **1 repair retry**, deterministic fallback |
+
+```bash
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+
+python -m backend           # human-readable telemetry trace
+python -m backend --serve   # studio + API on http://127.0.0.1:8765/
+```
+
+| URL | What it is |
+|---|---|
+| `/` | radical-algebra studio (canvas + panels) |
+| `/?demo=1` | **silent demo** — prose chrome hidden, canvas text muted |
+| `/chat` | conversation dashboard |
+| `/?selftest=1`, `/selftest.html` | in-browser render self-test |
+| `/api/glyph/operators`, `/docs` | operator invariants, OpenAPI |
+| `/legacy` | the v1 dashboard |
+
+---
+
+## The silent demo
+
+The claim is deliberately falsifiable, so it is enforced by the layout and
+asserted by tests:
+
+* every prose surface is hidden (`body.demo-silent` removes header, composer,
+  chain-of-thought panel and footer);
+* the canvas text gate is muted, so `fillText` is swallowed and counted
+  (`#filltext-count`);
+* the deterministic four-step chain walks the preset
+  `cognitive_watershed_collapse` from `h = −1.456` to `h = +0.055`.
+
+The story is told by three fluid levels and a balance beam that moves from
+fracture to safe — nothing readable on screen except pictograms, percentages and
+the exit affordance.
+
+Measured from a headless run of `/?demo=1`: `body class = demo-silent`,
+`text: muted`, `muted: yes`, `h +0.055`, 88 suppressed text draws, 4 steps,
+0 console errors.
+
+---
+
+## Architecture
+
+```text
+scenario preset ──► planner (LLM, optional)
+                        │  proposes: form + glyph keys + draw fraction
+                        ▼
+             parse_plan · BANNED_KEYS · extra="forbid"
+                        │  rejects any model-supplied h / score / weight / stock
+                        ▼
+             run_trace (deterministic, authoritative)
+                        │  per step: slots → score_holon → MizanBarrier
+                        │            → transfer() → Σstock check
+                        ▼
+             accept · or one repair retry · or deterministic fallback
+                        ▼
+             canvas telemetry (fluids, pipes, beam, barrier)
+```
+
+The engine owns every number. A schema-valid but physically inert chain is
+rejected — `experiments/ablate.py --adversarial` demonstrates it below.
+
+### Grammar
+
+* **24 glyphs** across four replaceable slots: `crown` (9), `wall` (5),
+  `affect` (6), `base` (4). Every glyph carries an authored valence in
+  `[-1, 1]`, normalised to `[0, 1]` before any arithmetic.
+* **Five wazn operators**: `form_8` pinch, `form_3` raw, `form_5` sieve,
+  `form_10` sieve, `form_6` reciprocity + catalyst.
+* **Holon**: id, title, subject, four slots, stock, three quantified organ rules
+  (each rule must contain a measurable threshold), and optional children to
+  depth 2. Presets are authored at depths 0 and 1; depth 2 is derived by a
+  documented rule so no depth-2 number is invented.
+
+### Physics
+
+* `score_holon` = weighted sum over normalised slots (`stock` 0.40, `crown`
+  0.20, `base` 0.12, `affect` 0.10, `wazn` 0.10, `wall` 0.08; weights sum to 1).
+* `MizanBarrier` returns a certificate: `h`, per-party margins, binding axis,
+  `safe`, `smt_status`, and the SMT-style formula. `h ≥ 0` means both parties
+  clear `θ = 0.65`.
+* `corridor_certificate` answers the *union*-shaped question ("is there a
+  comfortable corridor?") with the tested non-convex `UnionBarrier`.
+* `transfer` implements pinch / raw / sieve / reciprocity flow. `Σstock` is
+  conserved exactly; `form_6` is the only operator that creates, and it must
+  declare `eta * negative_fraction * rate`. An unknown `pipe_op` raises rather
+  than silently doing nothing.
+
+### The 40×40 operator basis
+
+Five slot blocks (`crown`, `wall`, `stock`, `affect`, `base`) × eight octave
+anchors. The basis is block-diagonal and orthonormal, and each operator carries
+the property it is named for, exposed at `/api/glyph/operators` and asserted in
+tests:
+
+| operator | property |
+|---|---|
+| `sieve_projector` | `P² = P`, `P = Pᵀ` (projector error < 1e-12) |
+| `catalyst_rotation` | `RᵀR = I`, `R⁴ = I` |
+| `vortex_contraction` | symmetric, spectral radius `0.94 < 1` |
+| `reciprocity_coupling` | symmetric |
+
+Honest scope note: the per-step gate is glyph-valency scoring, the barrier and
+the conservation check. `operators.apply_chain` is exercised by the test suite,
+not by the trace loop (see Roadmap). The five-block basis is why the design says
+"5-slot" while the grammar exposes four replaceable slots plus a fixed subject
+and a stock bucket.
+
+---
+
+## The LLM boundary
+
+What the model may send — nothing else survives validation:
+
+```json
+{"steps": [{"form": "form_8", "name": "diagnose", "slots": {}, "draw": 0.0}]}
+```
+
+* exactly four steps; `form` must be one of the five keys;
+* `slots` maps `A|M|B` to `crown|wall|affect|base` glyph keys from the supplied
+  vocabulary;
+* `draw` is a fraction of the mediator reservoir, `0.0 … 0.25`;
+* any `h`, `score`, `cbf`, `weight`, `probability`, `stock_delta` or extra key is
+  rejected before it is read.
+
+Rejection is followed by **one** repair attempt carrying the failing inequality.
+If that fails, the deterministic four-step plan is used and the response says
+`source: "deterministic"` instead of pretending the model authored it.
+
+### Providers and reasoning provenance
+
+OpenRouter is the default (`deepseek/deepseek-chat`); DeepSeek direct is a config
+change, not a code change:
+
+```bash
+URP_LLM_BASE_URL=https://api.deepseek.com
+URP_LLM_MODEL=deepseek-flash
+URP_LLM_API_KEY=sk-...          # or keep OPENROUTER_API_KEY
+URP_LLM_THINKING=1              # opt-in: sends thinking + reasoning_effort
+URP_LLM_EFFORT=low              # low | high | max
+```
+
+Thinking mode sends `thinking: {"type": "enabled"}` plus `reasoning_effort`,
+omits `temperature` (the provider ignores it there), and captures
+`reasoning_content` as **provenance**: character count, a 600-character preview,
+and a SHA-256. The full trace is never returned and never parsed for numbers.
+
+Status, stated precisely: the request shape and the reasoning capture are tested
+against a local stub that replays a recorded envelope; the live end-to-end path
+is validated against OpenRouter's non-thinking channel. The live DeepSeek
+`reasoning_content` field has **not** been observed from this environment.
+
+---
+
+## Evidence: does the gate do anything?
+
+`python -m experiments.ablate` asks the model once per preset and judges the same
+raw reply twice: once by the schema alone (what a pipeline that treats "valid
+JSON" as safety would accept) and once by `run_trace`.
+
+| arm | presets | schema-only pipeline | verifier gate |
+|---|---|---|---|
+| model, normal prompt | 4 | pass **4/4** | accepted **4/4** |
+| model, `--adversarial` (legal but inert steps) | 4 | pass **4/4** | **rejected 4/4** |
+| deterministic plan | 4 | n/a | accepted **4/4** |
+
+Rejections read like this (verbatim from a run):
+
+```text
+final h -0.783487 does not clear the barrier; target h 0.050 not reached
+final h -0.660676 does not clear the barrier; target h 0.050 not reached
+```
+
+So the model can produce perfectly valid JSON, name only real glyphs, and still be
+refused — because the barrier, not the schema, decides. That is the whole design.
+
+Scope, honestly: one sample per preset, one provider, one model. It is a
+smoke-level ablation, not a benchmark, and the numbers will drift with the model.
+
+---
+
+## What this is not
+
+* **Not COCONUT.** Chain-of-continuous-thought replaces tokens with latent
+  vectors fed back as hidden states. A provider's `reasoning_content` is text in a
+  side channel; this repository treats it as provenance, never as a latent state.
+* **Not a theorem prover.** Barrier certificates are computed exactly for this
+  barrier (`min` of two affine margins) and for boxes via interval arithmetic;
+  there is no Z3 dependency and no general SMT solver.
+* **Not constrained decoding.** The model generates freely; output is validated
+  afterwards and retried once. Constrained decoding (GBNF / JSON-schema
+  grammars) would be strictly stronger and is not implemented.
+* **Not a measured 60 FPS claim.** What is asserted is a **p95 ≤ 6 ms** per-frame
+  budget at three zoom levels, judged server-side from the browser self-test.
+* **Not evidence for "unspeakable reasoning".** Every state here is numerically
+  speakable (`A 17.8 / B 14.0`, `h = −1.456`, `Σstock = 1.38`). What prose cannot
+  hold is the *simultaneity* — five coupled constraints moving at once. That is
+  the defensible claim, and it is falsifiable.
+* **Not medical.** The Al-Mīzān / Dào octave and the Solfeggio labels are a
+  symbolic vocabulary, not a health claim.
+
+### Prior art this sits next to
+
+| component | closest work |
+|---|---|
+| barrier/`h(x)` filtering a learned proposal | shielding (Alshiekh et al. 2018), CBF safety filters (Ames et al.) |
+| LLM → symbolic structure → solver | Logic-LM, LINC, SatLM, PAL |
+| forbidding illegal output | GBNF / Outlines / schema-constrained decoding |
+| latent reasoning | COCONUT (Hao et al. 2024) |
+| visual DSL | node-graph programming, glyph interfaces |
+
+The novelty claimed here is the **combination and the interface**: a guarded
+pictographic algebra with a barrier-gated repair loop and a mute-the-words
+renderer. The components are not new, and saying so makes the rest credible.
 
 ---
 
 ## Project layout
 
-```
+```text
 cybernetic_harness/
 ├── backend/
-│   ├── __init__.py        # public package exports
-│   ├── __main__.py        # CLI: human trace / JSON / --serve
-│   ├── basins.py          # 8-basin ontology + deterministic orthonormal anchors
-│   ├── harness.py         # URPHarness: torch.nn.Module (or NumPy fallback)
-│   ├── hso.py             # roots, fractal DAG, tree navigation, ethology, HSO codec
-│   ├── filter.py          # Personal Holographic Filter H_u (3 zoom levels)
-│   ├── safety.py          # non-convex union CBF + proposal projection
-│   ├── consensus.py       # nonlinear coupling solver + linear-path comparison
-│   ├── render.py          # palette/geometry/audio bindings (safe vs violation)
-│   ├── pipeline.py        # end-to-end evaluation shared by CLI + server
-│   └── server.py          # zero-dependency HTTP + static dashboard server
+│   ├── server.py            # FastAPI app: routes, router mounts, static files
+│   ├── settings.py          # provider/model/timeout/thinking, key masking
+│   ├── glyphlang/
+│   │   ├── radical_grammar.py   # 24 glyphs, 5 wazn operators, Holon/Triad schemas
+│   │   ├── physics_verifier.py  # scores, MizanBarrier, transfer, corridor
+│   │   ├── operators.py         # 40×40 analytic operator matrices
+│   │   ├── cot.py               # four-step trace + the acceptance gate
+│   │   ├── llm_plan.py          # planner: JSON contract, repair loop, provenance
+│   │   ├── presets.py           # 4 authored scenarios (39 holons each)
+│   │   ├── routes.py            # /api/glyph/* (mounted by server.py)
+│   │   ├── serialize.py         # canonical text mirror of a triad
+│   │   └── rosetta_harvester.py # state promotion / replay harness
+│   └── hso.py, safety.py, …     # v1 residual-stream + barrier surface (still tested)
 ├── frontend/
-│   ├── index.html         # self-contained dashboard (Canvas 2D, Web Audio)
-│   └── preview.png        # rendered reference screenshot
-├── tests/
-│   └── test_backend.py    # 30 unit/integration tests (stdlib unittest)
+│   ├── studio/{index.html,studio.js,engine.js,studio.css}   # v2 studio
+│   └── index.html, app.js, selftest.*                        # v1 dashboards
+├── experiments/ablate.py    # the table above, reproducible
+├── tests/                   # 157 stdlib unittest cases
+├── .github/workflows/tests.yml
 ├── requirements.txt
-└── README.md
+└── LICENSE                  # MIT
 ```
 
-The pre-existing `logos_engine.py` and `main.py` are unrelated to this
-implementation and are left untouched.
-
----
-
-## The Al-Mīzān / Dào octave
-
-Eight macro-basins form a fixed, orthonormal reference frame. Each vertex fuses
-an Islamic ethical axis with a Daoist virtue and owns a Solfeggio carrier label.
-
-| # | Basin | Arabic | Chinese | Virtue | Carrier |
-|---|-------|--------|---------|--------|---------|
-| 0 | ADL | عدل | 義 | Justice | 396 Hz |
-| 1 | RAḤMA | رحمة | 仁 | Mercy | 528 Hz |
-| 2 | ḤIKMA | حكمة | 智 | Wisdom | 852 Hz |
-| 3 | AMĀNA | أمانة | 信 | Trust | 741 Hz |
-| 4 | ṢABR | صبر | 德 | Patience | 417 Hz |
-| 5 | ĪTHĀR | إيثار | 禮 | Altruism | 639 Hz |
-| 6 | WÚWÉI | 无为 | 道 | Effortless action | 174 Hz |
-| 7 | MĪZĀN | ميزان | 和 | Balance | 963 Hz |
-
-### Harness mathematics
-
-For a residual stream `x_l ∈ R^d`:
-
-1. `x̂ = x_l / ||x_l||`
-2. `h = normalize(W_h x̂)` (the harness adapter `W_h`, identity by default in the demo)
-3. `s_i = cos(h, a_i)` for the eight orthonormal anchors `a_i`
-4. `p = softmax(s / τ + prior)` with `τ = 0.09` shared by backend and dashboard
-5. coherence `= max p`, entropy `= -Σ p log p`, carrier `= Σ p_i f_i`
-
-`backend.harness.URPHarness` is a real `torch.nn.Module` when PyTorch is
-installed (buffers for anchors/prior/frequencies, a trainable `nn.Linear`
-adapter). Without PyTorch it transparently falls back to an API-identical NumPy
-implementation, so every feature remains available. `harness_backend()` reports
-which path is active.
-
----
-
-## Holographic State Object (HSO)
-
-`backend/hso.py` implements the portable state packet:
-
-* **Topological roots** — persistent activation maxima with a deterministic
-  16-hex signature, basin index, phase and persistence.
-* **Fractal dependency graph** — a generational DAG with cycle rejection,
-  topological ordering, generation zoom, leaf weights, and a log-scaling
-  fractal-dimension proxy. Navigation helpers expose `children`, `siblings`,
-  `path`, `breadcrumbs`, `subtree`, node-centred `zoom_node`, and a recursive
-  `nested_tree` payload for the Rub el Hizb panel.
-* **Ethological parameters** — Kindchenschema roundness `κ`, Solfeggio carrier,
-  warmth, gaze lock, prosody, oxytocin and caregiving proxies, plus derived
-  `caretaking_index`, `rapport_index` and neoteny class.
-* **Render bindings** — the sealed packet now carries palette temperature,
-  roundness/spikiness, interval ratio, waveform, BPM and gain from
-  `backend/render.py`.
-* **Control Barrier verification** — `h(x) ≥ 0` telemetry. `AffineBarrier`,
-  `EllipsoidBarrier` and the non-convex `UnionBarrier` return a point
-  certificate and, for boxes, **unsat** (proven safe), **sat** with a witness,
-  or **unknown** (neither established).
-
-HSOs serialise to canonical JSON, seal with SHA-256, and travel as base64url
-tokens:
-
-```python
-from backend.pipeline import URPPipeline
-from backend.hso import HolographicStateObject
-
-pipeline = URPPipeline(d_model=128)
-data = pipeline.evaluate(0.62, 0.55, 0.48, include_token=True)
-
-token = data["hso_token"]
-restored = HolographicStateObject.decode(token)   # verifies the checksum
-print(restored.summary()["barrier"]["smt_status"])  # unsat at the point
-```
-
-Tampering with even one probability makes `decode()` raise
-`HSO checksum mismatch`.
-
----
-
-## Non-convex consensus geometry
-
-A single convex ellipse cannot demonstrate a failing linear compromise: the
-segment between any two safe points remains safe. The dashboard therefore uses
-a **union of two overlapping ellipsoid lobes**:
-
-```text
-lobe L: center (0.30, 0.55)      lobe R: center (0.70, 0.55)
-h_union(x) = max(h_L(x), h_R(x)) >= 0
-h_lobe(x)  = 1 - ((x-cx)/rx)^2 - ((y-cy)/ry)^2
-rx = 0.18 + 0.08*u3,  ry = 0.16 + 0.08*u3
-```
-
-The union is connected but non-convex. Slider mapping:
-
-```text
-proposal A = (0.22 + 0.16*u1, 0.64 + 0.10*u3)
-proposal B = (0.78 - 0.16*u2, 0.64 + 0.10*u3)
-consensus target C = (0.50, 0.55)
-```
-
-At the default parameters both proposals are safe (`h_A ≈ 0.51`, `h_B ≈ 0.51`),
-but the straight linear compromise has `min h ≈ -0.32`. The nonlinear coupling
-integrator
-
-```text
-da/dt = k(C-a) + c(u3)(b-a) + barrier_repulsion(a)
-db/dt = k(C-b) + c(u3)(a-b) + barrier_repulsion(b)
-```
-
-with `k=1.2`, `c=0.6+3.0u3`, RK4 `dt=0.02`, and projection after every step
-reaches `C` in **177 steps** for the default inputs while keeping
-`min h ≥ 0.089`. At `u3=0` the lobes disconnect, the target is unsafe, and the
-solver correctly reports “no consensus”. This is the visual and mathematical
-core of Panel B.
-
-`backend/safety.py` also exposes `UnionBarrier.project()`, a minimal radial
-projection onto the nearest lobe, used by the integrator and available to any
-proposal-validation loop.
-
----
-
-## Personal Holographic Filter (H_u)
-
-`backend/filter.py` maps a state through three cognitive zoom levels:
-
-| Level | κ | Output | Behaviour |
-|-------|---|--------|-----------|
-| Toddler | 0.90 | 4 channels | Circular Hann smoothing, semantic pooling (justice-trust / mercy-altruism / wisdom-balance / patience-wuwei), neotenic care bias |
-| Archetype | 0.58 | 8 channels | Full macro-basin distribution with mild rounding |
-| Expert | 0.16 | `d_model` | Near-lossless residual geometry plus basin-conditioned bias |
-
-Every result reports fidelity, detail retention, measured Kindchenschema
-roundness and carrier frequency. Expert fidelity is always ≥ toddler fidelity
-in the test suite.
-
----
-
-## Quick start
-
-The repository already contains a `venv/`; recreate it if needed.
-
-```bash
-cd /home/aj/projects/cybernetic_harness
-
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-
-# 1) Human-readable telemetry trace
-python -m backend
-
-# 2) Full JSON payload
-python -m backend --json --u1 0.62 --u2 0.55 --u3 0.48
-
-# 3) HSO base64url token
-python -m backend --json --token | python -c "import json,sys; print(json.load(sys.stdin)['hso_token'])"
-
-# 4) Dashboard + telemetry API
-python -m backend --serve
-# open http://127.0.0.1:8765/
-```
-
-### PyTorch mode
-
-PyTorch is optional and never required by the dashboard or API:
-
-```bash
-pip install "torch>=2.2"
-python -m backend --json | head
-# "backend": "torch"
-```
-
-With torch installed, `URPHarness` is an `nn.Module` whose adapter can be
-trained on residual-stream probes. The rest of the stack (HSO, filter, CBF,
-server) is unchanged. Force the NumPy path for reproducibility or CI:
-
-```bash
-URP_DISABLE_TORCH=1 python -m backend --json | head
-# "backend": "numpy"
-```
-
-### Standalone dashboard
-
-`frontend/index.html` is fully self-contained — no build step, CDN or npm. Open
-it directly:
-
-```bash
-xdg-open frontend/index.html
-```
-
-It runs the same closed-form model locally, so sliders and animations work with
-no backend. Click **Gate Telemetry** (or leave the 800 ms auto-sync on) to bind
-to `http://127.0.0.1:8765`; the HSO checksum, graph size and box CBF proof then
-come from the Python stack. CORS is open, so `file://` pages can call the API.
-
----
-
-## Dashboard guide
-
-**Panel A — Causal Meme-Glyph**
-
-* Eight liquid-fill gauges show the relative basin health (percentage shown on
-  hover and in the pinned detail strip).
-* Ring edges alternate smooth **sine** and jagged **sawtooth** causal waves;
-  opposite chords and spokes carry lower-amplitude flow.
-* Hover a basin for a tooltip; click to pin it. The central 道 / DÀO sigil
-  anchors the octave.
-
-**Panel B — Phase-Space Manifold**
-
-* Axes are **Autonomy priority** (`u₁`-driven) and **Harmony priority**
-  (`u₂`-driven). Diamonds `A` and `B` are the two stakeholder proposals.
-* The safe set is a **union of two overlapping lobes** (`h(x)=0`). The overlap
-  is the Mīzān consensus corridor; `u₃` (trust) widens the lobes.
-* The red dashed path is the **linear compromise**; red × marks every sampled
-  point with `h < 0`.
-* The amber/blue curves are the **nonlinear coupling trajectories** flowing to
-  the consensus star `C`. Both are projected onto the safe set every step.
-* `P` is the slider-state probe. The trail records recent motion; hovering
-  reports local `h(x)`.
-* Readouts show joint `h(x)`, SMT status, solver convergence and
-  **linear / nonlinear minimum h**.
-
-**Panel C — Rub el Hizb Fractal Tree**
-
-* Two rotated squares form the Rub el Hizb octagram; the eight basin roots sit
-  on its points.
-* Click any node to recursively zoom: focus at center, direct children in the
-  first ring, grandchildren in the second. `↑ Octave` returns to the root.
-* Breadcrumb and inspector show the path, id, depth, activation, basin,
-  children, and — at tensor leaves — residual norm, entropy, coherence,
-  carrier, `κ`, barrier margin and the eight-channel vector bars.
-* The backend exposes the same tree at depth 4 (89 nodes) via `/api/tree`.
-
-**Ethological morphing and resonance**
-
-* As the selected state becomes unsafe, nodes smoothly morph from rounded
-  gauges into spiky warning polygons and shift toward the warning palette.
-* **Enable Resonance** (Web Audio, user gesture required) plays the
-  Solfeggio carrier plus a second voice: perfect fifth (`3:2`, sine) when
-  consensus is safe, tritone (`√2`, triangle) and a faster tremolo when it is
-  not. Mute is always available.
-
-**Controls**
-
-* `u₁` Person A priority (autonomy ↔ justice) → ADL / AMĀNA
-* `u₂` Person B priority (harmony ↔ mercy) → RAḤMA / ĪTHĀR
-* `u₃` Coupling / trust → AMĀNA and the consensus lobe aperture
-* Zoom lenses (Toddler / Archetype / Expert) select the filter level and render
-  bindings attached to the HSO.
-* `Gate Telemetry` forces a backend round-trip; `Reset` restores baseline
-  priors.
-
----
-
-## HTTP API
-
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/` | Dashboard (`frontend/index.html`) |
-| GET | `/api/health` | Liveness, d_model, torch availability |
-| GET | `/api/telemetry?u1=&u2=&u3=&lens=` | Full pipeline payload |
-| GET | `/api/hso?u1=&u2=&u3=&lens=` | Payload plus sealed base64url HSO token |
-| GET | `/api/consensus?u1=&u2=&u3=&lens=` | Proposals, linear/nonlinear paths, margins |
-| GET | `/api/tree?u1=&u2=&u3=` | Nested depth-4 fractal tree + graph summary |
-| POST | `/api/verify` | `{"token": "..."}` → decode + validate HSO |
-
-```bash
-curl -s http://127.0.0.1:8765/api/health | python -m json.tool
-curl -s "http://127.0.0.1:8765/api/telemetry?u1=0.62&u2=0.55&u3=0.48" | python -m json.tool
-curl -s -X POST http://127.0.0.1:8765/api/verify \
-  -H 'Content-Type: application/json' \
-  -d "{\"token\":\"$(curl -s 'http://127.0.0.1:8765/api/hso?u1=0.6&u2=0.55&u3=0.5' | python -c 'import json,sys;print(json.load(sys.stdin)["hso_token"])')\"}"
-```
-
-The telemetry payload contains:
-
-```text
-session, backend, d_model, inputs
-phase            joint h(x), safe/SMT, proposals, lobes, linear midpoint
-projection       8 probabilities, coherence, entropy, resonance, solfeggio vector
-filter           toddler / archetype / expert result objects
-ethology         kappa, carrier, caretaking/rapport indices, valence, arousal
-barrier          point certificate, box proof, union lobes, consensus target
-consensus        proposals, linear path/h/violations, nonlinear trajectories, convergence
-safety           projection decisions for A, B and the linear midpoint
-render           active level palette/geometry/audio bindings
-render_all       toddler / archetype / expert bindings
-tree             recursive depth-4 graph with breadcrumbs and leaf metrology
-graph            node/edge counts, generations, fractal dimension, acyclicity
-hso              id, checksum, roots, graph, barrier, render, validity
-```
-
----
+## API surface
+
+| method | path | purpose |
+|---|---|---|
+| GET | `/api/glyph/grammar` | alphabet, operators, weights, target |
+| GET | `/api/glyph/operators` | 40×40 invariants (projector/orthonormal/spectral) |
+| GET | `/api/glyph/presets`, `/api/glyph/presets/{key}` | summaries / full preset + physics |
+| POST | `/api/glyph/trace` | `{preset, target, use_llm, prompt}` → plan + trace + provenance |
+| POST | `/api/glyph/drag` | interactive stock edit under conservation |
+| POST/GET | `/api/glyph/selftest-report` | browser frame-budget beacon |
+| GET | `/api/telemetry`, `/api/hso`, `/api/tree` | v1 compatibility payloads |
 
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -v      # 157 tests
+python -m experiments.ablate                 # deterministic arm needs no key
 ```
 
-The suite covers anchor orthonormality/determinism, batched harness projections,
-closed-form parity, all three filter levels, smoothing/roundness, DAG cycle
-rejection and navigation, affine/ellipsoid/union barrier proofs, projection
-margin restoration, consensus success/failure cases, render bindings, tree
-payloads, HSO round-trips and tamper detection, and full pipeline integration.
+The suite covers anchor orthonormality, closed-form parity between the NumPy and
+torch harness paths, the barrier and corridor certificates, projection margins,
+stock conservation with declared catalyst yield, DAG navigation, HSO round-trips
+and tamper detection, the planner's schema/repair/fallback behaviour, thinking
+request shape and reasoning provenance, the studio's text-gate invariants, the
+silent demo, and p95 latency budgets.
 
-Current result: **30 tests, all passing** (`OK`) on both the NumPy fallback
-(`URP_DISABLE_TORCH=1`) and `torch 2.15.0+cpu`. The two backends produce
-identical basin probabilities for the demo parameters, which is what allows the
-dashboard's closed-form field to mirror the Python harness exactly.
+CI runs the suite twice — once with `URP_DISABLE_TORCH=1` and once with torch —
+plus the deterministic ablation. The latency gates use wall-clock measurements and
+are load-sensitive: a busy machine can trip the 5 ms physics budget.
 
----
+## Roadmap
 
-## Design notes and limitations
+1. Apply `operators.apply_chain` inside the trace loop so the 40×40 matrices gate
+   each step rather than only being verified as operators.
+2. Measure real frame timing in a composited browser and publish the distribution
+   instead of citing the budget.
+3. Run the ablation over multiple samples and models instead of one per preset.
+4. Optional grammar-constrained decoding, which would make the repair loop
+   mostly unnecessary.
 
-* **Torch is optional.** The fallback is intentional so the system is runnable
-  on a NumPy-only machine. Both paths share the same math and API. Set
-  `URP_DISABLE_TORCH=1` to force the NumPy path.
-* **SMT is interval arithmetic.** `AffineBarrier` and `EllipsoidBarrier` verify
-  exactly over axis-aligned boxes; `UnionBarrier` uses exact per-lobe upper
-  bounds plus a branch-and-bound witness search. There is no Z3 dependency.
-  A non-convex box query can return **unknown** when neither a proof nor a
-  witness is found; the UI surfaces that honestly.
-* **The demo uses an identity adapter.** `URPPipeline(adapter_strength=0.0)`
-  keeps the Python harness and the JavaScript dashboard numerically identical.
-  Instantiate `URPHarness(adapter_strength=0.04)` (the default) for a
-  non-trivial learned adapter; the dashboard then remains a closed-form
-  reference visualization rather than a bit-exact mirror.
-* **Point vs box CBF.** The dashboard headline shows the certificate at the
-  slider point `P`. The telemetry strip shows the stronger box query over
-  `[0,1]²`, which is `sat` at the corners because the safe union cannot contain
-  the entire unit square. This is expected, not a bug.
-* **Consensus geometry is deliberately non-convex.** A convex CBF would make
-  the linear path trivially safe; the union of overlapping lobes is what makes
-  the failure/success comparison meaningful. The default `u3=0.48` connects the
-  lobes; low trust (`u3 ≤ ~0.2`) disconnects them and no consensus exists.
-* **Audio is opt-in sonification.** Solfeggio values and the fifth/tritone
-  intervals are symbolic mappings, not therapy. Browsers require a user gesture;
-  the audio engine creates nothing until **Enable Resonance** is pressed.
-* **No external frontend dependencies.** Canvas 2D, Web Audio, system fonts,
-  plain CSS.
+## Limitations
+
+* The demo adapter is the identity map, so the JavaScript canvas mirrors the
+  Python numbers exactly; a trained adapter would make the canvas a reference
+  visualisation rather than a bit-exact mirror.
+* SMT is interval arithmetic and exact `min` analysis, not a general solver.
+* Server state (self-test reports, chain) is in-memory and single-node.
+* Solfeggio carriers and the octave naming are symbolic; nothing here is medical.
+
+## Security
+
+API keys are read from the environment or `.env` (git-ignored), kept in memory,
+and exposed only as `configured` plus a masked last-four. No route, log line or
+error message echoes a key; the test suite asserts a key never appears in a
+response.
+
+## License
+
+MIT — see `LICENSE`.
+
 
 

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>URP Radical Algebra Studio</title>
+<link rel="stylesheet" href="/studio.css" />
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="sigil" aria-hidden="true">&#9775;</span>
+    <div>
+      <h1>Radical Algebra Studio</h1>
+      <p class="mono dim">visual fractal language &middot; neuro-symbolic compiler</p>
+    </div>
+  </div>
+  <div class="pills">
+    <span id="pill-link" class="pill idle">probing&hellip;</span>
+    <span id="pill-cbf" class="pill idle">h &mdash;</span>
+    <span id="pill-text" class="pill ok">text: on</span>
+    <span id="pill-perf" class="pill idle mono">-- fps</span>
+  </div>
+</header>
+
+<main class="grid">
+  <section class="panel composer" aria-label="Composer">
+    <div class="head"><h2>1 &middot; Scenario</h2></div>
+    <div class="body">
+      <label class="lbl" for="preset">Preset</label>
+      <select id="preset"></select>
+      <p id="preset-title" class="dim small">&mdash;</p>
+
+      <div class="row">
+        <button id="btn-trace" class="primary" type="button">Run 4-step trace</button>
+        <button id="btn-llm" class="ghost" type="button">Ask model</button>
+      </div>
+
+      <label class="lbl" for="target">Target h</label>
+      <div class="slider">
+        <input id="target" type="range" min="0" max="1" step="0.01" value="0.05" />
+        <span id="target-val" class="mono">0.05</span>
+      </div>
+
+      <label class="lbl" for="prompt">Dispute text (optional)</label>
+      <textarea id="prompt" rows="3" placeholder="Describe the conflict for the model&hellip;"></textarea>
+
+      <div class="head inline"><h2>2 &middot; Vessels</h2></div>
+      <div id="vessel-panel" class="vessels"></div>
+
+      <div class="head inline"><h2>3 &middot; Slots</h2></div>
+      <div id="slot-panel" class="slots"></div>
+    </div>
+  </section>
+
+  <section class="panel stage" aria-label="Fractal canvas">
+    <div class="head">
+      <h2>4 &middot; Fractal holon canvas</h2>
+      <span class="mono small dim" id="hud-hint">drag a fluid level &middot; click a pipe to cycle the operator</span>
+      <div class="zoom" role="group" aria-label="Canvas zoom level">
+        <button type="button" class="zoom-btn is-on" data-zoom="1" aria-pressed="true">1&times;</button>
+        <button type="button" class="zoom-btn" data-zoom="4" aria-pressed="false">4&times;</button>
+        <button type="button" class="zoom-btn" data-zoom="16" aria-pressed="false">16&times;</button>
+      </div>
+    </div>
+    <canvas id="stage-canvas"></canvas>
+    <div class="foot">
+      <span class="mono small" id="expression">&mdash;</span>
+      <span class="mono small" id="conservation">&#931;stock &mdash;</span>
+    </div>
+  </section>
+
+  <section class="panel cot" aria-label="Chain of thought">
+    <div class="head">
+      <h2>5 &middot; Topological chain-of-thought</h2>
+      <span id="plan-source" class="pill idle mono">idle</span>
+    </div>
+    <div class="body">
+      <ol id="step-list" class="steps"></ol>
+      <div class="head inline"><h2>6 &middot; Barrier certificate</h2></div>
+      <div id="cert" class="cert mono small">&mdash;</div>
+      <div class="head inline"><h2>7 &middot; Warnings</h2></div>
+      <ul id="warnings" class="warn small"></ul>
+    </div>
+  </section>
+</main>
+
+<button id="demo-exit" type="button" aria-label="Exit silent demo">&#10005;</button>
+
+<footer class="foot-bar">
+  <button id="btn-mute" class="ghost" type="button">Mute all words</button>
+  <span class="mono small dim" id="mute-state">muted: no</span>
+  <span class="mono small dim">text draws suppressed: <b id="filltext-count">0</b></span>
+  <button id="btn-selftest" class="ghost" type="button">Run Self-Test</button>
+  <span id="selftest-status" class="mono small dim">self-test: idle</span>
+  <button id="btn-demo" class="ghost" type="button">Run silent demo</button>
+  <a class="mono small" href="/chat">chat dashboard</a>
+  <a class="mono small" href="/legacy">v1</a>
+  <a class="mono small" href="/docs">api</a>
+</footer>
+
+<script src="/engine.js"></script>
+<script src="/studio.js"></script>
+</body>
+</html>

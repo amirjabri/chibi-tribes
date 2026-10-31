@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>URP v2 - local math self-test</title>
+<link rel="stylesheet" href="style.css" />
+<style>
+  .wrap { max-width: 980px; margin: 0 auto; padding: 22px; }
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11px; }
+  th, td { text-align: left; padding: 6px 9px; border-bottom: 1px solid rgba(105,210,255,.1); }
+  th { color: var(--faint); text-transform: uppercase; letter-spacing: .12em; font-size: 9.5px; }
+  tr.fail td { background: rgba(244,63,94,.12); color: #ffd7de; }
+  tr.pass td:first-child { color: var(--emerald); }
+  tr.fail td:first-child { color: var(--rose); font-weight: 700; }
+  .summary { margin: 14px 0; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line-strong); }
+  .summary.ok { border-color: rgba(45,212,191,.6); background: rgba(45,212,191,.09); }
+  .summary.bad { border-color: rgba(244,63,94,.6); background: rgba(244,63,94,.09); }
+  h2 { font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: var(--cyan); margin: 22px 0 8px; }
+  canvas, input, select { display: none; }
+</style>
+</head>
+<body>
+<!-- app.js writes into these; they are hidden on this page. -->
+<canvas id="glyph-canvas"></canvas>
+<canvas id="phase-canvas"></canvas>
+<select id="scenario"></select>
+<input id="u1" type="range" /><input id="u2" type="range" /><input id="u3" type="range" />
+<div class="wrap">
+  <h1 style="font-size:16px;letter-spacing:.14em;text-transform:uppercase">Local math self-test</h1>
+  <p class="dim small mono">
+    Compares <code>frontend/app.js</code> against reference vectors generated from the
+    Python backend by <code>tools/make_selftest_reference.py</code>.
+  </p>
+  <div id="summary" class="summary">running&hellip;</div>
+  <div id="tables"></div>
+  <p class="dim small mono" id="live-check"></p>
+  <p class="small"><a href="/">back to the dashboard</a></p>
+</div>
+
+/* REFERENCE-BEGIN */
+const REFERENCE = {
+  "auto_find": {
+    "gain": 2.07892,
+    "h": 0.2002,
+    "safe": true,
+    "start": [
+      62.0,
+      55.0,
+      48.0
+    ],
+    "u1": 90.0,
+    "u2": 12.0,
+    "u3": 49.0
+  },
+  "beta_kl": 0.35,
+  "fnv1a": {
+    "": 2166136261,
+    "We need culvert headroom for the 1.15x storm; 40% of the marsh is dry.": 3779950429,
+    "node:7": 3674038022,
+    "urp": 1049583362
+  },
+  "parse": {
+    "keywords": [
+      "culvert",
+      "headroom"
+    ],
+    "percentages": [
+      40.0
+    ],
+    "text": "We need culvert headroom for the 1.15x storm; 40% of the marsh is dry."
+  },
+  "points": [
+    {
+      "carrier_hz": 738.245787,
+      "entropy": 1.132972862,
+      "h": -1.87872,
+      "kappa": 0.1,
+      "lens_kl": 0.000288011,
+      "node": 7,
+      "probabilities": [
+        0.020138616,
+        0.030272224,
+        0.103843602,
+        0.019924849,
+        0.049737098,
+        0.030272224,
+        0.041909531,
+        0.703901856
+      ],
+      "reason": "barrier_violation",
+      "synergy": 29.76,
+      "u1": 62.0,
+      "u2": 55.0,
+      "u3": 48.0,
+      "x_eng": 85.2992,
+      "y_eco": 28.032
+    },
+    {
+      "carrier_hz": 436.703637,
+      "entropy": 1.657554729,
+      "h": -0.008,
+      "kappa": 0.41,
+      "lens_kl": 0.00058541,
+      "node": 7,
+      "probabilities": [
+        0.110083902,
+        0.02151334,
+        0.364876856,
+        0.184149809,
+        0.179551849,
+        0.120535116,
+        0.007980797,
+        0.011308331
+      ],
+      "reason": "barrier_violation",
+      "synergy": 62.4,
+      "u1": 78.0,
+      "u2": 22.0,
+      "u3": 80.0,
+      "x_eng": 90.748,
+      "y_eco": 74.8
+    },
+    {
+      "carrier_hz": 441.117148,
+      "entropy": 1.610655689,
+      "h": 0.954545455,
+      "kappa": 1.0,
+      "lens_kl": 0.001103015,
+      "node": 4,
+      "probabilities": [
+        0.110063808,
+        0.011807846,
+        0.209039799,
+        0.357376156,
+        0.179212671,
+        0.12118035,
+        0.002415198,
+        0.008904172
+      ],
+      "reason": "mizan_condition",
+      "synergy": 85.5,
+      "u1": 90.0,
+      "u2": 10.0,
+      "u3": 95.0,
+      "x_eng": 99.0,
+      "y_eco": 99.0
+    },
+    {
+      "carrier_hz": 819.85671,
+      "entropy": 0.506687345,
+      "h": -2.8,
+      "kappa": 0.1,
+      "lens_kl": 0.000177263,
+      "node": 7,
+      "probabilities": [
+        0.002114385,
+        0.017365477,
+        0.025116573,
+        0.001761936,
+        0.002684668,
+        0.002896597,
+        0.064716522,
+        0.883343842
+      ],
+      "reason": "barrier_violation",
+      "synergy": 2.0,
+      "u1": 10.0,
+      "u2": 90.0,
+      "u3": 20.0,
+      "x_eng": 57.89,
+      "y_eco": 5.0
+    },
+    {
+      "carrier_hz": 788.262578,
+      "entropy": 0.499393427,
+      "h": -2.272727273,
+      "kappa": 0.1,
+      "lens_kl": 9.4513e-05,
+      "node": 7,
+      "probabilities": [
+        0.0416133,
+        0.002383939,
+        0.069990469,
+        0.001838196,
+        0.002383939,
+        0.002383939,
+        0.001838196,
+        0.877568023
+      ],
+      "reason": "barrier_violation",
+      "synergy": 0.0,
+      "u1": 0.0,
+      "u2": 0.0,
+      "u3": 0.0,
+      "x_eng": 28.0,
+      "y_eco": 22.0
+    },
+    {
+      "carrier_hz": 513.568997,
+      "entropy": 1.84400718,
+      "h": -1.12,
+      "kappa": 0.1,
+      "lens_kl": 0.000832246,
+      "node": 7,
+      "probabilities": [
+        0.007180411,
+        0.092772148,
+        0.142111426,
+        0.333466164,
+        0.142111426,
+        0.092772148,
+        0.092772148,
+        0.09681413
+      ],
+      "reason": "barrier_violation",
+      "synergy": 100.0,
+      "u1": 100.0,
+      "u2": 100.0,
+      "u3": 100.0,
+      "x_eng": 99.0,
+      "y_eco": 47.0
+    },
+    {
+      "carrier_hz": 671.683309,
+      "entropy": 1.445475003,
+      "h": -1.582865,
+      "kappa": 0.1,
+      "lens_kl": 0.000353246,
+      "node": 7,
+      "probabilities": [
+        0.040503363,
+        0.033248313,
+        0.180886205,
+        0.040329736,
+        0.060497212,
+        0.053106538,
+        0.033047114,
+        0.558381519
+      ],
+      "reason": "barrier_violation",
+      "synergy": 36.9075,
+      "u1": 55.5,
+      "u2": 44.5,
+      "u3": 66.5,
+      "x_eng": 81.61615,
+      "y_eco": 35.428375
+    }
+  ],
+  "tau": 0.09
+};
+/* REFERENCE-END */
+
+<script src="app.js"></script>
+<script src="selftest.js"></script>
+</body>
+</html>

@@ -5,3 +5,10 @@ __pycache__/
 .venv/
 venv/
 .DS_Store
+
+# Latent-extractor cache (regenerated on demand, never committed)
+.urp_cache/
+.env
+
+# Editor / workspace settings (per-machine)
+.vscode/

@@ -1,0 +1,306 @@
+"""FastAPI routes for the glyph compiler.
+
+Mounted by ``backend.server`` at ``/api/glyph``.  Every response that carries a
+verdict also carries the provenance of that verdict: which tier produced the plan
+(``llm`` or ``deterministic``), the barrier series, and any warnings.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Dict, List
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from .cot import TARGET_H, plan_steps, run_trace
+from .llm_plan import propose_plan
+from .operators import describe as describe_operators
+from .serialize import describe_state, serialize_state
+from .physics_verifier import THETA, WEIGHTS, drag, evaluate_triad_physics
+from .presets import PRESETS, SCENARIO_TITLES, get_preset
+from .radical_grammar import (
+    ATLAS_KEYS,
+    GLYPHS,
+    MAX_DEPTH,
+    RADICALS,
+    SLOTS,
+    STOCK_MAX,
+    STOCK_MIN,
+    WAZN,
+    count_holons,
+    triad_digest,
+    validate_triad,
+)
+
+router = APIRouter(prefix="/api/glyph", tags=["glyph"])
+
+
+class TraceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    preset: str = Field("neighborhood", min_length=2, max_length=32)
+    target: float = Field(TARGET_H, ge=0.0, le=5.0)
+    use_llm: bool = False
+    prompt: str = Field("", max_length=2000)
+
+
+class DragRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    preset: str = Field("neighborhood", min_length=2, max_length=32)
+    stocks: Dict[str, float] = Field(default_factory=dict)
+    vessel: str = Field(..., pattern="^[AMB]$")
+    delta: float = Field(..., ge=-1.0, le=1.0)
+
+
+def _preset(key: str):
+    try:
+        return get_preset(key)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/grammar")
+def grammar() -> dict:
+    """The alphabet, operators and constants the renderer needs."""
+    return {
+        "ok": True,
+        "slots": list(SLOTS),
+        "max_depth": MAX_DEPTH,
+        "stock_bounds": [STOCK_MIN, STOCK_MAX],
+        "radicals": {
+            slot: [glyph.__dict__ for glyph in group]
+            for slot, group in RADICALS.items()
+        },
+        "atlas_keys": list(ATLAS_KEYS),
+        "glyph_count": len(GLYPHS),
+        "wazn": {
+            key: {
+                "form": op.form,
+                "arabic": op.arabic,
+                "pictogram": op.pictogram,
+                "label": op.label,
+                "bonus": op.bonus,
+                "pipe_op": op.pipe_op,
+                "conserves": op.conserves,
+            }
+            for key, op in WAZN.items()
+        },
+        "weights": dict(WEIGHTS),
+        "theta": THETA,
+        "target_h": TARGET_H,
+    }
+
+
+@router.get("/operators")
+def operators() -> dict:
+    return {"ok": True, "operators": describe_operators()}
+
+
+@router.get("/presets")
+def presets() -> dict:
+    rows: List[dict] = []
+    for key, triad in PRESETS.items():
+        report = evaluate_triad_physics(triad)
+        rows.append(
+            {
+                "key": key,
+                "title": SCENARIO_TITLES[key],
+                "wazn": triad.wazn,
+                "holons": count_holons(triad),
+                "digest": triad_digest(triad)[:16],
+                "h": report["cbf_hx"],
+                "safe": report["safe"],
+                "scores": report["scores"],
+            }
+        )
+    return {"ok": True, "count": len(rows), "presets": rows}
+
+
+@router.get("/presets/{key}")
+def preset_detail(key: str) -> dict:
+    triad = _preset(key)
+    return {
+        "ok": True,
+        "key": key,
+        "title": SCENARIO_TITLES.get(key, key),
+        "triad": triad.model_dump(mode="json"),
+        "physics": evaluate_triad_physics(triad),
+        "validation": validate_triad(triad),
+        "digest": triad_digest(triad),
+    }
+
+
+@router.post("/trace")
+async def trace(request: TraceRequest) -> dict:
+    """Run the four-step trace, optionally with model-proposed steps."""
+    triad = _preset(request.preset)
+    plan_result = None
+    plans = plan_steps()
+    if request.use_llm:
+        plan_result = await propose_plan(request.prompt or request.preset, triad)
+        plans = plan_result.plans
+    result = run_trace(triad, target=request.target, plans=plans)
+    payload: Dict[str, Any] = {
+        "ok": not result.issues,
+        "preset": request.preset,
+        "target": request.target,
+        "trace": result.to_dict(),
+        "plan": (
+            plan_result.to_dict()
+            if plan_result
+            else {
+                "source": "deterministic",
+                "attempts": 0,
+                "warnings": [],
+                "provenance": {},
+                "steps": [
+                    {
+                        "form": plan.form,
+                        "name": plan.name,
+                        "action": plan.action,
+                        "slots": plan.slots,
+                        "draw": plan.draw,
+                    }
+                    for plan in plans
+                ],
+            }
+        ),
+    }
+    if result.issues:
+        raise HTTPException(status_code=422, detail=payload)
+    return payload
+
+
+@router.post("/drag")
+def drag_vessel(request: DragRequest) -> dict:
+    """Conservation-aware interactive edit; returns authoritative physics."""
+    triad = _preset(request.preset)
+    stocks = dict(request.stocks) if request.stocks else triad.stocks()
+    for key in ("A", "M", "B"):
+        stocks.setdefault(key, triad.holons[key].stock)
+    try:
+        updated, applied, unapplied = drag(stocks, request.vessel, request.delta)
+    except KeyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    new_triad = triad.with_stocks(updated)
+    report = evaluate_triad_physics(new_triad)
+    return {
+        "ok": True,
+        "stocks": {k: round(v, 6) for k, v in updated.items()},
+        "applied": round(applied, 9),
+        "unapplied": round(unapplied, 9),
+        "conserved_total": round(sum(updated.values()), 9),
+        "physics": report,
+        "expression": _expression(new_triad),
+    }
+
+
+def _expression(triad) -> str:
+    """A compact text mirror of the pictographic equation (UI convenience).
+
+    Delegates to :func:`serialize.serialize_state` so the API, the harvester and
+    the tests can never drift into two different encodings.
+    """
+    return serialize_state(triad)
+
+
+# ---------------------------------------------------------------------------
+# Browser self-test beacon
+# ---------------------------------------------------------------------------
+
+#: Routes to uvicorn's logger so a real browser run is visible in the server log
+#: even if the client never renders the response.
+logger = logging.getLogger("uvicorn.error")
+
+#: Frame budget the studio asserts.  Held server-side so the verdict is not
+#: decided solely by the client that is being tested.
+FRAME_BUDGET_MS = 6.0
+
+_SELFTEST_REPORTS: List[dict] = []
+_SELFTEST_KEEP = 20
+
+
+class SelftestZoom(BaseModel):
+    """One muted render pass at a given semantic-zoom level."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    zoom: int = Field(..., ge=1, le=16)
+    frames: int = Field(..., ge=1, le=600)
+    p50_ms: float = Field(..., ge=0.0)
+    p95_ms: float = Field(..., ge=0.0)
+    max_ms: float = Field(..., ge=0.0)
+    filltext_leaks: int = Field(..., ge=0)
+    suppressed: int = Field(..., ge=0)
+
+
+class SelftestReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_agent: str = Field("", max_length=300)
+    muted: bool = True
+    zoom_passes: List[SelftestZoom] = Field(min_length=1, max_length=6)
+    note: str = Field("", max_length=500)
+
+
+@router.post("/selftest-report")
+def selftest_report(report: SelftestReport) -> dict:
+    """Accept a browser render report and judge it against the invariants."""
+    leaks = sum(item.filltext_leaks for item in report.zoom_passes)
+    suppressed = sum(item.suppressed for item in report.zoom_passes)
+    worst_p95 = max(item.p95_ms for item in report.zoom_passes)
+    zooms = sorted(item.zoom for item in report.zoom_passes)
+
+    checks = {
+        "zooms_are_1_4_16": zooms == [1, 4, 16],
+        "no_filltext_leaks": leaks == 0,
+        "gate_was_exercised": suppressed > 0,
+        "p95_within_budget": worst_p95 <= FRAME_BUDGET_MS,
+        "muted": report.muted,
+    }
+    ok = all(checks.values())
+    entry = {
+        "ok": ok,
+        "checks": checks,
+        "worst_p95_ms": round(worst_p95, 3),
+        "frame_budget_ms": FRAME_BUDGET_MS,
+        "leaks": leaks,
+        "suppressed": suppressed,
+        "zooms": zooms,
+        "user_agent": report.user_agent,
+        "note": report.note,
+        "received_at": time.time(),
+    }
+    _SELFTEST_REPORTS.append(entry)
+    del _SELFTEST_REPORTS[:-_SELFTEST_KEEP]
+
+    logger.info(
+        "glyph selftest ok=%s leaks=%d suppressed=%d worst_p95=%.2fms zooms=%s ua=%s",
+        ok,
+        leaks,
+        suppressed,
+        worst_p95,
+        zooms,
+        report.user_agent[:80],
+    )
+    entry["report_id"] = len(_SELFTEST_REPORTS)
+    return entry
+
+
+@router.get("/selftest-report")
+def selftest_reports(limit: int = 5) -> dict:
+    """Recent reports, so a browser run can be verified from the shell."""
+    keep = max(1, min(int(limit), _SELFTEST_KEEP))
+    recent = list(reversed(_SELFTEST_REPORTS))[:keep]
+    return {
+        "ok": True,
+        "count": len(_SELFTEST_REPORTS),
+        "budget_ms": FRAME_BUDGET_MS,
+        "reports": recent,
+    }
+
+
+__all__ = ["router"]

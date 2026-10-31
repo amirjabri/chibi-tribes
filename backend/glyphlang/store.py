@@ -22,7 +22,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 from .presets import SCENARIO_SPECS, build_triad
 from .radical_grammar import TRIAD_KEYS, Triad, validate_triad
@@ -48,13 +48,15 @@ def _path(key: str) -> Path:
     return preset_dir() / ("%s.json" % key)
 
 
-def check_key(key: str) -> str:
+def check_key(key: str, reserved: Optional[Iterable[str]] = None) -> str:
+    """Validate a key, refusing any name that is already built in."""
     if not SLUG.match(key or ""):
         raise StoreError(
             "key %r must match %s" % (key, SLUG.pattern)
         )
-    if key in SCENARIO_SPECS:
-        raise StoreError("%r is a built-in preset; fork it instead" % key)
+    blocked = set(SCENARIO_SPECS) if reserved is None else set(reserved)
+    if key in blocked:
+        raise StoreError("%r is a built-in name; fork it instead" % key)
     return key
 
 
@@ -103,7 +105,7 @@ def validate_spec(spec: object) -> Triad:
 def load(key: str) -> Optional[Triad]:
     """The stored triad for ``key``, or ``None`` when it does not exist."""
     body = _read(_path(key))
-    if body is None:
+    if body is None or body.get("kind", "triad") == "dag":
         return None
     try:
         return validate_spec(body.get("spec"))
@@ -113,7 +115,9 @@ def load(key: str) -> Optional[Triad]:
 
 def spec_of(key: str) -> Optional[dict]:
     body = _read(_path(key))
-    return body.get("spec") if body else None
+    if not body or body.get("kind", "triad") == "dag":
+        return None
+    return body.get("spec")
 
 
 def load_all() -> Dict[str, Triad]:
@@ -133,9 +137,47 @@ def save(key: str, spec: dict) -> Triad:
     """Validate, then write atomically (tmp file + ``os.replace``)."""
     check_key(key)
     triad = validate_spec(spec)
+    _write(key, {"schema": SCHEMA_VERSION, "kind": "triad", "key": key, "spec": spec})
+    return triad
+
+
+def save_dag(
+    key: str, spec: dict, reserved: Optional[Iterable[str]] = None
+) -> dict:
+    """Write a DAG spec.  Validation of the graph belongs to ``dag.validate_dag``."""
+    check_key(key, reserved)
+    if not isinstance(spec, dict) or "nodes" not in spec or "edges" not in spec:
+        raise StoreError("dag spec must be an object with 'nodes' and 'edges'")
+    _write(key, {"schema": SCHEMA_VERSION, "kind": "dag", "key": key, "spec": spec})
+    return spec
+
+
+def load_dag_spec(key: str) -> Optional[dict]:
+    """The stored DAG spec for ``key``, or ``None`` when it is not a DAG file."""
+    body = _read(_path(key))
+    if not body or body.get("kind") != "dag":
+        return None
+    spec = body.get("spec")
+    return spec if isinstance(spec, dict) else None
+
+
+def load_all_dag_specs() -> Dict[str, dict]:
+    """Every stored DAG spec; broken or non-DAG files are skipped."""
+    out: Dict[str, dict] = {}
+    directory = preset_dir()
+    if not directory.is_dir():
+        return out
+    for path in sorted(directory.glob("*.json")):
+        spec = load_dag_spec(path.stem)
+        if spec is not None:
+            out[path.stem] = spec
+    return out
+
+
+def _write(key: str, payload: dict) -> None:
+    """Atomic write: a complete temp file replaces the target in one rename."""
     directory = preset_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    payload = {"schema": SCHEMA_VERSION, "key": key, "spec": spec}
     handle, tmp = tempfile.mkstemp(dir=str(directory), suffix=".json.tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
@@ -145,7 +187,6 @@ def save(key: str, spec: dict) -> Triad:
     except OSError as exc:
         Path(tmp).unlink(missing_ok=True)
         raise StoreError("could not write preset: %s" % exc) from exc
-    return triad
 
 
 def delete(key: str) -> bool:
@@ -182,8 +223,11 @@ __all__ = [
     "delete",
     "load",
     "load_all",
+    "load_all_dag_specs",
+    "load_dag_spec",
     "preset_dir",
     "save",
+    "save_dag",
     "spec_from_triad",
     "spec_of",
     "validate_spec",

@@ -24,11 +24,12 @@ own tests; it is not described here.
 
 | | |
 |---|---|
-| Tests | **181**, stdlib `unittest`, no pytest required |
+| Tests | **204**, stdlib `unittest`, no pytest required |
 | Presets | **4** authored scenarios, **39 holons** each (3 → 9 → 27 lattice) |
 | Barrier | `h ≥ 0` gate with safety target `h ≥ 0.05`, evaluated per step |
 | Conservation | `Σstock` invariant; only `form_6` may create, and must declare it |
 | Operators | **40×40** analytic matrices (5 slot blocks × 8 octave anchors) |
+| DAG algebra | split/merge couplings over a graph of triads; `h_dag = min_k h_k`, `Σstock` conserved |
 | Frame budget | browser self-test asserts **p95 ≤ 6 ms** at 1× / 4× / 16× |
 | LLM | JSON-mode planner, numeric fields barred, **1 repair retry**, deterministic fallback |
 
@@ -285,7 +286,7 @@ cybernetic_harness/
 │   ├── studio/{index.html,studio.js,engine.js,studio.css}   # v2 studio
 │   └── index.html, app.js, selftest.*                        # v1 dashboards
 ├── experiments/ablate.py    # the table above, reproducible
-├── tests/                   # 181 stdlib unittest cases
+├── tests/                   # 204 stdlib unittest cases
 ├── .github/workflows/tests.yml
 ├── requirements.txt
 └── LICENSE                  # MIT
@@ -306,7 +307,7 @@ cybernetic_harness/
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -v      # 181 tests
+python -m unittest discover -s tests -v      # 204 tests
 python -m experiments.ablate                 # deterministic arm needs no key
 ```
 
@@ -330,6 +331,11 @@ are load-sensitive: a busy machine can trip the 5 ms physics budget.
 3. Run the ablation over multiple samples and models instead of one per preset.
 4. Optional grammar-constrained decoding, which would make the repair loop
    mostly unnecessary.
+5. Multi-branch graphs have no canvas yet: `dag.py` and `/api/glyph/dags/*` are
+   wired and tested, but the studio still renders a single triad. Measured on the
+   built-in diamond, a live model gets a graph plan accepted on the **repair
+   retry**, not the first attempt (`attempts: 2`); the deterministic graph plan
+   remains the fallback and `source` always says which was used.
 
 ## Limitations
 

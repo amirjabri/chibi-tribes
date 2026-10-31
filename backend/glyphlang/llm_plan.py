@@ -31,6 +31,9 @@ from .radical_grammar import RADICALS, WAZN, Triad
 MAX_REPAIR_ATTEMPTS = 1
 #: Output budget.  JSON mode can truncate mid-object without one.
 MAX_TOKENS = 900
+#: A graph plan needs one 4-step plan per node, so it needs more room than a
+#: single triad; too small a budget truncates the JSON mid-object.
+DAG_MAX_TOKENS = 2600
 #: Characters of the reasoning trace kept in the response; the rest is hashed.
 REASONING_PREVIEW_CHARS = 600
 
@@ -260,7 +263,9 @@ class EmptyCompletion(RuntimeError):
     """The provider answered, but the body was blank (JSON mode's space filler)."""
 
 
-def request_body(messages: Sequence[dict], cfg: LLMSettings) -> dict:
+def request_body(
+    messages: Sequence[dict], cfg: LLMSettings, max_tokens: Optional[int] = None
+) -> dict:
     """The exact JSON sent to the provider.  Pure, so tests can assert it.
 
     Thinking mode is opt-in.  ``temperature`` is omitted there on purpose: the
@@ -270,7 +275,7 @@ def request_body(messages: Sequence[dict], cfg: LLMSettings) -> dict:
     body: Dict[str, object] = {
         "model": cfg.model,
         "messages": list(messages),
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": int(max_tokens or MAX_TOKENS),
     }
     if getattr(cfg, "thinking", False) is True:
         body["thinking"] = {"type": "enabled"}
@@ -304,7 +309,10 @@ def _provenance(cfg: LLMSettings, reasoning: str) -> Dict[str, object]:
 
 
 async def _chat(
-    messages: List[dict], cfg: LLMSettings, client: Optional[httpx.AsyncClient] = None
+    messages: List[dict],
+    cfg: LLMSettings,
+    client: Optional[httpx.AsyncClient] = None,
+    max_tokens: Optional[int] = None,
 ) -> Tuple[str, str]:
     """One provider round-trip returning ``(content, reasoning_content)``.
 
@@ -322,7 +330,7 @@ async def _chat(
                 "Content-Type": "application/json",
                 "X-Title": "URP Glyph Compiler",
             },
-            json=request_body(messages, cfg),
+            json=request_body(messages, cfg, max_tokens),
         )
         if response.status_code >= 400:
             raise RuntimeError(f"provider HTTP {response.status_code}")
@@ -431,8 +439,309 @@ async def propose_plan(
     )
 
 
+# ---------------------------------------------------------------------------
+# Multi-node (DAG) planning
+# ---------------------------------------------------------------------------
+
+DAG_SYSTEM_PROMPT = """You are the semantic half of a neuro-symbolic conflict compiler,
+planning across a small directed acyclic graph of triads (nodes) joined by
+coupling pipes (edges). You choose glyphs, one wazn operator per step for every
+node, and one wazn operator per pipe. You NEVER compute or output numbers: no
+h(x), no score, no stock delta, no weight, no probability.
+
+Vessels: A (one party), M (the mediator reservoir), B (the other party). Each
+vessel exposes exactly four replaceable radical slots: crown, wall, affect, base.
+Stock is NOT a slot: you may only move a bounded fraction of the reservoir into
+the parties via "draw" (0.0 to 0.25).
+
+Operators, exact keys only - never append the pipe word:
+  form_8 pinch, form_3 raw, form_5 sieve, form_10 sieve, form_6 reciprocity.
+
+Rules for slot choices:
+- Name glyph keys ONLY from the VOCABULARY supplied in the user message.
+- Every negative crown, wall, affect and base must be replaced by a positive one
+  by the fourth step.  The barrier cannot reach 0.05 while a vessel still
+  carries a negative crown, no matter how much stock it is given.
+- Later steps must not lower a vessel's prospects.
+
+Produce exactly four steps per node in this order of intent:
+  1. form_8   diagnose the conflict
+  2. form_5   stop the leaks: buffering wall and absorbing base
+  3. form_10  selective membrane
+  4. form_6   reciprocity, converting conflict into resource
+
+Return ONE json object, no prose, no markdown fences:
+{"node_steps":{"headwaters":[{"form":"form_8","name":"diagnose","slots":{},"draw":0.0},{"form":"form_5","name":"buffer","slots":{"A":{"wall":"vortex","base":"sponge"}},"draw":0.06},{"form":"form_10","name":"membrane","slots":{"A":{"crown":"hybrid_shield","affect":"calm"}},"draw":0.06},{"form":"form_6","name":"reciprocity","slots":{"A":{"crown":"sun_rain","affect":"thriving"}},"draw":0.0}],"agri_branch":[{"form":"form_8","name":"diagnose","slots":{},"draw":0.0},{"form":"form_5","name":"buffer","slots":{"B":{"wall":"vortex","base":"sponge"}},"draw":0.06},{"form":"form_10","name":"membrane","slots":{"B":{"crown":"hybrid_shield","affect":"calm"}},"draw":0.06},{"form":"form_6","name":"reciprocity","slots":{"B":{"crown":"iso_lock","affect":"thriving"}},"draw":0.0}]},"edge_forms":{"split_agri":"form_5"}}
+
+Every node in the graph gets exactly four steps; every edge gets one legal form.
+"""
+
+DAG_REPAIR_SUFFIX = """
+Your graph plan was rejected by the deterministic verifier:
+
+{error}
+
+Fix it and return the corrected json object only. Remember: every node gets
+exactly four steps, every edge gets one legal form, and no numeric fields other
+than the bounded "draw" fraction.
+"""
+
+
+class LLMDAGPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    node_steps: Dict[str, List[LLMStep]] = Field(default_factory=dict)
+    edge_forms: Dict[str, str] = Field(default_factory=dict)
+
+
+@dataclass
+class DAGPlanResult:
+    """Per-node plans, per-edge forms, and where they came from."""
+
+    plans: Dict[str, List[StepPlan]]
+    edge_forms: Dict[str, str]
+    source: str
+    attempts: int = 0
+    latency_ms: float = 0.0
+    warnings: List[str] = field(default_factory=list)
+    provenance: Dict[str, object] = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {
+            "source": self.source,
+            "attempts": self.attempts,
+            "latency_ms": round(self.latency_ms, 1),
+            "warnings": list(self.warnings),
+            "provenance": dict(self.provenance),
+            "edge_forms": dict(self.edge_forms),
+            "nodes": {
+                node_id: [
+                    {
+                        "form": plan.form,
+                        "name": plan.name,
+                        "action": plan.action,
+                        "slots": plan.slots,
+                        "draw": plan.draw,
+                    }
+                    for plan in plans
+                ]
+                for node_id, plans in self.plans.items()
+            },
+        }
+
+
+def deterministic_dag_plan(dag) -> DAGPlanResult:
+    """Every node gets the shipped four-step plan; every edge keeps its form."""
+    return DAGPlanResult(
+        plans={node.id: plan_steps() for node in dag.nodes},
+        edge_forms={edge.id: edge.form for edge in dag.edges},
+        source="deterministic",
+        warnings=["deterministic fallback: no model plan was used"],
+    )
+
+
+def dag_prompt_brief(dag, resolver=None) -> str:
+    """Topological node list, current glyphs, and the bottleneck node."""
+    from . import dag as dag_module
+    from .physics_verifier import margin_report
+
+    triads = {node.id: dag_module.expand_node(node, resolver) for node in dag.nodes}
+    reports = {node_id: margin_report(triad) for node_id, triad in triads.items()}
+    bottleneck = min(reports, key=lambda node_id: reports[node_id]["cbf_hx"])
+
+    lines = ["GRAPH: %s (%s)" % (dag.key, dag.title), "EDGES:"]
+    for edge in dag.edges:
+        lines.append(
+            "  %s: %s.%s -> %s.%s via %s weight %.2f"
+            % (
+                edge.id,
+                edge.src_node,
+                edge.src_vessel,
+                edge.dst_node,
+                edge.dst_vessel,
+                edge.form,
+                edge.weight,
+            )
+        )
+    lines.append("NODES IN TOPOLOGICAL ORDER:")
+    for node_id in dag_module.topological_order(dag):
+        holon = triads[node_id].holons["A"]
+        lines.append(
+            "  %s: A crown=%s wall=%s affect=%s base=%s stock=%.3f h=%+.3f"
+            % (
+                node_id,
+                holon.crown,
+                holon.wall,
+                holon.affect,
+                holon.base,
+                triads[node_id].holons["A"].stock,
+                reports[node_id]["cbf_hx"],
+            )
+        )
+    lines.append(
+        "BOTTLENECK NODE (holds min h): %s at %+.3f"
+        % (bottleneck, reports[bottleneck]["cbf_hx"])
+    )
+    lines.append("VOCABULARY:")
+    for slot, keys in vocabulary().items():
+        lines.append("  %s: %s" % (slot, ", ".join(keys)))
+    lines.append("OPERATORS: " + ", ".join(sorted(WAZN)))
+    return "\n".join(lines)
+
+def parse_dag_plan(content: str, dag):
+    """Parse a graph reply and validate it against the actual graph."""
+    import json
+
+    body = (content or "").strip()
+    if body.startswith("```"):
+        body = body.strip("`")
+        body = body.split("\n", 1)[1] if "\n" in body else body
+    start, end = body.find("{"), body.rfind("}")
+    if start >= 0 and end > start:
+        body = body[start : end + 1]
+    if not body:
+        raise ValueError("empty reply")
+    try:
+        raw = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise ValueError("invalid JSON: %s" % exc) from exc
+    _reject_scores(raw)
+    try:
+        plan = LLMDAGPlan.model_validate(raw)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first.get("loc", ()))
+        raise ValueError("schema violation at %s: %s" % (where, first.get("msg"))) from exc
+
+    node_ids = {node.id for node in dag.nodes}
+    missing = sorted(node_ids - set(plan.node_steps))
+    extra = sorted(set(plan.node_steps) - node_ids)
+    if missing:
+        raise ValueError("missing node plan(s): %s" % ", ".join(missing))
+    if extra:
+        raise ValueError("unknown node(s): %s" % ", ".join(extra))
+
+    plans: Dict[str, List[StepPlan]] = {}
+    for node_id, steps in plan.node_steps.items():
+        if len(steps) != 4:
+            raise ValueError(
+                "node %s: exactly four steps required, found %d" % (node_id, len(steps))
+            )
+        plans[node_id] = to_step_plans(LLMPlan(steps=steps))
+
+    edge_ids = {edge.id for edge in dag.edges}
+    unknown = sorted(set(plan.edge_forms) - edge_ids)
+    if unknown:
+        raise ValueError("unknown edge(s): %s" % ", ".join(unknown))
+    for edge_id, form in plan.edge_forms.items():
+        if form not in WAZN:
+            raise ValueError("edge %s: %r is not a wazn operator" % (edge_id, form))
+    return plans, dict(plan.edge_forms)
+
+
+async def propose_dag_plan(
+    dag,
+    cfg: Optional[LLMSettings] = None,
+    use_llm: bool = True,
+    client: Optional[httpx.AsyncClient] = None,
+    resolver=None,
+) -> DAGPlanResult:
+    """Ask the model for per-node plans and per-edge forms; the engine gates it.
+
+    The graph verdict is ``run_dag_trace``: a schema-valid reply that leaves a
+    branch below ``TARGET_H`` is rejected and sent back once, with the failing
+    node id in the message.  After that the deterministic graph plan is used and
+    the result says so.
+    """
+    from . import dag as dag_module
+
+    cfg = cfg or default_settings
+    if not use_llm or not cfg.configured:
+        result = deterministic_dag_plan(dag)
+        result.warnings = [
+            "llm disabled by request"
+            if not use_llm
+            else "no URP_LLM_API_KEY or OPENROUTER_API_KEY configured"
+        ]
+        result.provenance = _provenance(cfg, "")
+        return result
+
+    started = time.perf_counter()
+    messages: List[dict] = [
+        {"role": "system", "content": DAG_SYSTEM_PROMPT},
+        {"role": "user", "content": dag_prompt_brief(dag, resolver)},
+    ]
+    warnings: List[str] = []
+    last_error = ""
+    attempts = 0
+    reasoning = ""
+
+    for attempt in range(MAX_REPAIR_ATTEMPTS + 1):
+        try:
+            content, reasoning = await _chat(
+                messages, cfg, client, max_tokens=DAG_MAX_TOKENS
+            )
+        except EmptyCompletion as exc:
+            attempts = attempt + 1
+            warnings.append("attempt %d: %s" % (attempts, exc))
+            continue
+        except Exception as exc:  # noqa: BLE001 - transport boundary
+            warnings.append("provider unavailable: %s" % exc)
+            break
+        attempts = attempt + 1
+        try:
+            plans, edge_forms = parse_dag_plan(content, dag)
+        except ValueError as exc:
+            last_error = str(exc)
+            messages = messages + [
+                {"role": "assistant", "content": content[:3000]},
+                {"role": "user", "content": DAG_REPAIR_SUFFIX.format(error=last_error)},
+            ]
+            continue
+
+        trace = dag_module.run_dag_trace(
+            dag, resolver=resolver, plans_by_node=plans, edge_forms=edge_forms
+        )
+        if not trace.issues:
+            return DAGPlanResult(
+                plans=plans,
+                edge_forms=edge_forms,
+                source="llm",
+                attempts=attempts,
+                latency_ms=(time.perf_counter() - started) * 1000.0,
+                warnings=warnings,
+                provenance=_provenance(cfg, reasoning),
+            )
+        last_error = "; ".join(trace.issues)
+        warnings.append("attempt %d rejected: %s" % (attempts, last_error))
+        messages = messages + [
+            {"role": "assistant", "content": content[:3000]},
+            {"role": "user", "content": DAG_REPAIR_SUFFIX.format(error=last_error)},
+        ]
+
+    warnings.append(
+        "fell back to the deterministic graph plan"
+        + (": %s" % last_error if last_error else "")
+    )
+    result = deterministic_dag_plan(dag)
+    result.warnings = warnings
+    result.attempts = attempts
+    result.latency_ms = (time.perf_counter() - started) * 1000.0
+    result.provenance = _provenance(cfg, reasoning)
+    return result
+
+
 __all__ = [
+    "DAGPlanResult",
+    "DAG_REPAIR_SUFFIX",
+    "DAG_SYSTEM_PROMPT",
     "EmptyCompletion",
+    "LLMDAGPlan",
+    "dag_prompt_brief",
+    "deterministic_dag_plan",
+    "parse_dag_plan",
+    "propose_dag_plan",
+
     "LLMPlan",
     "LLMStep",
     "MAX_REPAIR_ATTEMPTS",

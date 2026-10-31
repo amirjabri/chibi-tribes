@@ -13,6 +13,7 @@ different, the tutorial is stale, so please open an issue.
 | [05 — run the ablation](05-run-the-ablation.md) | reproduce the schema-only versus verifier-gate table |
 | [06 — author a preset](06-author-a-preset.md) | fork a scenario and change its slots, stock and title |
 | [07 — fork and share](07-fork-and-share-a-preset.md) | move a motif between machines as a reviewable JSON file |
+| [08 — compose a DAG](08-compose-a-dag.md) | view and build a split/merge graph, driven by `min_k h_k` |
 
 ## Before you start
 

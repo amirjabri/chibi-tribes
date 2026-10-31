@@ -24,7 +24,7 @@ own tests; it is not described here.
 
 | | |
 |---|---|
-| Tests | **204**, stdlib `unittest`, no pytest required |
+| Tests | **207**, stdlib `unittest`, no pytest required |
 | Presets | **4** authored scenarios, **39 holons** each (3 → 9 → 27 lattice) |
 | Barrier | `h ≥ 0` gate with safety target `h ≥ 0.05`, evaluated per step |
 | Conservation | `Σstock` invariant; only `form_6` may create, and must declare it |
@@ -54,10 +54,11 @@ python -m backend --serve   # studio + API on http://127.0.0.1:8765/
 
 ## Tutorials
 
-Seven short, hands-on lessons in [`docs/tutorials/`](docs/tutorials/index.md):
+Eight short, hands-on lessons in [`docs/tutorials/`](docs/tutorials/index.md):
 your first trace, reading the canvas, the silent demo, asking the model,
-reproducing the ablation, authoring a motif of your own, and sharing it as JSON.
-Lessons 01, 02, 03, 05, 06 and 07 need no API key.
+reproducing the ablation, authoring a motif of your own, sharing it as JSON, and
+composing a split/merge graph. Lessons 01, 02, 03, 05, 06, 07 and 08 need no API
+key.
 
 ## Authoring
 
@@ -65,6 +66,20 @@ Panel **8 · Compose** forks a scenario and edits its glyph keys, stock and titl
 inside the fixed 24-glyph alphabet, then saves it to `presets/<key>.json` for
 versioning. Built-ins are read-only, and every save is validated by the same
 `Triad` models the engine uses — see [tutorial 06](docs/tutorials/06-author-a-preset.md).
+
+## Graphs
+
+Panel **9 · Graph** wires several triads into a split/merge DAG and renders it in
+world space — nodes by topological rank, coupling pipes as Bezier curves with
+sprite operator badges, and the network barrier `h_dag = min_k h_k` on top. The
+camera zooms `0.25×`…`16×` at the cursor, drags to pan, and `0` fits the graph.
+`?dag=watershed_split_merge` deep-links straight to the built-in diamond:
+
+![The graph view: four nodes, split and merge pipes, master h_dag](docs/shots/graph-macro.png)
+
+A plan is accepted only when every branch and the merge sink clear `h >= 0.05`
+simultaneously; one starved branch rejects the whole network. See
+[tutorial 08](docs/tutorials/08-compose-a-dag.md).
 
 ## The silent demo
 
@@ -286,7 +301,7 @@ cybernetic_harness/
 │   ├── studio/{index.html,studio.js,engine.js,studio.css}   # v2 studio
 │   └── index.html, app.js, selftest.*                        # v1 dashboards
 ├── experiments/ablate.py    # the table above, reproducible
-├── tests/                   # 204 stdlib unittest cases
+├── tests/                   # 207 stdlib unittest cases
 ├── .github/workflows/tests.yml
 ├── requirements.txt
 └── LICENSE                  # MIT
@@ -307,7 +322,7 @@ cybernetic_harness/
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -v      # 204 tests
+python -m unittest discover -s tests -v      # 207 tests
 python -m experiments.ablate                 # deterministic arm needs no key
 ```
 
@@ -331,11 +346,12 @@ are load-sensitive: a busy machine can trip the 5 ms physics budget.
 3. Run the ablation over multiple samples and models instead of one per preset.
 4. Optional grammar-constrained decoding, which would make the repair loop
    mostly unnecessary.
-5. Multi-branch graphs have no canvas yet: `dag.py` and `/api/glyph/dags/*` are
-   wired and tested, but the studio still renders a single triad. Measured on the
-   built-in diamond, a live model gets a graph plan accepted on the **repair
-   retry**, not the first attempt (`attempts: 2`); the deterministic graph plan
-   remains the fallback and `source` always says which was used.
+5. Graph authoring is a single page: nodes and pipes can be added, run, saved and
+   exported, but per-node slot overrides are not editable from the UI yet, and the
+   macro canvas has no measured frame distribution — only the declared
+   `FRAME_BUDGET_MACRO_MS = 12.0` alongside the strict 6 ms triad gate. Measured on
+   the built-in diamond, a live model gets a graph plan accepted on the **repair
+   retry**, not the first attempt (`attempts: 2`).
 
 ## Limitations
 

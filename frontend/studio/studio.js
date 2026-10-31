@@ -74,6 +74,7 @@
         bindZoomInput();
         bindDemo();
         bindCompose();
+        bindDag();
         return loadPreset().then(function () {
           return applyUrlState();
         });
@@ -104,6 +105,8 @@
       .then(function (payload) {
         Engine.setPreset(payload);
         Engine.setStepPhysics(null);
+        Engine.clearDag();
+        app.dag = null;
         app.payload = payload;
         app.physics = payload.physics;
         app.trace = null;
@@ -124,8 +127,12 @@
 
   function buildAtlas(triad) {
     var pictograms = [];
-    Object.keys(window.__glyphPictograms).forEach(function (key) {
+    Object.keys(window.__glyphPictograms || {}).forEach(function (key) {
       pictograms.push(window.__glyphPictograms[key]);
+    });
+    // Coupling badges are wazn pictograms, drawn as sprites like everything else.
+    Object.keys(window.__waznParts || {}).forEach(function (key) {
+      pictograms.push(window.__waznParts[key].pictogram);
     });
     ["A", "M", "B"].forEach(function (key) {
       var holon = triad.holons[key];
@@ -136,6 +143,102 @@
     });
     Engine.buildAtlas(pictograms);
   }
+
+  /* -- multi-branch graph view -------------------------------------------
+     A graph is fetched with its trace, handed to the engine and framed by the
+     camera.  Nothing here recomputes a number: the frame strip is whatever
+     run_dag_trace produced on the server. */
+
+  function applyDagFrame(index) {
+    var frames = (app.dagTrace && app.dagTrace.frames) || [];
+    if (!frames.length) return null;
+    var bounded = Math.max(0, Math.min(frames.length - 1, Number(index) || 0));
+    Engine.setDagFrame(frames[bounded]);
+    app.dagStep = bounded;
+    return frames[bounded];
+  }
+
+  function fitDag() {
+    var canvas = $("stage-canvas");
+    if (!canvas) return;
+    var rect = canvas.getBoundingClientRect();
+    Engine.fitWorld(rect.width, rect.height);
+    syncDagHud();
+  }
+
+  function syncDagHud() {
+    var node = $("dag-zoom");
+    if (!node) return;
+    node.textContent = Math.round(Engine.getCamera().scale * 100) + "%";
+  }
+
+  function renderDagStatus(payload) {
+    var node = $("dag-status");
+    if (!node) return;
+    var trace = (payload && payload.trace) || {};
+    var source = (payload && payload.plan && payload.plan.source) || "?";
+    var worst = Number(trace.h_dag || 0);
+    node.textContent =
+      source + " \u00b7 h_dag " + (worst >= 0 ? "+" : "") + worst.toFixed(3) +
+      " \u00b7 " + (trace.safe ? "safe" : "rejected");
+    node.className = "mono small " + (trace.safe ? "ok-text" : "bad-text");
+  }
+
+  function loadDag(key, options) {
+    var useLlm = Boolean(options && options.useLlm);
+    return getJSON("/api/glyph/dags/" + encodeURIComponent(key))
+      .then(function (detail) {
+        app.dag = detail.dag;
+        return getJSON("/api/glyph/dags/trace", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: key, use_llm: useLlm }),
+        });
+      })
+      .then(function (payload) {
+        app.dagTrace = payload.trace;
+        applyDagFrame(payload.trace.frames.length - 1);
+        Engine.setDag(app.dag, (payload.trace.frames || []).slice(-1)[0]);
+        fitDag();
+        renderDagStatus(payload);
+        renderDagDraft();
+        return payload;
+      })
+      .catch(function (error) {
+        renderWarnings(["graph: " + error.message]);
+        return null;
+      });
+  }
+
+  function showPreset() {
+    Engine.clearDag();
+    app.dag = null;
+    app.dagTrace = null;
+    renderDagStatus(null);
+    var status = $("dag-status");
+    if (status) {
+      status.textContent = "\u2014";
+      status.className = "mono small dim";
+    }
+    return loadPreset();
+  }
+
+  function refreshDagList() {
+    return getJSON("/api/glyph/dags").then(function (payload) {
+      var select = $("dag-select");
+      if (!select) return payload;
+      var current = select.value;
+      select.innerHTML = payload.dags
+        .map(function (row) {
+          var label = row.title + (row.source === "user" ? "  (custom)" : "");
+          return '<option value="' + row.key + '">' + label + "</option>";
+        })
+        .join("");
+      if (current) select.value = current;
+      return payload;
+    });
+  }
+
 
   function runTrace(useLlm) {
     var button = useLlm ? $("btn-llm") : $("btn-trace");
@@ -309,6 +412,7 @@
       Engine.setDrag(null);
     });
     canvas.addEventListener("click", function (event) {
+      if (Engine.dagActive()) return; // the graph view has no vessel picking
       var key = pick(event);
       if (!key) return;
       // At 16x a click descends into the vessel's child triad; below that it
@@ -442,6 +546,8 @@
     var path = Engine.focusPath();
     if (path.length) params.set("focus", path.join("."));
     else params.delete("focus");
+    if (app.dag && app.dag.key) params.set("dag", app.dag.key);
+    else params.delete("dag");
     var query = params.toString();
     window.history.replaceState(
       null,
@@ -462,6 +568,10 @@
       .forEach(function (key) {
         chain = chain.then(function () { return enterVessel(key); });
       });
+    var graph = params.get("dag");
+    if (graph) {
+      chain = chain.then(function () { return loadDag(graph, {}); });
+    }
     return chain.then(function (result) {
       app.suppressUrl = false;
       syncUrl();
@@ -479,17 +589,52 @@
 
   function bindZoomInput() {
     var canvas = $("stage-canvas");
+    var drag = null;
     if (canvas) {
       canvas.addEventListener("wheel", function (event) {
         event.preventDefault();
-        stepZoom(event.deltaY < 0 ? 1 : -1);
+        if (Engine.dagActive()) {
+          var rect = canvas.getBoundingClientRect();
+          Engine.zoomAt(
+            event.deltaY < 0 ? 1.12 : 1 / 1.12,
+            event.clientX - rect.left,
+            event.clientY - rect.top
+          );
+          syncDagHud();
+        } else {
+          stepZoom(event.deltaY < 0 ? 1 : -1);
+        }
       }, { passive: false });
+
+      // Background drag pans the graph; the triad view has nothing to pan.
+      canvas.addEventListener("pointerdown", function (event) {
+        if (!Engine.dagActive() || event.button !== 0) return;
+        drag = { x: event.clientX, y: event.clientY };
+        if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
+      });
+      canvas.addEventListener("pointermove", function (event) {
+        if (!drag) return;
+        Engine.panBy(event.clientX - drag.x, event.clientY - drag.y);
+        drag = { x: event.clientX, y: event.clientY };
+      });
+      canvas.addEventListener("pointerup", function (event) {
+        if (!drag) return;
+        drag = null;
+        if (canvas.releasePointerCapture) {
+          try { canvas.releasePointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+        }
+        syncDagHud();
+      });
     }
     document.addEventListener("keydown", function (event) {
       if (demoActive()) return;
-      if (event.key === "+" || event.key === "=") stepZoom(1);
-      else if (event.key === "-" || event.key === "_") stepZoom(-1);
-      else if (event.key === "Enter") {
+      if (event.key === "0") {
+        fitDag();
+      } else if (event.key === "+" || event.key === "=") {
+        stepZoom(1);
+      } else if (event.key === "-" || event.key === "_") {
+        stepZoom(-1);
+      } else if (event.key === "Enter") {
         if (Engine.state.hover) enterVessel(Engine.state.hover);
       } else if (event.key === "Backspace") {
         event.preventDefault();
@@ -514,6 +659,25 @@
 
   function startSilentDemo() {
     if (demoActive()) {
+      return Promise.resolve(null);
+    }
+    // A graph that is already on screen stays: the demo mutes it and walks its
+    // frames instead of switching to the single-triad preset.
+    if (app.dag && app.dagTrace) {
+      app.demoReturn = { preset: app.preset, muted: app.muted, graph: true };
+      document.body.classList.add("demo-silent");
+      app.muted = true;
+      Engine.setMute(true);
+      syncMuteUi();
+      var frames = app.dagTrace.frames || [];
+      var index = 0;
+      var walk = function () {
+        if (!demoActive() || index >= frames.length) return;
+        applyDagFrame(index);
+        index += 1;
+        setTimeout(walk, DEMO_STEP_MS);
+      };
+      walk();
       return Promise.resolve(null);
     }
     app.demoReturn = { preset: app.preset, muted: app.muted };
@@ -559,6 +723,9 @@
     Engine.setMute(app.muted);
     Engine.setStepPhysics(null);
     syncMuteUi();
+    if (restore.graph) {
+      return;
+    }
     if (restore.preset && restore.preset !== app.preset) {
       app.preset = restore.preset;
       $("preset").value = app.preset;
@@ -932,6 +1099,199 @@
       reader.readAsText(file);
     });
   }
+  /* -- graph composer (panel 9) ------------------------------------------
+     A draft is built from presets and pipes, posted to /api/glyph/dags (which
+     validates the graph), then traced.  The engine draws whatever the server
+     returns; the draft never computes a number. */
+
+  function dagDraft() {
+    if (!app.dagDraft) {
+      app.dagDraft = { key: "my_graph", title: "My graph", nodes: [], edges: [] };
+    }
+    return app.dagDraft;
+  }
+
+  function setDagStatus(text, ok) {
+    var node = $("dag-status");
+    if (!node) return;
+    node.textContent = text;
+    node.className = "mono small " + (ok ? "ok-text" : "bad-text");
+  }
+
+  function syncDagSelects() {
+    var draft = dagDraft();
+    ["dag-src", "dag-dst"].forEach(function (id) {
+      var select = $(id);
+      if (!select) return;
+      var current = select.value;
+      select.innerHTML = draft.nodes
+        .map(function (node) {
+          return '<option value="' + node.id + '">' + node.id + "</option>";
+        })
+        .join("");
+      if (current) select.value = current;
+    });
+    var presets = $("dag-preset");
+    if (presets) {
+      presets.innerHTML = (app.dagPresets || [])
+        .map(function (key) {
+          return '<option value="' + key + '">' + key + "</option>";
+        })
+        .join("");
+    }
+    var forms = $("dag-form");
+    if (forms) {
+      forms.innerHTML = (app.dagForms || [])
+        .map(function (key) {
+          return '<option value="' + key + '">' + key + "</option>";
+        })
+        .join("");
+    }
+  }
+
+  function renderDagDraft() {
+    var draft = dagDraft();
+    var nodeHost = $("dag-nodes");
+    if (nodeHost) {
+      nodeHost.innerHTML = draft.nodes.length
+        ? draft.nodes
+            .map(function (node) {
+              return (
+                '<div class="slot-edit"><b>' + node.id + "</b><span>" + node.preset +
+                '</span><button type="button" class="chip" data-drop-node="' + node.id +
+                '">drop</button></div>'
+              );
+            })
+            .join("")
+        : '<p class="dim">no nodes yet</p>';
+      Array.prototype.forEach.call(
+        nodeHost.querySelectorAll("[data-drop-node]"),
+        function (button) {
+          button.addEventListener("click", function () {
+            dropDagNode(button.dataset.dropNode);
+          });
+        }
+      );
+    }
+    var edgeHost = $("dag-edges");
+    if (edgeHost) {
+      edgeHost.innerHTML = draft.edges.length
+        ? draft.edges
+            .map(function (edge) {
+              return (
+                '<div class="slot-edit"><b>' + edge.id + "</b><span>" + edge.src_node + "." +
+                edge.src_vessel + " \u2192 " + edge.form + " \u2192 " + edge.dst_node + "." +
+                edge.dst_vessel + " w " + edge.weight + "</span></div>"
+              );
+            })
+            .join("")
+        : '<p class="dim">no pipes yet</p>';
+    }
+    syncDagSelects();
+  }
+
+  function dropDagNode(id) {
+    var draft = dagDraft();
+    draft.nodes = draft.nodes.filter(function (node) { return node.id !== id; });
+    draft.edges = draft.edges.filter(function (edge) {
+      return edge.src_node !== id && edge.dst_node !== id;
+    });
+    renderDagDraft();
+  }
+
+  function addDagNode() {
+    var draft = dagDraft();
+    var preset =
+      $("dag-preset") && $("dag-preset").value ? $("dag-preset").value : "watershed";
+    var index = draft.nodes.length + 1;
+    var id = "node_" + index;
+    while (draft.nodes.some(function (node) { return node.id === id; })) {
+      index += 1;
+      id = "node_" + index;
+    }
+    draft.nodes.push({ id: id, preset: preset });
+    renderDagDraft();
+  }
+
+  function addDagEdge() {
+    var draft = dagDraft();
+    if (draft.nodes.length < 2) {
+      setDagStatus("add at least two nodes first", false);
+      return;
+    }
+    var src = $("dag-src").value;
+    var dst = $("dag-dst").value;
+    if (!src || !dst) return;
+    draft.edges.push({
+      id: "pipe_" + (draft.edges.length + 1),
+      src_node: src,
+      src_vessel: "B",
+      dst_node: dst,
+      dst_vessel: "A",
+      form: $("dag-form").value,
+      weight: Number($("dag-weight").value) || 0.5,
+    });
+    renderDagDraft();
+  }
+
+  function saveDagDraft() {
+    var draft = dagDraft();
+    if ($("dag-key") && $("dag-key").value.trim()) draft.key = $("dag-key").value.trim();
+    if ($("dag-title") && $("dag-title").value.trim()) {
+      draft.title = $("dag-title").value.trim();
+    }
+    return postJSON("/api/glyph/dags", {
+      key: draft.key,
+      title: draft.title,
+      nodes: draft.nodes,
+      edges: draft.edges,
+    });
+  }
+
+  function runDag(useLlm) {
+    setDagStatus(useLlm ? "asking the model..." : "running...", true);
+    return saveDagDraft()
+      .then(function (detail) {
+        return loadDag(detail.dag.key, { useLlm: useLlm });
+      })
+      .then(function (payload) {
+        if (!payload) return null;
+        return refreshDagList().then(function () { return payload; });
+      })
+      .catch(function (error) {
+        setDagStatus("graph rejected: " + error.message, false);
+        return null;
+      });
+  }
+
+  function bindDag() {
+    if (!$("dag-builder")) return;
+    $("btn-dag-load").addEventListener("click", function () {
+      loadDag($("dag-select").value, {});
+    });
+    $("btn-dag-fit").addEventListener("click", fitDag);
+    $("btn-dag-node").addEventListener("click", addDagNode);
+    $("btn-dag-edge").addEventListener("click", addDagEdge);
+    $("btn-dag-run").addEventListener("click", function () { runDag(false); });
+    $("btn-dag-llm").addEventListener("click", function () { runDag(true); });
+    $("btn-dag-export").addEventListener("click", function () {
+      var draft = dagDraft();
+      var blob = new Blob([JSON.stringify(draft, null, 2)], { type: "application/json" });
+      var link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = (draft.key || "graph") + ".json";
+      link.click();
+      URL.revokeObjectURL(link.href);
+      setDagStatus("exported " + link.download, true);
+    });
+    getJSON("/api/glyph/presets").then(function (payload) {
+      app.dagPresets = payload.presets.map(function (row) { return row.key; });
+      app.dagForms = Object.keys((app.grammar && app.grammar.wazn) || {});
+      renderDagDraft();
+    });
+    refreshDagList().then(renderDagDraft);
+  }
+
   window.URPStudio = app;
   app.runSelftest = runSelftest;
   document.addEventListener("DOMContentLoaded", function () {

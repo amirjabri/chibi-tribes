@@ -391,7 +391,326 @@ const Engine = (function () {
     target.restore();
   }
 
+  /* ======================================================================
+     Camera + multi-branch graph view.
+
+     The single-triad view keeps its pixel layout: at scale 1 with no pan the
+     transform is the identity, so nothing about the existing render changes.
+     A graph is laid out in the same world units (pixels at scale 1) and the
+     camera simply frames it.  Every glyph is a sprite or a vector path, and
+     runtime text still goes only through text(), so the mute gate is intact.
+     ====================================================================== */
+
+  const camera = { scale: 1, panX: 0, panY: 0 };
+  const CAMERA_MIN = 0.25;
+  const CAMERA_MAX = 16;
+  let dagWorld = null;
+  let dagTrace = null;
+
+  function setCamera(scale, panX, panY) {
+    camera.scale = Math.max(CAMERA_MIN, Math.min(CAMERA_MAX, Number(scale) || 1));
+    if (typeof panX === "number") camera.panX = panX;
+    if (typeof panY === "number") camera.panY = panY;
+    return getCamera();
+  }
+
+  function getCamera() {
+    return { scale: camera.scale, panX: camera.panX, panY: camera.panY };
+  }
+
+  function panBy(dx, dy) {
+    camera.panX += dx;
+    camera.panY += dy;
+  }
+
+  function zoomAt(factor, sx, sy) {
+    const next = Math.max(CAMERA_MIN, Math.min(CAMERA_MAX, camera.scale * factor));
+    const ratio = next / camera.scale;
+    camera.panX = sx - (sx - camera.panX) * ratio;
+    camera.panY = sy - (sy - camera.panY) * ratio;
+    camera.scale = next;
+    return camera.scale;
+  }
+
+  function dagRank(nodes, edges) {
+    const indegree = {};
+    const outgoing = {};
+    nodes.forEach(function (node) {
+      indegree[node.id] = 0;
+      outgoing[node.id] = [];
+    });
+    edges.forEach(function (edge) {
+      if (indegree[edge.dst_node] === undefined) return;
+      indegree[edge.dst_node] += 1;
+      outgoing[edge.src_node].push(edge.dst_node);
+    });
+    const rank = {};
+    const queue = [];
+    nodes.forEach(function (node) {
+      if (indegree[node.id] === 0) {
+        rank[node.id] = 0;
+        queue.push(node.id);
+      }
+    });
+    let guard = 0;
+    while (queue.length && guard < 500) {
+      guard += 1;
+      const id = queue.shift();
+      outgoing[id].forEach(function (next) {
+        rank[next] = Math.max(rank[next] || 0, rank[id] + 1);
+        indegree[next] -= 1;
+        if (indegree[next] === 0) queue.push(next);
+      });
+    }
+    return rank;
+  }
+
+  function layoutDag(dag) {
+    const nodes = (dag && dag.nodes) || [];
+    const edges = (dag && dag.edges) || [];
+    const rank = dagRank(nodes, edges);
+    const columns = {};
+    nodes.forEach(function (node) {
+      const column = rank[node.id] || 0;
+      (columns[column] = columns[column] || []).push(node);
+    });
+    const placed = {};
+    Object.keys(columns).forEach(function (key) {
+      const column = columns[key];
+      column.forEach(function (node, index) {
+        placed[node.id] = {
+          id: node.id,
+          preset: node.preset,
+          x: Number(key) * 460,
+          y: (index - (column.length - 1) / 2) * 320,
+        };
+      });
+    });
+    return {
+      key: (dag && dag.key) || "",
+      nodes: nodes.map(function (node) { return placed[node.id]; }),
+      edges: edges
+        .map(function (edge) {
+          return {
+            id: edge.id,
+            form: edge.form,
+            weight: edge.weight,
+            src: placed[edge.src_node],
+            dst: placed[edge.dst_node],
+          };
+        })
+        .filter(function (edge) { return edge.src && edge.dst; }),
+    };
+  }
+
+  function setDag(dag, frame) {
+    dagWorld = dag ? layoutDag(dag) : null;
+    dagTrace = frame || null;
+    return dagWorld;
+  }
+
+  function setDagFrame(frame) {
+    dagTrace = frame || null;
+  }
+
+  function clearDag() {
+    dagWorld = null;
+    dagTrace = null;
+  }
+
+  function dagActive() {
+    return Boolean(dagWorld && dagWorld.nodes.length);
+  }
+
+  function dagBounds() {
+    if (!dagActive()) return null;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    dagWorld.nodes.forEach(function (node) {
+      minX = Math.min(minX, node.x - 190);
+      maxX = Math.max(maxX, node.x + 190);
+      minY = Math.min(minY, node.y - 140);
+      maxY = Math.max(maxY, node.y + 140);
+    });
+    return { minX: minX, maxX: maxX, minY: minY, maxY: maxY };
+  }
+
+  function fitWorld(width, height) {
+    const bounds = dagBounds();
+    if (!bounds) {
+      return getCamera();
+    }
+    const worldWidth = Math.max(1, bounds.maxX - bounds.minX);
+    const worldHeight = Math.max(1, bounds.maxY - bounds.minY);
+    const scale = Math.max(
+      CAMERA_MIN,
+      Math.min(2.5, Math.min(width / (worldWidth + 140), height / (worldHeight + 140)))
+    );
+    const centreX = (bounds.minX + bounds.maxX) / 2;
+    const centreY = (bounds.minY + bounds.maxY) / 2;
+    camera.scale = scale;
+    camera.panX = width / 2 - centreX * scale;
+    camera.panY = height / 2 - centreY * scale;
+    return getCamera();
+  }
+
+  function bezierPoint(from, to, dx, u) {
+    const c1x = from.x + dx;
+    const c2x = to.x - dx;
+    const v = 1 - u;
+    return {
+      x: v * v * v * from.x + 3 * v * v * u * c1x + 3 * v * u * u * c2x + u * u * u * to.x,
+      y: v * v * v * from.y + 3 * v * v * u * from.y + 3 * v * u * u * to.y + u * u * u * to.y,
+    };
+  }
+
+  function dagNodeTelemetry(nodeId) {
+    if (!dagTrace || !dagTrace.nodes) return null;
+    return dagTrace.nodes[nodeId] || null;
+  }
+
+  function drawDagNode(target, node) {
+    const halfW = 150;
+    const halfH = 100;
+    const telemetry = dagNodeTelemetry(node.id);
+    const safe = telemetry ? Boolean(telemetry.safe) : false;
+    target.save();
+    target.translate(node.x, node.y);
+    target.fillStyle = "rgba(18,13,29,0.92)";
+    target.strokeStyle = safe ? "#2dd4bf" : "#f43f5e";
+    target.lineWidth = 2.5;
+    target.beginPath();
+    if (target.roundRect) {
+      target.roundRect(-halfW, -halfH, halfW * 2, halfH * 2, 24);
+    } else {
+      target.rect(-halfW, -halfH, halfW * 2, halfH * 2);
+    }
+    target.fill();
+    target.stroke();
+
+    ["A", "M", "B"].forEach(function (key, index) {
+      const cx = (index - 1) * 88;
+      const stocks = telemetry && telemetry.stocks ? telemetry.stocks : null;
+      const scores = telemetry && telemetry.scores ? telemetry.scores : null;
+      const fill = Math.max(0.04, Math.min(1, stocks ? stocks[key] : 0.5));
+      const radius = 30;
+      target.beginPath();
+      target.arc(cx, 4, radius, 0, TAU);
+      target.fillStyle = "rgba(8,6,15,0.9)";
+      target.fill();
+      target.save();
+      target.beginPath();
+      target.arc(cx, 4, radius, 0, TAU);
+      target.clip();
+      const top = 4 + radius - 2 * radius * fill;
+      target.globalAlpha = 0.62;
+      target.fillStyle = key === "M" ? "#10b981" : key === "A" ? "#f59e0b" : "#38bdf8";
+      target.fillRect(cx - radius, top, radius * 2, 4 + radius - top + 2);
+      target.globalAlpha = 1;
+      target.restore();
+      target.beginPath();
+      target.arc(cx, 4, radius, 0, TAU);
+      target.strokeStyle = "rgba(226,232,240,0.32)";
+      target.lineWidth = 1.4;
+      target.stroke();
+      text(
+        target,
+        String(Math.round(scores ? scores[key] : 0)) + "%",
+        cx,
+        54,
+        "600 11px ui-monospace, monospace",
+        "#cbd5e1"
+      );
+    });
+
+    text(
+      target,
+      node.id,
+      0,
+      -halfH + 24,
+      "600 12px ui-monospace, monospace",
+      safe ? "#5eead4" : "#fda4af"
+    );
+    if (telemetry) {
+      text(
+        target,
+        "h " + (telemetry.h >= 0 ? "+" : "") + Number(telemetry.h).toFixed(3),
+        0,
+        halfH - 16,
+        "600 11px ui-monospace, monospace",
+        safe ? "#5eead4" : "#fda4af"
+      );
+    }
+    target.restore();
+  }
+
+  function drawDagEdge(target, edge) {
+    const from = { x: edge.src.x + 150, y: edge.src.y };
+    const to = { x: edge.dst.x - 150, y: edge.dst.y };
+    const dx = Math.max(70, Math.abs(to.x - from.x) * 0.45);
+    const blocked =
+      dagTrace && dagTrace.flows
+        ? dagTrace.flows.some(function (flow) {
+            return flow.edge === edge.id && flow.blocked;
+          })
+        : false;
+
+    target.save();
+    target.strokeStyle = blocked
+      ? "rgba(148,163,184,0.45)"
+      : edge.form === "form_8" || edge.form === "form_3"
+      ? "rgba(244,63,94,0.5)"
+      : "rgba(45,212,191,0.55)";
+    target.lineWidth = 3;
+    target.beginPath();
+    target.moveTo(from.x, from.y);
+    target.bezierCurveTo(from.x + dx, from.y, to.x - dx, to.y, to.x, to.y);
+    target.stroke();
+
+    if (!blocked) {
+      for (let i = 0; i < 4; i += 1) {
+        const u = (state.t * 0.35 + i / 4) % 1;
+        const point = bezierPoint(from, to, dx, u);
+        target.beginPath();
+        target.arc(point.x, point.y, 3.2, 0, TAU);
+        target.fillStyle = "rgba(226,232,240,0.7)";
+        target.fill();
+      }
+    }
+
+    const mid = bezierPoint(from, to, dx, 0.5);
+    const wazn = (window.__waznParts || {})[edge.form];
+    if (wazn && wazn.pictogram) {
+      sprite(target, wazn.pictogram, mid.x, mid.y, 26);
+    }
+    target.restore();
+  }
+
+  function drawDagWorld(target, width, height) {
+    dagWorld.edges.forEach(function (edge) {
+      drawDagEdge(target, edge);
+    });
+    dagWorld.nodes.forEach(function (node) {
+      drawDagNode(target, node);
+    });
+    const bounds = dagBounds();
+    if (bounds && dagTrace && typeof dagTrace.h_dag === "number") {
+      const worst = dagTrace.h_dag;
+      text(
+        target,
+        "h_dag " + (worst >= 0 ? "+" : "") + worst.toFixed(3),
+        (bounds.minX + bounds.maxX) / 2,
+        bounds.minY - 26,
+        "600 13px ui-monospace, monospace",
+        worst >= 0.05 ? "#5eead4" : "#fda4af"
+      );
+    }
+  }
+
   function drawWheel(target, width, height, info) {
+
     target.save();
     for (let i = 0; i < 8; i += 1) {
       const start = -Math.PI / 2 + (i / 8) * TAU;
@@ -416,6 +735,15 @@ const Engine = (function () {
       canvas.height = height * dpr;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.setTransform(
+      dpr * camera.scale,
+      0,
+      0,
+      dpr * camera.scale,
+      dpr * camera.panX,
+      dpr * camera.panY
+    );
 
     state.t = time * 0.001;
     const started = performance.now();
@@ -424,7 +752,12 @@ const Engine = (function () {
     // playing, otherwise the preset's static report.
     const view = stepPhysics || physics;
 
-    ctx.clearRect(0, 0, width, height);
+    if (dagActive()) {
+      drawDagWorld(ctx, width, height);
+      finishFrame(started);
+      return;
+    }
+
     const info = layout(width, height);
     drawWheel(ctx, width, height, info);
 
@@ -460,6 +793,14 @@ const Engine = (function () {
     text(ctx, state.labels.op, width / 2, 34,
          "11px ui-monospace, monospace", "rgba(148,163,184,0.9)");
 
+    const elapsed = performance.now() - started;
+    frameTimes.push(elapsed);
+    if (frameTimes.length > 30) frameTimes.shift();
+    hud.ms = frameTimes.reduce(function (a, b) { return a + b; }, 0) / frameTimes.length;
+    hud.fps = 1000 / Math.max(hud.ms, 0.001);
+  }
+
+  function finishFrame(started) {
     const elapsed = performance.now() - started;
     frameTimes.push(elapsed);
     if (frameTimes.length > 30) frameTimes.shift();
@@ -533,6 +874,17 @@ const Engine = (function () {
     ascend: ascend,
     depth: depth,
     focusPath: focusPath,
+    // World camera + multi-branch graph view.
+    setCamera: setCamera,
+    getCamera: getCamera,
+    panBy: panBy,
+    zoomAt: zoomAt,
+    fitWorld: fitWorld,
+    setDag: setDag,
+    setDagFrame: setDagFrame,
+    clearDag: clearDag,
+    dagActive: dagActive,
+    dagBounds: dagBounds,
     buildAtlas: buildAtlas,
     layout: layout,
     frame: frame,

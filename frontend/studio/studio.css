@@ -211,6 +211,23 @@ button.ghost { background: transparent; }
 }
 #compose-status { margin: 2px 0 0; min-height: 16px; }
 
+/* Graph builder: node and pipe rows reuse the compose grid. */
+#dag-zoom { align-self: center; }
+.w-small {
+  width: 66px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: rgba(8, 6, 15, 0.6);
+  color: var(--ink);
+  font: 11px var(--mono);
+}
+#dag-nodes .slot-edit,
+#dag-edges .slot-edit {
+  grid-template-columns: 64px 1fr auto;
+}
+#dag-status { margin: 0; min-height: 16px; }
+
 .canvas-wrap, .stage canvas {
   display: block;
   width: 100%;

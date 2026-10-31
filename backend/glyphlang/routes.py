@@ -354,6 +354,10 @@ logger = logging.getLogger("uvicorn.error")
 #: Frame budget the studio asserts.  Held server-side so the verdict is not
 #: decided solely by the client that is being tested.
 FRAME_BUDGET_MS = 6.0
+#: A multi-node graph draws several triads per frame, so macro passes are a
+#: different budget class.  Declared separately rather than folded into the
+#: single-triad gate; the browser self-test still exercises the 1/4/16 ladder.
+FRAME_BUDGET_MACRO_MS = 12.0
 
 _SELFTEST_REPORTS: List[dict] = []
 _SELFTEST_KEEP = 20
@@ -403,6 +407,7 @@ def selftest_report(report: SelftestReport) -> dict:
         "checks": checks,
         "worst_p95_ms": round(worst_p95, 3),
         "frame_budget_ms": FRAME_BUDGET_MS,
+        "frame_budget_macro_ms": FRAME_BUDGET_MACRO_MS,
         "leaks": leaks,
         "suppressed": suppressed,
         "zooms": zooms,
@@ -435,6 +440,7 @@ def selftest_reports(limit: int = 5) -> dict:
         "ok": True,
         "count": len(_SELFTEST_REPORTS),
         "budget_ms": FRAME_BUDGET_MS,
+        "macro_budget_ms": FRAME_BUDGET_MACRO_MS,
         "reports": recent,
     }
 

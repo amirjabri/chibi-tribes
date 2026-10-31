@@ -68,6 +68,46 @@
         <input id="compose-import" type="file" accept="application/json" />
         <p id="compose-status" class="mono small dim">&mdash;</p>
       </div>
+
+      <div class="head inline"><h2>9 &middot; Graph</h2></div>
+      <div id="dag-builder" class="compose">
+        <label class="lbl" for="dag-select">Graph</label>
+        <select id="dag-select"></select>
+        <div class="row">
+          <button id="btn-dag-load" class="ghost" type="button">Show</button>
+          <button id="btn-dag-fit" class="ghost" type="button">Fit</button>
+          <span id="dag-zoom" class="mono small dim">100%</span>
+        </div>
+        <p id="dag-status" class="mono small dim">&mdash;</p>
+
+        <label class="lbl" for="dag-key">Key</label>
+        <input id="dag-key" type="text" value="my_graph" spellcheck="false" />
+        <label class="lbl" for="dag-title">Title</label>
+        <input id="dag-title" type="text" value="My graph" />
+
+        <label class="lbl" for="dag-preset">Add node from preset</label>
+        <div class="row">
+          <select id="dag-preset"></select>
+          <button id="btn-dag-node" class="ghost" type="button">+ Node</button>
+        </div>
+        <div id="dag-nodes" class="slots"></div>
+
+        <label class="lbl">Add split / merge pipe</label>
+        <div class="row">
+          <select id="dag-src"></select>
+          <select id="dag-form"></select>
+          <select id="dag-dst"></select>
+          <input id="dag-weight" class="w-small" type="number" min="0.05" max="1" step="0.05" value="0.5" />
+          <button id="btn-dag-edge" class="ghost" type="button">+ Pipe</button>
+        </div>
+        <div id="dag-edges" class="slots"></div>
+
+        <div class="row">
+          <button id="btn-dag-run" class="primary" type="button">Run graph</button>
+          <button id="btn-dag-llm" class="ghost" type="button">Run with model</button>
+          <button id="btn-dag-export" class="ghost" type="button">Export graph</button>
+        </div>
+      </div>
     </div>
   </section>
 

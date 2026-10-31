@@ -16,6 +16,7 @@ import os
 import re
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
@@ -36,6 +37,7 @@ from backend.server import app
 from backend.settings import LLMSettings
 
 BUILTIN = "watershed_split_merge"
+STUDIO = Path(__file__).resolve().parent.parent / "frontend" / "studio"
 
 
 def dag_plan_json(dag, node_ids=None, forms=None):
@@ -357,6 +359,58 @@ class DAGRouteTests(unittest.TestCase):
 
     def test_unknown_dag_is_404(self):
         self.assertEqual(self.client.get("/api/glyph/dags/nope").status_code, 404)
+
+
+class GraphCanvasTests(unittest.TestCase):
+    """The camera and graph canvas, without adding a single runtime text call."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(app)
+
+    def test_engine_has_a_world_camera_and_graph_view(self):
+        source = (STUDIO / "engine.js").read_text()
+        for needle in (
+            "function setCamera(",
+            "function fitWorld(",
+            "function zoomAt(",
+            "function setDag(",
+            "function drawDagWorld(",
+            "camera.scale",
+        ):
+            self.assertIn(needle, source)
+        # The mute invariant: two rasterisation/gate call sites, nothing new.
+        self.assertEqual(source.count("fillText"), 2)
+
+    def test_graph_view_is_wired_to_url_and_panel(self):
+        script = (STUDIO / "studio.js").read_text()
+        for needle in (
+            'params.get("dag")',
+            'params.set("dag"',
+            "function bindDag(",
+            "/api/glyph/dags/trace",
+            "Engine.setDag(",
+            "Engine.fitWorld(",
+        ):
+            self.assertIn(needle, script)
+        html = (STUDIO / "index.html").read_text()
+        for needle in (
+            'id="dag-builder"',
+            'id="dag-select"',
+            'id="btn-dag-node"',
+            'id="btn-dag-edge"',
+            'id="btn-dag-run"',
+            'id="btn-dag-llm"',
+        ):
+            self.assertIn(needle, html)
+
+    def test_macro_frame_budget_is_declared_separately(self):
+        from backend.glyphlang import routes
+
+        self.assertEqual(routes.FRAME_BUDGET_MS, 6.0)
+        self.assertEqual(routes.FRAME_BUDGET_MACRO_MS, 12.0)
+        body = self.client.get("/api/glyph/selftest-report").json()
+        self.assertEqual(body["macro_budget_ms"], 12.0)
 
 
 if __name__ == "__main__":

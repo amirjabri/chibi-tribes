@@ -1141,6 +1141,87 @@
     node.className = "mono small " + (ok ? "ok-text" : "bad-text");
   }
 
+  //: Server rejections arrive as a list (validation) or as a payload with
+  //: issues (trace); flatten either into one line the status bar can show.
+  function describeError(error) {
+    var payload = error && error.payload ? error.payload : null;
+    var detail = payload ? payload.detail : null;
+    if (Array.isArray(detail)) return detail.join("; ");
+    if (detail && Array.isArray(detail.issues)) return detail.issues.join("; ");
+    if (detail && detail.trace) {
+      var issues = (detail.trace.issues || []).join("; ");
+      if (issues) return issues;
+    }
+    if (typeof detail === "string") return detail;
+    return String(error && error.message);
+  }
+
+  function selectedDagNode() {
+    var draft = dagDraft();
+    for (var i = 0; i < draft.nodes.length; i += 1) {
+      if (draft.nodes[i].id === app.dagSelected) return draft.nodes[i];
+    }
+    return null;
+  }
+
+  function syncDagNodeSelect() {
+    var select = $("dag-node-select");
+    if (!select) return;
+    var draft = dagDraft();
+    var ids = draft.nodes.map(function (node) { return node.id; });
+    if (ids.indexOf(app.dagSelected) < 0) app.dagSelected = ids.length ? ids[0] : null;
+    select.innerHTML = ids
+      .map(function (id) {
+        var chosen = id === app.dagSelected ? " selected" : "";
+        return '<option value="' + id + '"' + chosen + ">" + id + "</option>";
+      })
+      .join("");
+  }
+
+  //: The inspector is the same slot editor the inline row uses, scoped to the
+  //: selected node, so the two can never disagree about the schema.
+  function renderDagInspector() {
+    var host = $("dag-inspector");
+    if (!host) return;
+    var node = selectedDagNode();
+    if (!node) {
+      host.innerHTML = "";
+      return;
+    }
+    host.innerHTML = nodeEditorHtml(node);
+    bindNodeRows(host);
+  }
+
+  function selectDagNode(nodeId) {
+    app.dagSelected = nodeId;
+    app.dagEditing = nodeId;
+    syncDagNodeSelect();
+    renderDagInspector();
+    return nodeId;
+  }
+
+  //: Slot edits are coalesced: a burst of changes becomes one save plus trace.
+  var dagSyncTimer = null;
+  function scheduleDagSync() {
+    if (dagSyncTimer) clearTimeout(dagSyncTimer);
+    dagSyncTimer = setTimeout(function () {
+      dagSyncTimer = null;
+      runDag(false);
+    }, 220);
+  }
+
+  function resetDagNode() {
+    var node = selectedDagNode();
+    if (!node) {
+      setDagStatus("select a node first", false);
+      return;
+    }
+    delete node.override;
+    renderDagDraft();
+    setDagStatus("node " + node.id + " reset to preset", true);
+    scheduleDagSync();
+  }
+
   function syncDagSelects() {
     var draft = dagDraft();
     ["dag-src", "dag-dst"].forEach(function (id) {
@@ -1196,6 +1277,7 @@
         : '<p class="dim">no pipes yet</p>';
     }
     syncDagSelects();
+    renderDagInspector();
   }
 
   function nodeRowHtml(node) {
@@ -1261,6 +1343,7 @@
     if (!Object.keys(node.override[vessel]).length) delete node.override[vessel];
     if (!Object.keys(node.override).length) delete node.override;
     renderDagDraft();
+    scheduleDagSync();
   }
 
   function setNodeStock(nodeId, vessel, value) {
@@ -1273,6 +1356,7 @@
     if (!Object.keys(node.override[vessel]).length) delete node.override[vessel];
     if (!Object.keys(node.override).length) delete node.override;
     renderDagDraft();
+    scheduleDagSync();
   }
 
   function bindNodeRows(host) {
@@ -1367,7 +1451,7 @@
         return refreshDagList().then(function () { return payload; });
       })
       .catch(function (error) {
-        setDagStatus("graph rejected: " + error.message, false);
+        setDagStatus("graph rejected: " + describeError(error), false);
         return null;
       });
   }
@@ -1378,6 +1462,14 @@
       loadDag($("dag-select").value, {});
     });
     $("btn-dag-fit").addEventListener("click", fitAll);
+    if ($("dag-node-select")) {
+      $("dag-node-select").addEventListener("change", function (event) {
+        selectDagNode(event.target.value);
+      });
+    }
+    if ($("btn-dag-reset-node")) {
+      $("btn-dag-reset-node").addEventListener("click", resetDagNode);
+    }
     $("btn-dag-node").addEventListener("click", addDagNode);
     $("btn-dag-edge").addEventListener("click", addDagEdge);
     $("btn-dag-run").addEventListener("click", function () { runDag(false); });
@@ -1528,8 +1620,7 @@
   function bindPointerHooks() {
     Engine.setHooks({
       select: function (nodeId) {
-        app.dagEditing = nodeId;
-        renderDagDraft();
+        selectDagNode(nodeId);
         setDagStatus("selected " + nodeId, true);
       },
       focus: function (key) {

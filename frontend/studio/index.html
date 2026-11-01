@@ -77,6 +77,11 @@
           <button id="btn-dag-load" class="ghost" type="button">Show</button>
           <button id="btn-dag-fit" class="ghost" type="button">Fit</button>
           <span id="dag-zoom" class="mono small dim">100%</span>
+          <span
+            id="dag-frame-p95"
+            class="pill idle mono"
+            title="p95 of the last 120 graph frames"
+          >p95 &mdash; / 12.0 ms</span>
         </div>
         <p id="dag-status" class="mono small dim">&mdash;</p>
 
@@ -101,6 +106,13 @@
           <button id="btn-dag-edge" class="ghost" type="button">+ Pipe</button>
         </div>
         <div id="dag-edges" class="slots"></div>
+
+        <label class="lbl" for="dag-node-select">Selected node &middot; overrides</label>
+        <div class="row">
+          <select id="dag-node-select"></select>
+          <button id="btn-dag-reset-node" class="ghost" type="button">Reset to preset</button>
+        </div>
+        <div id="dag-inspector" class="slots dag-inspect"></div>
 
         <div class="row">
           <button id="btn-dag-run" class="primary" type="button">Run graph</button>

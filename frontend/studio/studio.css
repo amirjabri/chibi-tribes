@@ -366,3 +366,19 @@ body.demo-silent #demo-exit {
 
 body.demo-silent #demo-exit:hover,
 body.demo-silent #demo-exit:focus-visible { opacity: 1; }
+
+/* Node override inspector (panel 9): the same slot editor, scoped to one node. */
+.dag-inspect {
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid rgba(245, 185, 66, 0.28);
+  border-radius: 10px;
+  background: rgba(245, 185, 66, 0.04);
+}
+.dag-inspect:empty { display: none; }
+.dag-inspect .dag-override { margin-left: 0; }
+.pill.warn {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.08);
+}

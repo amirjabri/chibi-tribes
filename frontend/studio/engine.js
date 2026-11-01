@@ -776,6 +776,108 @@ const Engine = (function () {
   const GUIDE_RADIUS = 8;
   const WAZN_FORMS = ["form_8", "form_3", "form_5", "form_10", "form_6"];
 
+  //: Graph frame telemetry: a fixed ring, so the render loop never allocates.
+  const MACRO_SAMPLES = 120;
+  const FRAME_BUDGET_MACRO_MS = 12.0;
+  //: Dots cross one pipe length per second at full realized flux.
+  const BASE_SPEED = 0.55;
+  const macroRing = new Float64Array(MACRO_SAMPLES);
+  let macroIndex = 0;
+  let macroCount = 0;
+  //: Continuous phase per pipe: speed changes move the dots, they never jump.
+  const edgePhase = {};
+
+  function fluxSpeed(norm) {
+    const clamped = Math.max(0, Math.min(1, Number(norm) || 0));
+    if (clamped <= 0) return 0;
+    return BASE_SPEED * (0.25 + 1.75 * clamped);
+  }
+
+  //: Advance one pipe and return the increment (0 when the coupling is pinched).
+  function advancePhase(edgeId, flux, dt) {
+    const budget = Number(dagTrace && dagTrace.coupling_budget) || 0.05;
+    const norm = Math.max(0, Math.min(1, (Number(flux) || 0) / budget));
+    const delta = Math.max(0, Number(dt) || 0) * fluxSpeed(norm);
+    edgePhase[edgeId] = ((edgePhase[edgeId] || 0) + delta) % 1;
+    return delta;
+  }
+
+  function edgePhaseOf(edgeId) {
+    return edgePhase[edgeId] || 0;
+  }
+
+  function recordMacroFrame(ms) {
+    macroRing[macroIndex] = ms;
+    macroIndex = (macroIndex + 1) % MACRO_SAMPLES;
+    if (macroCount < MACRO_SAMPLES) macroCount += 1;
+  }
+
+  function percentiles(values) {
+    const count = values.length;
+    if (!count) return { count: 0, p50: 0, p95: 0, max: 0 };
+    values.sort(function (a, b) { return a - b; });
+    const pick = function (p) {
+      return values[Math.min(count - 1, Math.max(0, Math.ceil((p / 100) * count) - 1))];
+    };
+    return { count: count, p50: pick(50), p95: pick(95), max: values[count - 1] };
+  }
+
+  function macroStats() {
+    const values = [];
+    for (let i = 0; i < macroCount; i += 1) values.push(macroRing[i]);
+    const stats = percentiles(values);
+    stats.budget = FRAME_BUDGET_MACRO_MS;
+    stats.pass = stats.count === 0 || stats.p95 <= FRAME_BUDGET_MACRO_MS;
+    return stats;
+  }
+
+  //: Three representative scales - macro dots, fitted cards, zoomed cards -
+  //: 30 frames each, measured the same way the live loop is.
+  function runMacroBench() {
+    if (!dagActive() || !canvas) {
+      return { frames: 0, p50: 0, p95: 0, max: 0, budget: FRAME_BUDGET_MACRO_MS, pass: true, skipped: true, scales: [] };
+    }
+    const saved = getCamera();
+    const base = dagFitScale || saved.scale || 1;
+    const scales = [0.28, base, 1.4];
+    const bounds = dagBounds();
+    const rect = canvas.getBoundingClientRect();
+    const times = [];
+    let clock = performance.now();
+    scales.forEach(function (scale) {
+      camera.scale = Math.max(CAMERA_MIN, Math.min(CAMERA_MAX, scale));
+      if (bounds) {
+        camera.panX = rect.width / 2 - ((bounds.minX + bounds.maxX) / 2) * camera.scale;
+        camera.panY = rect.height / 2 - ((bounds.minY + bounds.maxY) / 2) * camera.scale;
+      }
+      for (let warm = 0; warm < 3; warm += 1) {
+        clock += 16.7;
+        frame(clock, null);
+      }
+      for (let i = 0; i < 30; i += 1) {
+        clock += 16.7;
+        const t0 = performance.now();
+        frame(clock, null);
+        times.push(performance.now() - t0);
+      }
+    });
+    setCamera(saved.scale, saved.panX, saved.panY);
+    const stats = percentiles(times);
+    stats.budget = FRAME_BUDGET_MACRO_MS;
+    stats.pass = stats.p95 <= FRAME_BUDGET_MACRO_MS;
+    stats.scales = scales;
+    return stats;
+  }
+
+  function dagOverrides() {
+    const out = {};
+    if (!dagWorld) return out;
+    dagWorld.nodes.forEach(function (node) {
+      out[node.id] = Boolean(node.overridden);
+    });
+    return out;
+  }
+
   let pointer = { mode: "idle", item: null, x: 0, y: 0, moved: false };
   let wire = null;
   let radial = null;
@@ -1121,6 +1223,28 @@ const Engine = (function () {
       }
       target.stroke();
       target.setLineDash([]);
+      // Corner chevrons plus a diamond tag: an override reads at a glance from
+      // any distance, and the card still draws no text.
+      target.strokeStyle = "rgba(245,185,66,0.9)";
+      target.fillStyle = "rgba(245,185,66,0.9)";
+      target.lineWidth = 2.4;
+      target.beginPath();
+      target.moveTo(-halfW + 10, -halfH + 32);
+      target.lineTo(-halfW + 10, -halfH + 12);
+      target.lineTo(-halfW + 30, -halfH + 12);
+      target.stroke();
+      target.beginPath();
+      target.moveTo(halfW - 10, halfH - 32);
+      target.lineTo(halfW - 10, halfH - 12);
+      target.lineTo(halfW - 30, halfH - 12);
+      target.stroke();
+      target.beginPath();
+      target.moveTo(halfW - 26, -halfH + 36);
+      target.lineTo(halfW - 18, -halfH + 44);
+      target.lineTo(halfW - 26, -halfH + 52);
+      target.lineTo(halfW - 34, -halfH + 44);
+      target.closePath();
+      target.fill();
       target.restore();
     }
 
@@ -1221,42 +1345,57 @@ const Engine = (function () {
       dagTrace && dagTrace.flows
         ? dagTrace.flows.filter(function (item) { return item.edge === edge.id; })[0]
         : null;
-    const blocked = Boolean(flow && flow.blocked);
+    const budget = Number(dagTrace && dagTrace.coupling_budget) || 0.05;
     const weight = Math.max(0.05, Math.min(1, Number(edge.weight) || 0.5));
-    const load = flow ? Math.max(0, Math.min(1, (Number(flow.moved) || 0) / 0.05)) : 0;
-    // Thickness is the coupling weight; particle speed is the delivered flow.
+    // Realized flux after the floor/ceiling clamps.  Before a trace has run the
+    // pipe previews at half its nominal weight, so a fresh draft still moves.
+    const hasFlux = Boolean(flow && (flow.flux !== undefined || flow.moved !== undefined));
+    const actualFlux = hasFlux
+      ? Number(flow.flux !== undefined ? flow.flux : flow.moved) || 0
+      : budget * weight * 0.5;
+    const normFlux = Math.max(0, Math.min(1, actualFlux / budget));
+    const blocked = Boolean(flow && flow.blocked);
+    // Asked for something, got nothing: the source hit its floor or the
+    // operator closed the pipe.  Freeze and dim it so starvation is obvious.
+    const pinched = hasFlux && weight > 0 && actualFlux <= 1e-9;
     const width = 1.2 + 3.4 * weight;
 
     target.save();
-    target.strokeStyle = blocked
+    if (pinched) target.setLineDash([7, 7]);
+    target.strokeStyle = pinched
+      ? "rgba(148,163,184,0.35)"
+      : blocked
       ? "rgba(148,163,184,0.4)"
       : edge.form === "form_8" || edge.form === "form_3"
       ? "rgba(244,63,94,0.5)"
       : "rgba(45,212,191,0.55)";
     target.lineWidth = width + 5;
-    target.globalAlpha = 0.16 * cards;
+    target.globalAlpha = (pinched ? 0.08 : 0.16) * cards;
     target.beginPath();
     target.moveTo(from.x, from.y);
     target.bezierCurveTo(from.x + dx, from.y, to.x - dx, to.y, to.x, to.y);
     target.stroke();
-    target.globalAlpha = cards;
+    target.globalAlpha = (pinched ? 0.5 : 1) * cards;
     target.lineWidth = width;
     target.beginPath();
     target.moveTo(from.x, from.y);
     target.bezierCurveTo(from.x + dx, from.y, to.x - dx, to.y, to.x, to.y);
     target.stroke();
+    target.setLineDash([]);
 
-    if (!blocked) {
-      const speed = 0.18 + 0.8 * load;
-      const radius = 2.4 + 2.2 * weight;
-      for (let i = 0; i < 4; i += 1) {
-        const u = (state.t * speed + i / 4) % 1;
-        const point = bezierPoint(from, to, dx, u);
-        target.beginPath();
-        target.arc(point.x, point.y, radius, 0, TAU);
-        target.fillStyle = "rgba(226,232,240,0.75)";
-        target.fill();
-      }
+    // Phase advances by dt * speed(flux): a speed change slides the dots, it
+    // never teleports them, and a pinched pipe stops exactly where it was.
+    advancePhase(edge.id, actualFlux, state.dt || 0);
+    const dots = normFlux <= 0 ? 0 : Math.max(1, Math.min(6, 1 + Math.round(5 * normFlux)));
+    const radius = 1.9 + 2.5 * normFlux;
+    const dotAlpha = 0.3 + 0.6 * normFlux;
+    for (let i = 0; i < dots; i += 1) {
+      const u = (edgePhaseOf(edge.id) + i / dots) % 1;
+      const point = bezierPoint(from, to, dx, u);
+      target.beginPath();
+      target.arc(point.x, point.y, radius, 0, TAU);
+      target.fillStyle = "rgba(226,232,240," + dotAlpha.toFixed(3) + ")";
+      target.fill();
     }
 
     const mid = bezierPoint(from, to, dx, 0.5);
@@ -1427,6 +1566,11 @@ const Engine = (function () {
       dpr * camera.panY
     );
 
+    // Wall-clock delta per frame, clamped so a tab that was parked does not
+    // launch the pipe dots across the canvas in one step.
+    const previous = state.frameTime === undefined ? time : state.frameTime;
+    state.dt = Math.min(0.1, Math.max(0, (time - previous) / 1000));
+    state.frameTime = time;
     state.t = time * 0.001;
     // Level of detail follows zoom *relative to the framed view*, and the layers
     // cross-fade: zooming in dissolves the root sprites while the ring, the
@@ -1449,7 +1593,9 @@ const Engine = (function () {
     const view = stepPhysics || physics;
 
     if (dagActive()) {
+      const drawStart = performance.now();
       drawDagWorld(ctx, width, height);
+      recordMacroFrame(performance.now() - drawStart);
       finishFrame(started);
       return;
     }
@@ -1590,6 +1736,15 @@ const Engine = (function () {
     openRadial: openRadial,
     radialHit: radialHit,
     resetPositions: resetPositions,
+    // Pipe kinematics: flux-driven phase, speed and density.
+    advancePhase: advancePhase,
+    edgePhaseOf: edgePhaseOf,
+    fluxSpeed: fluxSpeed,
+    // Graph frame telemetry.
+    macroStats: macroStats,
+    runMacroBench: runMacroBench,
+    dagOverrides: dagOverrides,
+    FRAME_BUDGET_MACRO_MS: FRAME_BUDGET_MACRO_MS,
     lodWeights: lodWeights,
     zoomFactor: zoomFactor,
     WAZN_FORMS: WAZN_FORMS,

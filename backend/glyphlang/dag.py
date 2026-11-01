@@ -307,7 +307,14 @@ def _apply_couplings(
             {
                 "edge": edge.id,
                 "form": form,
+                # ``moved`` and ``flux`` are the same realized volume: what left the
+                # source after the floor and ceiling clamps, not the nominal
+                # request.  ``requested`` keeps the pre-clamp number so a pinched
+                # coupling can be told apart from one that was never asked.
                 "moved": round(moved, 9),
+                "flux": round(moved, 9),
+                "requested": round(wanted, 9),
+                "pinched": wanted > EPSILON and moved <= EPSILON,
                 "blocked": moved <= EPSILON,
             }
         )
@@ -322,12 +329,19 @@ class DAGFrame:
     nodes: Dict[str, dict]
     flows: List[dict] = field(default_factory=list)
 
+    def flux_map(self) -> dict:
+        """Realized transfer per edge this tick, keyed by edge id."""
+        return {
+            flow["edge"]: flow.get("flux", flow.get("moved", 0.0)) for flow in self.flows
+        }
+
     def to_dict(self) -> dict:
         return {
             "index": self.index,
             "h_dag": round(self.h_dag, 6),
             "nodes": self.nodes,
             "flows": list(self.flows),
+            "edge_flux": self.flux_map(),
         }
 
 
@@ -347,6 +361,16 @@ class DAGTrace:
     def h_series(self) -> List[float]:
         return [frame.h_dag for frame in self.frames]
 
+    def edge_flux_series(self) -> Dict[str, List[float]]:
+        """Realized flux per edge across every tick (frame 0 has no flow)."""
+        edge_ids = sorted({flow["edge"] for frame in self.frames for flow in frame.flows})
+        series: Dict[str, List[float]] = {}
+        for edge_id in edge_ids:
+            series[edge_id] = [
+                round(frame.flux_map().get(edge_id, 0.0), 9) for frame in self.frames
+            ]
+        return series
+
     def to_dict(self) -> dict:
         return {
             "key": self.key,
@@ -359,6 +383,9 @@ class DAGTrace:
             "total_stock_start": round(self.total_stock_start, 9),
             "total_stock_end": round(self.total_stock_end, 9),
             "created_total": round(self.created_total, 9),
+            #: The clamp ceiling, so a client can normalize flux without guessing.
+            "coupling_budget": COUPLING_BUDGET,
+            "edge_flux_series": self.edge_flux_series(),
             "frames": [frame.to_dict() for frame in self.frames],
         }
 

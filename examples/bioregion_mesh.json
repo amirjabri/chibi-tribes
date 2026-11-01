@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "kind": "dag",
+  "key": "bioregion_mesh",
+  "spec": {
+    "title": "Three-valley coalition under a compound shock",
+    "nodes": [
+      {
+        "id": "estuary",
+        "preset": "neighborhood",
+        "pos": [0.0, 0.0]
+      },
+      {
+        "id": "valley",
+        "preset": "lab",
+        "pos": [1.0, 0.0]
+      },
+      {
+        "id": "highland",
+        "preset": "watershed",
+        "override": {
+          "A": { "stock": 0.05 },
+          "B": { "stock": 0.3 }
+        },
+        "pos": [2.0, 0.0]
+      }
+    ],
+    "edges": [
+      {
+        "id": "aid_valley",
+        "src_node": "estuary",
+        "dst_node": "valley",
+        "form": "form_6",
+        "weight": 0.5
+      },
+      {
+        "id": "aid_highland",
+        "src_node": "estuary",
+        "dst_node": "highland",
+        "form": "form_6",
+        "weight": 0.5
+      },
+      {
+        "id": "throttle_highland",
+        "src_node": "valley",
+        "dst_node": "highland",
+        "form": "form_8",
+        "weight": 1.0
+      }
+    ],
+    "sensors": [
+      { "signal": "aquifer_head", "vessel": "A", "min_raw": 0.0, "max_raw": 100.0 },
+      { "signal": "reservoir_pct", "vessel": "M", "min_raw": 0.0, "max_raw": 1.0 }
+    ]
+  }
+}

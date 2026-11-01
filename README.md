@@ -72,14 +72,22 @@ versioning. Built-ins are read-only, and every save is validated by the same
 Panel **9 · Graph** wires several triads into a split/merge DAG and renders it in
 world space — nodes by topological rank, coupling pipes as Bezier curves with
 sprite operator badges, and the network barrier `h_dag = min_k h_k` on top. The
-camera zooms `0.25×`…`16×` at the cursor, drags to pan, and `0` fits the graph.
+camera zooms `0.25×`…`16×` at the cursor, and `0` fits the graph and drops any
+dragged offsets. Drag a card to move it: magnetic guides snap to the other rows
+and columns, and the position is saved with the graph as `pos: [x, y]`. Drag
+from a card's right port to wire a new `form_5` coupling — it snaps within
+28 px of a legal target and refuses anything that would close a cycle — and
+click a pipe badge to switch its operator from the radial Wazn menu.
 `?dag=watershed_split_merge` deep-links straight to the built-in diamond, and
 `?dagz=0.28` forces the macro (dot) view.
 
-Level of detail follows the camera everywhere: in the triad view the slot ring,
-then the organ satellites, then the authored organ/micro **rules** appear as you
-zoom (≈105 %, ≈115 %, ≈130 %), and a vessel becomes clickable for drill-down as
-soon as its organs are visible.
+Level of detail is continuous everywhere. The triad is laid out in a fixed
+`960 × 600` world that the camera frames, zoom is measured against that fit, and
+each layer cross-fades over its own window instead of reappearing at a
+threshold: the slot ring `1.05…1.35`, the root sprites fading down to 15 % over
+`1.15…2.20`, the organ satellites `1.25…1.75`, and the authored organ/micro
+**rules** `1.80…2.60`. A vessel becomes clickable for drill-down as soon as its
+organs are visible.
 
 ![The graph view: four nodes, split and merge pipes, master h_dag](docs/shots/graph-macro.png)
 

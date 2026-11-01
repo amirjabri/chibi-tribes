@@ -416,15 +416,17 @@ class GraphCanvasTests(unittest.TestCase):
     def test_lod_follows_the_camera(self):
         source = (STUDIO / "engine.js").read_text()
         for needle in (
-            "const LOD_RING",
-            "const LOD_ORGANS",
-            "const LOD_RULES",
+            "function smoothstep(",
+            "function lodWeights(",
             "function lodFromScale(",
             "function lodOf(",
-            "state.lod = lodFromScale(camera.scale);",
+            "state.alpha = lodWeights(factor);",
             "holon.micro",
         ):
             self.assertIn(needle, source)
+        # Layers cross-fade: a boolean threshold would make alpha.root a step
+        # function.  The old constants are gone on purpose.
+        self.assertNotIn("const LOD_RING", source)
         script = (STUDIO / "studio.js").read_text()
         self.assertIn("Engine.lodOf().organs", script)
         self.assertIn("Engine.zoomAt(", script)

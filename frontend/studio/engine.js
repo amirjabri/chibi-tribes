@@ -43,6 +43,8 @@ const Engine = (function () {
     hover: null,
     t: 0,
     lod: { ring: false, organs: false, radiusScale: 1 },
+    alpha: { root: 1, ring: 0, organs: 0, rules: 0, cards: 1 },
+    guides: { x: null, y: null },
     labels: { A: "", M: "", B: "", h: "", op: "" },
   };
 
@@ -102,44 +104,80 @@ const Engine = (function () {
     state.builtVersion = state.labelVersion;
   }
 
-  //: Camera scale at which each level of detail switches on.  The triad already
-  //: fills the canvas, so the ladder magnifies only enough to make room for the
-  //: organ satellites and their rules (1 -> 1.4) and keeps all three vessels in
-  //: frame; real magnification is the graph's macro/micro camera.
-  const LOD_RING = 1.05;
-  const LOD_ORGANS = 1.15;
-  const LOD_RULES = 1.3;
+  //: The triad is laid out in a fixed world and framed by the camera, so zoom is
+  //: meaningful and detail can cross-fade instead of popping.
+  const WORLD = { w: 960, h: 600 };
 
-  function lodFromScale(scale) {
+  function smoothstep(edge0, edge1, value) {
+    if (edge1 === edge0) return value < edge0 ? 0 : 1;
+    const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  }
+
+  //: Continuous layer weights (0..1).  ``zoom`` is camera scale divided by the
+  //: scale at which the current view fits, so 1 means "framed".
+  function lodWeights(zoom) {
     return {
-      // Below this the graph collapses to dots; a fitted 4-node graph (~0.5)
-      // still shows cards, so the macro view has to be asked for.
-      macro: scale < 0.45,
-      ring: scale >= LOD_RING,
-      organs: scale >= LOD_ORGANS,
-      rules: scale >= LOD_RULES,
-      radiusScale: scale >= LOD_RULES ? 1.15 : scale >= LOD_ORGANS ? 1.08 : 1.0,
+      root: 1 - 0.85 * smoothstep(1.15, 2.2, zoom),
+      ring: smoothstep(1.05, 1.35, zoom) * (1 - smoothstep(2.2, 3.0, zoom)),
+      organs: smoothstep(1.25, 1.75, zoom),
+      rules: smoothstep(1.8, 2.6, zoom),
+      cards: smoothstep(0.45, 0.7, zoom),
     };
   }
 
-  function centerView() {
-    camera.scale = 1;
-    camera.panX = 0;
-    camera.panY = 0;
+  //: Boolean view for click logic and the older callers.
+  function lodFromScale(scale) {
+    const weights = lodWeights(scale);
+    return {
+      macro: weights.cards < 0.5,
+      ring: weights.ring > 0.5,
+      organs: weights.organs > 0.5,
+      rules: weights.rules > 0.5,
+      radiusScale: 1 + 0.15 * weights.organs,
+    };
+  }
+
+  let fitScale = null;
+
+  function viewport() {
+    return {
+      width: canvas ? canvas.clientWidth || canvas.width || 0 : 0,
+      height: canvas ? canvas.clientHeight || canvas.height || 0 : 0,
+    };
+  }
+
+  function zoomFactor() {
+    const base = dagActive() ? dagFitScale || 1 : fitScale || 1;
+    return camera.scale / (base || 1);
+  }
+
+  //: Frame the world (fit-on-load).  Reset session offsets separately.
+  function fitView() {
+    const view = viewport();
+    if (!view.width || !view.height) return getCamera();
+    fitScale = Math.min(view.width / WORLD.w, view.height / WORLD.h) * 0.94;
+    camera.scale = fitScale;
+    camera.panX = (view.width - WORLD.w * fitScale) / 2;
+    camera.panY = (view.height - WORLD.h * fitScale) / 2;
     return getCamera();
   }
 
+  function centerView() {
+    return fitView();
+  }
+
+  //: Ladder levels are fit-relative: 1x framed, 4x and 16x dive deeper.
   function setZoom(level) {
     zoom = level === 4 ? 4 : level === 16 ? 16 : 1;
-    const scale = zoom === 16 ? 1.4 : zoom === 4 ? 1.2 : 1;
-    // Scale about the viewport centre, otherwise zooming pushes the triad off
-    // screen (the world origin is the top-left corner, not the middle).
-    const width = canvas ? canvas.clientWidth || canvas.width || 0 : 0;
-    const height = canvas ? canvas.clientHeight || canvas.height || 0 : 0;
-    camera.scale = scale;
-    camera.panX = width / 2 - (width / 2) * scale;
-    camera.panY = height / 2 - (height / 2) * scale;
-    state.lod = lodFromScale(scale);
+    const base = fitScale || 1;
+    const factor = zoom === 16 ? 2.4 : zoom === 4 ? 1.35 : 1;
+    const view = viewport();
+    camera.scale = base * factor;
+    camera.panX = view.width / 2 - (WORLD.w / 2) * camera.scale;
+    camera.panY = view.height / 2 - (WORLD.h / 2) * camera.scale;
+    state.zoomFactor = factor;
+    state.lod = lodFromScale(factor);
     return zoom;
   }
 
@@ -206,15 +244,56 @@ const Engine = (function () {
     leaked = 0;
   }
 
-  function layout(width, height) {
-    const radius = Math.min(width, height) * 0.11;
-    const cy = height * 0.5;
+  //: Session-only drag offsets for the triad.  ``null``/absent means canonical;
+  //: Fit clears them.  Node positions live on the DAG model instead, because
+  //: they are worth saving with the graph.
+  const positions = { vessels: {}, organs: {} };
+
+  function canonicalLayout() {
+    const radius = Math.min(WORLD.w, WORLD.h) * 0.17;
+    const cy = WORLD.h * 0.5;
     return {
       radius: radius,
       cy: cy,
-      A: { x: width * VESSEL_X.A, y: cy },
-      M: { x: width * VESSEL_X.M, y: cy },
-      B: { x: width * VESSEL_X.B, y: cy },
+      vessels: {
+        A: { x: WORLD.w * VESSEL_X.A, y: cy },
+        M: { x: WORLD.w * VESSEL_X.M, y: cy },
+        B: { x: WORLD.w * VESSEL_X.B, y: cy },
+      },
+    };
+  }
+
+  function resetPositions() {
+    positions.vessels = {};
+    positions.organs = {};
+  }
+
+  function vesselPos(key) {
+    return positions.vessels[key] || canonicalLayout().vessels[key];
+  }
+
+  function organOffset(key, index) {
+    const angle = Math.PI / 2 + (index - 1) * 0.5;
+    const reach = canonicalLayout().radius + 52;
+    return { x: Math.cos(angle) * reach, y: Math.sin(angle) * reach };
+  }
+
+  function organSlot(key, index) {
+    const saved = (positions.organs[key] || [])[index];
+    if (saved) return saved;
+    const spot = vesselPos(key);
+    const offset = organOffset(key, index);
+    return { x: spot.x + offset.x, y: spot.y + offset.y };
+  }
+
+  //: The beam, the pipes and the organs all hang off these three points.
+  function layout() {
+    return {
+      radius: canonicalLayout().radius,
+      cy: canonicalLayout().cy,
+      A: vesselPos("A"),
+      M: vesselPos("M"),
+      B: vesselPos("B"),
     };
   }
 
@@ -300,13 +379,20 @@ const Engine = (function () {
     target.strokeStyle = healthy ? colour : "#f43f5e";
     target.stroke();
 
+    // Layer weights are continuous, so nothing pops in at a threshold.
+    const alpha = state.alpha || lodWeights(1);
+    target.save();
+    target.globalAlpha = alpha.root;
     sprite(target, sprites[holon.crown], spot.x, spot.y - r - 16, 26);
     sprite(target, sprites[holon.affect], spot.x, spot.y + 2, 34);
     sprite(target, sprites[holon.base], spot.x, spot.y + r + 16, 22);
     sprite(target, holon.subject, spot.x, spot.y - r * 0.42, 22);
     sprite(target, sprites[holon.wall], spot.x + r * 0.45, spot.y - r * 0.45, 16);
+    target.restore();
 
-    if (state.lod.ring) {
+    if (alpha.ring > 0.01) {
+      target.save();
+      target.globalAlpha = alpha.ring;
       // 4x: the four slots orbit the vessel as a ring.
       for (let i = 0; i < 4; i += 1) {
         const slot = ["crown", "wall", "affect", "base"][i];
@@ -319,38 +405,49 @@ const Engine = (function () {
           18
         );
       }
+      target.restore();
     }
 
-    if (state.lod.organs) {
-      // Zoomed in: each authored organ surfaces as a satellite.
+    if (alpha.organs > 0.01) {
+      // Zoomed in: each authored organ surfaces as a satellite.  Its slot is a
+      // world position, so a dragged organ stays where it was put.
       const organs = holon.organs || [];
       for (let i = 0; i < organs.length; i += 1) {
-        const angle = Math.PI / 2 + (i - 1) * 0.5;
-        const ox = spot.x + Math.cos(angle) * (r + 52);
-        const oy = spot.y + Math.sin(angle) * (r + 52);
-        sprite(target, organs[i].icon, ox, oy, 16);
-        if (state.lod.rules) {
+        const slot = organSlot(key, i);
+        target.save();
+        target.globalAlpha = alpha.organs;
+        sprite(target, organs[i].icon, slot.x, slot.y, 16);
+        target.restore();
+        if (alpha.rules > 0.01) {
           // Deep zoom: the organ's measured threshold is the story.
+          target.save();
+          target.globalAlpha = alpha.rules;
           text(
             target,
             String(organs[i].rule).slice(0, 44),
-            ox,
-            oy + 18,
+            slot.x,
+            slot.y + 18,
             "9px ui-monospace, monospace",
             "rgba(232,227,245,0.75)"
           );
+          target.restore();
         }
       }
+      target.save();
+      target.globalAlpha = alpha.organs;
       target.strokeStyle = "rgba(245,185,66,0.35)";
       target.lineWidth = 1;
       target.beginPath();
       target.arc(spot.x, spot.y, r + 42, 0, TAU);
       target.stroke();
+      target.restore();
     }
 
-    if (state.lod.rules && holon.micro && holon.micro.length) {
+    if (alpha.rules > 0.01 && holon.micro && holon.micro.length) {
       // A depth-2 leaf carries its micro rules; zooming exposes them verbatim.
       for (let i = 0; i < holon.micro.length; i += 1) {
+        target.save();
+        target.globalAlpha = alpha.rules;
         text(
           target,
           String(holon.micro[i]).slice(0, 28),
@@ -359,6 +456,7 @@ const Engine = (function () {
           "8px ui-monospace, monospace",
           "rgba(157,147,184,0.9)"
         );
+        target.restore();
       }
     }
 
@@ -433,14 +531,17 @@ const Engine = (function () {
     target.strokeStyle = safe ? "#fde047" : "#64748b";
     target.lineWidth = 5;
     target.lineCap = "round";
+    const left = Math.min(info.A.x, info.M.x, info.B.x) - 18;
+    const right = Math.max(info.A.x, info.M.x, info.B.x) + 18;
+    const pivot = (left + right) / 2;
     target.beginPath();
-    target.moveTo(width * 0.14, y + torque);
-    target.lineTo(width * 0.86, y - torque);
+    target.moveTo(left, y + torque);
+    target.lineTo(right, y - torque);
     target.stroke();
     target.beginPath();
-    target.moveTo(width * 0.5, y + 3);
-    target.lineTo(width * 0.5 - 18, y + 26);
-    target.lineTo(width * 0.5 + 18, y + 26);
+    target.moveTo(pivot, y + 3);
+    target.lineTo(pivot - 18, y + 26);
+    target.lineTo(pivot + 18, y + 26);
     target.closePath();
     target.fillStyle = safe ? "#10b981" : "#f43f5e";
     target.fill();
@@ -463,6 +564,7 @@ const Engine = (function () {
   let dagWorld = null;
   let dagTrace = null;
   let dagIssues = [];
+  let dagFitScale = null;
 
   function setCamera(scale, panX, panY) {
     camera.scale = Math.max(CAMERA_MIN, Math.min(CAMERA_MAX, Number(scale) || 1));
@@ -522,6 +624,20 @@ const Engine = (function () {
     return rank;
   }
 
+  function nodePosition(node) {
+    const saved = node && node.pos;
+    if (Array.isArray(saved) && saved.length >= 2) {
+      const x = Number(saved[0]);
+      const y = Number(saved[1]);
+      if (Number.isFinite(x) && Number.isFinite(y)) return { x: x, y: y };
+      return null;
+    }
+    if (saved && typeof saved.x === "number" && typeof saved.y === "number") {
+      return { x: saved.x, y: saved.y };
+    }
+    return null;
+  }
+
   function layoutDag(dag) {
     const nodes = (dag && dag.nodes) || [];
     const edges = (dag && dag.edges) || [];
@@ -536,12 +652,16 @@ const Engine = (function () {
       const column = columns[key];
       column.forEach(function (node, index) {
         const override = node.override || {};
+        // A saved pos wins over the rank layout, so dragged graphs reopen where
+        // they were left.  ``pos`` is [x, y] in the JSON model (object form is
+        // tolerated for hand-written graphs).
+        const saved = nodePosition(node);
         placed[node.id] = {
           id: node.id,
           preset: node.preset,
           overridden: Object.keys(override).length > 0,
-          x: Number(key) * 460,
-          y: (index - (column.length - 1) / 2) * 320,
+          x: saved ? saved.x : Number(key) * 460,
+          y: saved ? saved.y : (index - (column.length - 1) / 2) * 320,
         };
       });
     });
@@ -636,7 +756,287 @@ const Engine = (function () {
     camera.scale = scale;
     camera.panX = width / 2 - centreX * scale;
     camera.panY = height / 2 - centreY * scale;
+    // Zoom levels in the graph are measured against this fit, not absolutes.
+    dagFitScale = scale;
     return getCamera();
+  }
+
+  /* ======================================================================
+     Direct manipulation.
+
+     One pointer state machine for both views: idle | dragging-node |
+     dragging-wire | panning-camera.  Everything is hit-tested in world space,
+     so camera and drag never fight: a drag on an item moves the item, a drag
+     on empty canvas pans the camera, and a click under the 4px slop still
+     drills down.
+     ====================================================================== */
+
+  const CLICK_SLOP = 4;
+  const SNAP_RADIUS = 28;
+  const GUIDE_RADIUS = 8;
+  const WAZN_FORMS = ["form_8", "form_3", "form_5", "form_10", "form_6"];
+
+  let pointer = { mode: "idle", item: null, x: 0, y: 0, moved: false };
+  let wire = null;
+  let radial = null;
+  const hooks = { select: null, focus: null, connect: null, moved: null, form: null };
+
+  function setHooks(next) {
+    Object.keys(next || {}).forEach(function (key) {
+      if (hooks[key] !== undefined) hooks[key] = next[key];
+    });
+  }
+
+  function screenToWorld(screenX, screenY) {
+    return {
+      x: (screenX - camera.panX) / camera.scale,
+      y: (screenY - camera.panY) / camera.scale,
+    };
+  }
+
+  function worldToScreen(worldX, worldY) {
+    return {
+      x: worldX * camera.scale + camera.panX,
+      y: worldY * camera.scale + camera.panY,
+    };
+  }
+
+  function portOf(node, side) {
+    return { x: node.x + (side === "out" ? 150 : -150), y: node.y };
+  }
+
+  function portAt(node, worldX, worldY) {
+    for (const side of ["out", "in"]) {
+      const port = portOf(node, side);
+      if (Math.hypot(worldX - port.x, worldY - port.y) <= SNAP_RADIUS) {
+        return { side: side, x: port.x, y: port.y };
+      }
+    }
+    return null;
+  }
+
+  function pipeAt(worldX, worldY) {
+    if (!dagActive()) return null;
+    for (const edge of dagWorld.edges) {
+      const from = portOf(edge.src, "out");
+      const to = portOf(edge.dst, "in");
+      const dx = Math.max(70, Math.abs(to.x - from.x) * 0.45);
+      const mid = bezierPoint(from, to, dx, 0.5);
+      if (Math.hypot(worldX - mid.x, worldY - mid.y) <= 22) return edge;
+    }
+    return null;
+  }
+
+  function hitTestWorld(worldX, worldY) {
+    if (dagActive()) {
+      for (const node of dagWorld.nodes) {
+        const port = portAt(node, worldX, worldY);
+        if (port) return { kind: "port", id: node.id, port: port };
+      }
+      const pipe = pipeAt(worldX, worldY);
+      if (pipe) return { kind: "pipe", id: pipe.id };
+      for (const node of dagWorld.nodes) {
+        if (Math.abs(worldX - node.x) <= 150 && Math.abs(worldY - node.y) <= 100) {
+          return { kind: "node", id: node.id };
+        }
+      }
+      return null;
+    }
+    for (const key of ["A", "M", "B"]) {
+      const holon = state.triad ? state.triad.holons[key] : null;
+      const organs = (holon && holon.organs) || [];
+      for (let i = 0; i < organs.length; i += 1) {
+        const slot = organSlot(key, i);
+        if (Math.hypot(worldX - slot.x, worldY - slot.y) <= 18) {
+          return { kind: "organ", vessel: key, index: i };
+        }
+      }
+    }
+    const info = layout();
+    for (const key of ["A", "M", "B"]) {
+      if (Math.hypot(worldX - info[key].x, worldY - info[key].y) <= info.radius) {
+        return { kind: "vessel", vessel: key };
+      }
+    }
+    return null;
+  }
+
+  //: A snap is only offered when the new edge cannot close a cycle; the server
+  //: would reject it, so offering it would be a lie.
+  function createsCycle(srcId, dstId) {
+    const stack = [dstId];
+    const seen = {};
+    while (stack.length) {
+      const id = stack.pop();
+      if (id === srcId) return true;
+      if (seen[id]) continue;
+      seen[id] = true;
+      dagWorld.edges.forEach(function (edge) {
+        if (edge.src.id === id) stack.push(edge.dst.id);
+      });
+    }
+    return false;
+  }
+
+  function snapTarget(srcId, worldX, worldY) {
+    if (!dagActive()) return null;
+    let best = null;
+    let bestDistance = SNAP_RADIUS * 1.6;
+    for (const node of dagWorld.nodes) {
+      if (node.id === srcId) continue;
+      if (createsCycle(srcId, node.id)) continue;
+      const duplicate = dagWorld.edges.some(function (edge) {
+        return edge.src.id === srcId && edge.dst.id === node.id;
+      });
+      if (duplicate) continue;
+      const port = portOf(node, "in");
+      const distance = Math.hypot(worldX - port.x, worldY - port.y);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = node.id;
+      }
+    }
+    return best;
+  }
+
+  function guideFor(worldX, worldY, skipId) {
+    let guideX = null;
+    let guideY = null;
+    dagWorld.nodes.forEach(function (node) {
+      if (node.id === skipId) return;
+      if (guideX === null && Math.abs(node.x - worldX) <= GUIDE_RADIUS) guideX = node.x;
+      if (guideY === null && Math.abs(node.y - worldY) <= GUIDE_RADIUS) guideY = node.y;
+    });
+    return { x: guideX, y: guideY };
+  }
+
+  function radialCentre() {
+    if (!radial || !dagActive()) return null;
+    const edge = dagWorld.edges.filter(function (item) { return item.id === radial.edgeId; })[0];
+    if (!edge) return null;
+    const from = portOf(edge.src, "out");
+    const to = portOf(edge.dst, "in");
+    const dx = Math.max(70, Math.abs(to.x - from.x) * 0.45);
+    return bezierPoint(from, to, dx, 0.5);
+  }
+
+  function openRadial(edgeId) {
+    radial = { edgeId: edgeId };
+    return radial.edgeId;
+  }
+
+  function radialHit(worldX, worldY) {
+    const centre = radialCentre();
+    if (!centre) return null;
+    const distance = Math.hypot(worldX - centre.x, worldY - centre.y);
+    if (distance < 26 || distance > 92) return null;
+    const step = TAU / WAZN_FORMS.length;
+    const angle = Math.atan2(worldY - centre.y, worldX - centre.x);
+    const index = Math.floor((((angle + Math.PI / 2) % TAU) + TAU) % TAU / step);
+    return WAZN_FORMS[index] || null;
+  }
+
+  function pointerDown(screenX, screenY) {
+    const world = screenToWorld(screenX, screenY);
+    if (radial) {
+      const picked = radialHit(world.x, world.y);
+      const edgeId = radial.edgeId;
+      radial = null;
+      if (picked) {
+        if (hooks.form) hooks.form(edgeId, picked);
+        return "idle";
+      }
+    }
+    const hit = hitTestWorld(world.x, world.y);
+    pointer = { mode: "idle", item: hit, x: screenX, y: screenY, moved: false };
+    if (hit && hit.kind === "port" && hit.port.side === "out") {
+      pointer.mode = "dragging-wire";
+      wire = { src: hit.id, from: hit.port, to: world, snap: null };
+      return pointer.mode;
+    }
+    if (hit && (hit.kind === "node" || hit.kind === "vessel" || hit.kind === "organ")) {
+      pointer.mode = "dragging-node";
+      return pointer.mode;
+    }
+    pointer.mode = "panning-camera";
+    return pointer.mode;
+  }
+
+  function pointerMove(screenX, screenY) {
+    if (pointer.mode === "idle") return { mode: "idle" };
+    const world = screenToWorld(screenX, screenY);
+    if (Math.hypot(screenX - pointer.x, screenY - pointer.y) > CLICK_SLOP) pointer.moved = true;
+    const item = pointer.item;
+    if (pointer.mode === "dragging-wire" && wire) {
+      wire.to = world;
+      wire.snap = snapTarget(wire.src, world.x, world.y);
+      return { mode: pointer.mode, snap: wire.snap };
+    }
+    if (pointer.mode === "dragging-node" && item) {
+      if (item.kind === "vessel") {
+        positions.vessels[item.vessel] = { x: world.x, y: world.y };
+        // The organs ride along, so their saved slots go back to canonical.
+        positions.organs[item.vessel] = [];
+      } else if (item.kind === "organ") {
+        const list = positions.organs[item.vessel] || [];
+        list[item.index] = { x: world.x, y: world.y };
+        positions.organs[item.vessel] = list;
+      } else if (item.kind === "node") {
+        const node = dagWorld.nodes.filter(function (entry) { return entry.id === item.id; })[0];
+        if (node) {
+          const guide = guideFor(world.x, world.y, node.id);
+          node.x = guide.x === null ? world.x : guide.x;
+          node.y = guide.y === null ? world.y : guide.y;
+          state.guides = guide;
+        }
+      }
+      return { mode: pointer.mode };
+    }
+    if (pointer.mode === "panning-camera") {
+      panBy(screenX - pointer.x, screenY - pointer.y);
+      pointer.x = screenX;
+      pointer.y = screenY;
+      return { mode: pointer.mode };
+    }
+    return { mode: pointer.mode };
+  }
+
+  function pointerUp(screenX, screenY) {
+    const mode = pointer.mode;
+    const item = pointer.item;
+    const moved = pointer.moved || Math.hypot(screenX - pointer.x, screenY - pointer.y) > CLICK_SLOP;
+    let result = { mode: "idle", clicked: false };
+    if (mode === "dragging-wire" && wire) {
+      if (wire.snap) {
+        result = { mode: "idle", connected: { src: wire.src, dst: wire.snap } };
+        if (hooks.connect) hooks.connect(wire.src, wire.snap);
+      } else {
+        result = { mode: "idle", cancelled: true };
+      }
+    } else if (!moved && item) {
+      result = { mode: "idle", clicked: true, hit: item };
+      if (item.kind === "node" && hooks.select) hooks.select(item.id);
+      if (item.kind === "pipe") result.radial = openRadial(item.id);
+      if ((item.kind === "vessel" || item.kind === "organ") && hooks.focus) {
+        hooks.focus(item.vessel);
+      }
+    } else if (mode === "dragging-node" && item && item.kind === "node" && hooks.moved) {
+      const node = dagWorld.nodes.filter(function (entry) { return entry.id === item.id; })[0];
+      if (node) hooks.moved(node.id, { x: node.x, y: node.y });
+    }
+    pointer = { mode: "idle", item: null, x: 0, y: 0, moved: false };
+    wire = null;
+    state.guides = { x: null, y: null };
+    return result;
+  }
+
+  function pointerState() {
+    return {
+      mode: pointer.mode,
+      wire: wire ? { src: wire.src, snap: wire.snap } : null,
+      radial: radial ? radial.edgeId : null,
+      guides: state.guides || { x: null, y: null },
+    };
   }
 
   function bezierPoint(from, to, dx, u) {
@@ -655,12 +1055,14 @@ const Engine = (function () {
   }
 
   function drawDagNode(target, node) {
-    if (state.lod.macro) {
+    const alpha = state.alpha || lodWeights(1);
+    if (alpha.cards < 0.99) {
       // Zoomed out: the network at a glance — a dot, its barrier, its border.
       const summary = dagNodeTelemetry(node.id);
       const safeMacro = summary ? Boolean(summary.safe) : false;
       target.save();
       target.translate(node.x, node.y);
+      target.globalAlpha = 1 - alpha.cards;
       target.beginPath();
       target.arc(0, 0, 34, 0, TAU);
       target.fillStyle = "rgba(18,13,29,0.9)";
@@ -679,8 +1081,8 @@ const Engine = (function () {
         );
       }
       target.restore();
-      return;
     }
+    if (alpha.cards <= 0.01) return;
     const halfW = 150;
     const halfH = 100;
     const telemetry = dagNodeTelemetry(node.id);
@@ -690,10 +1092,11 @@ const Engine = (function () {
     const pulse = 0.45 + 0.55 * Math.abs(Math.sin(state.t * 3.2));
     target.save();
     target.translate(node.x, node.y);
+    target.globalAlpha = alpha.cards;
     target.fillStyle = "rgba(18,13,29,0.92)";
     target.strokeStyle = safe ? "#2dd4bf" : "#f43f5e";
     target.lineWidth = 2.5;
-    if (flagged) target.globalAlpha = pulse;
+    if (flagged) target.globalAlpha = alpha.cards * pulse;
     target.beginPath();
     if (target.roundRect) {
       target.roundRect(-halfW, -halfH, halfW * 2, halfH * 2, 24);
@@ -702,7 +1105,7 @@ const Engine = (function () {
     }
     target.fill();
     target.stroke();
-    target.globalAlpha = 1;
+    target.globalAlpha = alpha.cards;
 
     if (node.overridden) {
       // Custom slot override: a dotted inner accent, and no extra text.
@@ -791,9 +1194,26 @@ const Engine = (function () {
       );
     }
     target.restore();
+
+    // Ports: drag from the right one to wire two nodes together.
+    ["out", "in"].forEach(function (side) {
+      const port = portOf(node, side);
+      target.save();
+      target.globalAlpha = alpha.cards;
+      target.beginPath();
+      target.arc(port.x, port.y, 7, 0, TAU);
+      target.fillStyle = "rgba(8,6,15,0.95)";
+      target.fill();
+      target.strokeStyle = side === "out" ? "rgba(45,212,191,0.9)" : "rgba(105,210,255,0.9)";
+      target.lineWidth = 2;
+      target.stroke();
+      target.restore();
+    });
   }
 
   function drawDagEdge(target, edge) {
+    const cards = (state.alpha || lodWeights(1)).cards;
+    if (cards <= 0.01) return;
     const from = { x: edge.src.x + 150, y: edge.src.y };
     const to = { x: edge.dst.x - 150, y: edge.dst.y };
     const dx = Math.max(70, Math.abs(to.x - from.x) * 0.45);
@@ -814,12 +1234,12 @@ const Engine = (function () {
       ? "rgba(244,63,94,0.5)"
       : "rgba(45,212,191,0.55)";
     target.lineWidth = width + 5;
-    target.globalAlpha = 0.16;
+    target.globalAlpha = 0.16 * cards;
     target.beginPath();
     target.moveTo(from.x, from.y);
     target.bezierCurveTo(from.x + dx, from.y, to.x - dx, to.y, to.x, to.y);
     target.stroke();
-    target.globalAlpha = 1;
+    target.globalAlpha = cards;
     target.lineWidth = width;
     target.beginPath();
     target.moveTo(from.x, from.y);
@@ -847,6 +1267,98 @@ const Engine = (function () {
     target.restore();
   }
 
+  function drawWirePreview(target) {
+    if (!wire) return;
+    const from = { x: wire.from.x, y: wire.from.y };
+    let to = wire.to;
+    let landed = null;
+    if (wire.snap) {
+      landed = dagWorld.nodes.filter(function (node) { return node.id === wire.snap; })[0];
+      if (landed) to = portOf(landed, "in");
+    }
+    const dx = Math.max(70, Math.abs(to.x - from.x) * 0.45);
+    target.save();
+    target.strokeStyle = wire.snap ? "rgba(45,212,191,0.95)" : "rgba(148,163,184,0.6)";
+    target.lineWidth = wire.snap ? 3 : 2;
+    target.setLineDash(wire.snap ? [] : [6, 6]);
+    target.beginPath();
+    target.moveTo(from.x, from.y);
+    target.bezierCurveTo(from.x + dx, from.y, to.x - dx, to.y, to.x, to.y);
+    target.stroke();
+    target.setLineDash([]);
+    if (landed) {
+      target.beginPath();
+      target.arc(to.x, to.y, 16, 0, TAU);
+      target.strokeStyle = "rgba(45,212,191,0.9)";
+      target.lineWidth = 2;
+      target.stroke();
+    }
+    target.restore();
+  }
+
+  function drawGuides(target) {
+    const guides = state.guides;
+    if (!guides || (guides.x === null && guides.y === null)) return;
+    const bounds = dagBounds();
+    if (!bounds) return;
+    target.save();
+    target.strokeStyle = "rgba(245,185,66,0.55)";
+    target.lineWidth = 1;
+    target.setLineDash([6, 6]);
+    if (guides.x !== null) {
+      target.beginPath();
+      target.moveTo(guides.x, bounds.minY);
+      target.lineTo(guides.x, bounds.maxY);
+      target.stroke();
+    }
+    if (guides.y !== null) {
+      target.beginPath();
+      target.moveTo(bounds.minX, guides.y);
+      target.lineTo(bounds.maxX, guides.y);
+      target.stroke();
+    }
+    target.setLineDash([]);
+    target.restore();
+  }
+
+  function drawRadial(target) {
+    const centre = radialCentre();
+    if (!centre) return;
+    const parts = window.__waznParts || {};
+    const step = TAU / WAZN_FORMS.length;
+    target.save();
+    for (let i = 0; i < WAZN_FORMS.length; i += 1) {
+      const start = -Math.PI / 2 + i * step;
+      target.beginPath();
+      target.moveTo(centre.x, centre.y);
+      target.arc(centre.x, centre.y, 88, start + 0.02, start + step - 0.02);
+      target.closePath();
+      target.fillStyle = "rgba(18,13,29,0.94)";
+      target.fill();
+      target.strokeStyle = "rgba(105,210,255,0.35)";
+      target.lineWidth = 1;
+      target.stroke();
+      const middle = start + step / 2;
+      const wazn = parts[WAZN_FORMS[i]];
+      if (wazn && wazn.pictogram) {
+        sprite(
+          target,
+          wazn.pictogram,
+          centre.x + Math.cos(middle) * 64,
+          centre.y + Math.sin(middle) * 64,
+          20
+        );
+      }
+    }
+    target.beginPath();
+    target.arc(centre.x, centre.y, 24, 0, TAU);
+    target.fillStyle = "rgba(8,6,15,0.96)";
+    target.fill();
+    target.strokeStyle = "rgba(45,212,191,0.6)";
+    target.stroke();
+    target.restore();
+  }
+
   function drawDagWorld(target, width, height) {
     dagWorld.edges.forEach(function (edge) {
       drawDagEdge(target, edge);
@@ -854,6 +1366,9 @@ const Engine = (function () {
     dagWorld.nodes.forEach(function (node) {
       drawDagNode(target, node);
     });
+    drawWirePreview(target);
+    drawGuides(target);
+    drawRadial(target);
     const bounds = dagBounds();
     if (bounds && dagTrace && typeof dagTrace.h_dag === "number") {
       const worst = dagTrace.h_dag;
@@ -874,8 +1389,8 @@ const Engine = (function () {
     for (let i = 0; i < 8; i += 1) {
       const start = -Math.PI / 2 + (i / 8) * TAU;
       target.beginPath();
-      target.moveTo(width / 2, info.cy);
-      target.arc(width / 2, info.cy, info.radius * 3.6, start, start + TAU / 8);
+      target.moveTo(WORLD.w / 2, info.cy);
+      target.arc(WORLD.w / 2, info.cy, info.radius * 3.6, start, start + TAU / 8);
       target.closePath();
       target.fillStyle = i % 2 ? "rgba(105,210,255,0.022)" : "rgba(45,212,191,0.028)";
       target.fill();
@@ -893,6 +1408,8 @@ const Engine = (function () {
       canvas.width = width * dpr;
       canvas.height = height * dpr;
     }
+    // Fit the world once the canvas knows its size.
+    if (!fitScale) fitView();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
     ctx.setTransform(
@@ -905,10 +1422,20 @@ const Engine = (function () {
     );
 
     state.t = time * 0.001;
-    // Level of detail follows the camera, not a separate switch: zooming in is
-    // how the slot ring, the organs and finally the organ rules appear.
-    state.lod = lodFromScale(camera.scale);
-    zoom = camera.scale >= 5 ? 16 : camera.scale >= 2 ? 4 : 1;
+    // Level of detail follows zoom *relative to the framed view*, and the layers
+    // cross-fade: zooming in dissolves the root sprites while the ring, the
+    // organs and finally the organ rules fade up.
+    const factor = zoomFactor();
+    state.zoomFactor = factor;
+    state.alpha = lodWeights(factor);
+    if (dagActive()) {
+      // The graph keeps its absolute macro window (?dagz=0.28 means dots),
+      // while the triad windows are measured against the framed view.
+      state.alpha.cards = smoothstep(0.45, 0.7, camera.scale);
+      state.alpha.root = 1;
+    }
+    state.lod = lodFromScale(factor);
+    zoom = factor >= 2.0 ? 16 : factor >= 1.2 ? 4 : 1;
     const started = performance.now();
 
     // One telemetry packet for the whole frame: a trace step when a chain is
@@ -921,7 +1448,7 @@ const Engine = (function () {
       return;
     }
 
-    const info = layout(width, height);
+    const info = layout();
     drawWheel(ctx, width, height, info);
 
     const operator = (window.__waznParts || {})[state.triad.wazn] || {};
@@ -944,16 +1471,16 @@ const Engine = (function () {
     // Attempted unconditionally, every frame, at every zoom: the gate -- not the
     // caller -- is what must suppress the text.  Strings are cached so this
     // stays allocation-free.
-    text(ctx, state.labels.A, info.A.x, height - 16,
+    text(ctx, state.labels.A, info.A.x, WORLD.h - 6,
          "600 11px system-ui, sans-serif", "#fde68a");
-    text(ctx, state.labels.M, info.M.x, height - 16,
+    text(ctx, state.labels.M, info.M.x, WORLD.h - 6,
          "600 11px system-ui, sans-serif", "#6ee7b7");
-    text(ctx, state.labels.B, info.B.x, height - 16,
+    text(ctx, state.labels.B, info.B.x, WORLD.h - 6,
          "600 11px system-ui, sans-serif", "#bae6fd");
-    text(ctx, state.labels.h, width / 2, 18,
+    text(ctx, state.labels.h, WORLD.w / 2, 18,
          "600 12px ui-monospace, monospace",
          view && view.safe ? "#5eead4" : "#fda4af");
-    text(ctx, state.labels.op, width / 2, 34,
+    text(ctx, state.labels.op, WORLD.w / 2, 34,
          "11px ui-monospace, monospace", "rgba(148,163,184,0.9)");
 
     const elapsed = performance.now() - started;
@@ -1045,6 +1572,24 @@ const Engine = (function () {
     panBy: panBy,
     zoomAt: zoomAt,
     fitWorld: fitWorld,
+    fitView: fitView,
+    screenToWorld: screenToWorld,
+    worldToScreen: worldToScreen,
+    hitTestWorld: hitTestWorld,
+    pointerDown: pointerDown,
+    pointerMove: pointerMove,
+    pointerUp: pointerUp,
+    pointerState: pointerState,
+    setHooks: setHooks,
+    openRadial: openRadial,
+    radialHit: radialHit,
+    resetPositions: resetPositions,
+    lodWeights: lodWeights,
+    zoomFactor: zoomFactor,
+    WAZN_FORMS: WAZN_FORMS,
+    WORLD: WORLD,
+    SNAP_RADIUS: SNAP_RADIUS,
+    GUIDE_RADIUS: GUIDE_RADIUS,
     setDag: setDag,
     setDagFrame: setDagFrame,
     setDagIssues: setDagIssues,

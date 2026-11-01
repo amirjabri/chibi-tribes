@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>studio pointer harness</title>
+<style>body{margin:0;background:#111}canvas{display:block;width:900px;height:560px}</style>
+</head>
+<body>
+<canvas id="stage-canvas"></canvas>
+<script src="../../frontend/studio/engine.js"></script>
+<script>
+  //: Headless probe: drives the engine's pointer state machine the way studio.js
+  //: does, and prints one PROBE line the Python test asserts on.
+  var probe = { ok: true, failures: [], weights: null, drag: null, wire: null, radial: null, click: null };
+  function fail(name, detail) { probe.ok = false; probe.failures.push(name + ": " + detail); }
+  function near(a, b, tol) { return Math.abs(a - b) <= tol; }
+
+  var canvas = document.getElementById("stage-canvas");
+  Engine.attach(canvas);
+
+  // 1. continuous weights ---------------------------------------------------
+  var samples = [];
+  for (var z = 1.0; z <= 3.0001; z += 0.1) samples.push({ z: Math.round(z * 100) / 100, w: Engine.lodWeights(z) });
+  var basics = true;
+  samples.forEach(function (row) {
+    ["root", "ring", "organs", "rules", "cards"].forEach(function (key) {
+      var v = row.w[key];
+      if (!(typeof v === "number" && v >= 0 && v <= 1)) { basics = false; fail("weights", key + " out of range at " + row.z); }
+    });
+  });
+  var rootDown = true;
+  var organsUp = true;
+  var rulesUp = true;
+  var maxStep = 0;
+  for (var i = 1; i < samples.length; i += 1) {
+    if (samples[i].w.root > samples[i - 1].w.root + 1e-9) rootDown = false;
+    if (samples[i].w.organs < samples[i - 1].w.organs - 1e-9) organsUp = false;
+    if (samples[i].w.rules < samples[i - 1].w.rules - 1e-9) rulesUp = false;
+    maxStep = Math.max(maxStep, Math.abs(samples[i].w.root - samples[i - 1].w.root));
+  }
+  if (!rootDown) fail("weights", "root is not monotonically decreasing");
+  if (!organsUp) fail("weights", "organs is not monotonically increasing");
+  if (!rulesUp) fail("weights", "rules is not monotonically increasing");
+  if (maxStep > 0.25) fail("weights", "step discontinuity " + maxStep.toFixed(3));
+  probe.weights = { basics: basics, rootDown: rootDown, organsUp: organsUp, rulesUp: rulesUp, maxStep: Math.round(maxStep * 1000) / 1000 };
+
+  // 2. a two-node graph, framed --------------------------------------------
+  var dag = {
+    key: "probe",
+    nodes: [
+      // Explicit pos: the saved layout must win over the rank layout.
+      { id: "a", preset: "watershed", pos: [0, 0] },
+      { id: "b", preset: "watershed", pos: [460, 0] },
+    ],
+    edges: [],
+  };
+  Engine.setDag(dag, null);
+  Engine.fitWorld(900, 560);
+  var cam = Engine.getCamera();
+
+  var selected = null;
+  var movedTo = null;
+  var connected = null;
+  var pickedForm = null;
+  Engine.setHooks({
+    select: function (id) { selected = id; },
+    moved: function (id, pos) { movedTo = { id: id, pos: pos }; },
+    connect: function (src, dst) { connected = { src: src, dst: dst }; },
+    form: function (edgeId, form) { pickedForm = { edge: edgeId, form: form }; },
+  });
+
+  function toScreen(w) {
+    return { x: w.x * cam.scale + cam.panX, y: w.y * cam.scale + cam.panY };
+  }
+
+  // 3. drag a node: the node moves, the camera does not ---------------------
+  var startHit = Engine.hitTestWorld(0, 0);
+  var startA = startHit ? startHit.id : null;
+  if (!startHit) fail("drag", "nothing hit at node a");
+  var p0 = toScreen({ x: 0, y: 0 });
+  Engine.pointerDown(p0.x, p0.y);
+  Engine.pointerMove(p0.x + 30, p0.y + 20);
+  Engine.pointerMove(p0.x + 60, p0.y + 40);
+  var modeDuring = Engine.pointerState().mode;
+  var camAfter = Engine.getCamera();
+  Engine.pointerUp(p0.x + 60, p0.y + 40);
+  var nodeAfter = Engine.hitTestWorld(60 / cam.scale, 40 / cam.scale);
+  probe.drag = {
+    start: startA,
+    mode: modeDuring,
+    moved: nodeAfter ? nodeAfter.id : null,
+    deltaScreen: [60, 40],
+    deltaWorld: [60 / cam.scale, 40 / cam.scale],
+    cameraBefore: cam,
+    cameraAfter: camAfter,
+    hook: movedTo,
+  };
+  if (!near(camAfter.panX, cam.panX, 1e-6) || !near(camAfter.panY, cam.panY, 1e-6)) {
+    fail("drag", "camera panned during node drag");
+  }
+  if (!movedTo) fail("drag", "moved hook never fired");
+
+  // 4. a clean click still selects (no drag travel) -------------------------
+  var aWorld = movedTo && movedTo.pos ? movedTo.pos : { x: 0, y: 0 };
+  var pA = toScreen(aWorld);
+  Engine.pointerDown(pA.x, pA.y);
+  Engine.pointerUp(pA.x, pA.y);
+  probe.click = { selected: selected };
+  if (selected !== "a") fail("click", "expected selection of a, got " + selected);
+
+  // 5. wire drag: snap to b's in-port, then release ------------------------
+  var bWorld = Engine.hitTestWorld(460, 0) ? { x: 460, y: 0 } : null;
+  var outPort = toScreen({ x: aWorld.x + 150, y: aWorld.y });
+  var inPort = toScreen({ x: 460 - 150, y: 0 });
+  Engine.pointerDown(outPort.x, outPort.y);
+  var modeWire = Engine.pointerState().mode;
+  Engine.pointerMove(inPort.x - 10, inPort.y + 6);
+  var snap = Engine.pointerState().wire ? Engine.pointerState().wire.snap : null;
+  var modeSnap = Engine.pointerState().mode;
+  Engine.pointerUp(inPort.x - 10, inPort.y + 6);
+  probe.wire = { mode: modeWire, during: modeSnap, snap: snap, hook: connected, b: bWorld };
+  if (modeWire !== "dragging-wire") fail("wire", "port drag did not enter dragging-wire (" + modeWire + ")");
+  if (snap !== "b") fail("wire", "expected snap to b, got " + snap);
+  if (!connected || connected.src !== "a" || connected.dst !== "b") fail("wire", "connect hook wrong");
+
+  // 6. radial picker on the new pipe ---------------------------------------
+  if (connected) {
+    // Studio writes the drag result back into the draft, so do the same
+    // here before re-laying out the graph.
+    dag.nodes[0].pos = [aWorld.x, aWorld.y];
+    var withEdge = {
+      key: dag.key,
+      nodes: dag.nodes,
+      edges: [
+        { id: "pipe_1", src_node: connected.src, src_vessel: "B", dst_node: connected.dst, dst_vessel: "A", form: "form_5", weight: 0.5 },
+      ],
+    };
+    Engine.setDag(withEdge, null);
+    var from = { x: aWorld.x + 150, y: aWorld.y };
+    var to = { x: 460 - 150, y: 0 };
+    var dx = Math.max(70, Math.abs(to.x - from.x) * 0.45);
+    var v = 0.5;
+    var mid = {
+      x: v * v * v * from.x + 3 * v * v * 0.5 * (from.x + dx) + 3 * v * 0.25 * (to.x - dx) + 0.125 * to.x,
+      y: v * v * v * from.y + 3 * v * v * 0.5 * from.y + 3 * v * 0.25 * to.y + 0.125 * to.y,
+    };
+    var pMid = toScreen(mid);
+    Engine.pointerDown(pMid.x, pMid.y);
+    Engine.pointerUp(pMid.x, pMid.y);
+    var opened = Engine.pointerState().radial;
+    var wedge = toScreen({ x: mid.x, y: mid.y - 60 });
+    Engine.pointerDown(wedge.x, wedge.y);
+    probe.radial = { opened: opened, picked: pickedForm };
+    if (opened !== "pipe_1") fail("radial", "clicking the badge did not open the picker (" + opened + ")");
+    if (!pickedForm) fail("radial", "no form was picked");
+  } else {
+    fail("radial", "skipped because the wire step failed");
+  }
+
+  document.body.setAttribute("data-probe", JSON.stringify(probe));
+  console.log("PROBE " + JSON.stringify(probe));
+</script>
+</body></html>

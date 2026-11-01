@@ -75,6 +75,9 @@
         bindDemo();
         bindCompose();
         bindDag();
+        bindPointerHooks();
+        bindPresetDrag();
+        bindStagePointers($("stage-canvas"));
         return loadPreset().then(function () {
           return applyUrlState();
         });
@@ -428,49 +431,21 @@
 
   function bindCanvas() {
     var canvas = $("stage-canvas");
-    var pick = function (event) {
+    // Hover is a world-space question: invert the camera, then compare against
+    // the same coordinates the engine draws with.
+    canvas.addEventListener("pointermove", function (event) {
       var rect = canvas.getBoundingClientRect();
-      var x = event.clientX - rect.left;
-      var y = event.clientY - rect.top;
-      var info = Engine.layout(rect.width, rect.height);
+      var world = Engine.screenToWorld(event.clientX - rect.left, event.clientY - rect.top);
+      app.lastPointerWorld = world;
+      if (Engine.dagActive()) return;
+      var info = Engine.layout();
       var best = null;
       ["A", "M", "B"].forEach(function (key) {
-        if (Math.hypot(info[key].x - x, info[key].y - y) < info.radius * 1.3) {
+        if (Math.hypot(info[key].x - world.x, info[key].y - world.y) < info.radius * 1.3) {
           best = key;
         }
       });
-      return best;
-    };
-    canvas.addEventListener("mousedown", function (event) {
-      var key = pick(event);
-      if (!key) return;
-      app.dragging = { key: key, y: event.clientY };
-      Engine.setDrag(key);
-    });
-    window.addEventListener("mousemove", function (event) {
-      if (!app.dragging) return;
-      var rect = canvas.getBoundingClientRect();
-      var radius = Engine.layout(rect.width, rect.height).radius;
-      var delta = (app.dragging.y - event.clientY) / (radius * 2);
-      app.dragging.y = event.clientY;
-      if (Math.abs(delta) > 1e-4) pushDrag(app.dragging.key, delta);
-    });
-    window.addEventListener("mouseup", function () {
-      if (!app.dragging) return;
-      app.dragging = null;
-      Engine.setDrag(null);
-    });
-    canvas.addEventListener("click", function (event) {
-      if (Engine.dagActive()) return; // the graph view has no vessel picking
-      var key = pick(event);
-      if (!key) return;
-      // Once the organs are visible a click descends into the vessel's child
-      // triad; below that the click keeps its old meaning (cycle the operator).
-      if (Engine.lodOf().organs && Engine.canDescend(key)) {
-        enterVessel(key);
-        return;
-      }
-      cycleOperator();
+      Engine.setHover(best);
     });
   }
 
@@ -561,6 +536,7 @@
 
   function enterVessel(key) {
     if (!Engine.descend(key)) return Promise.resolve(null);
+    Engine.resetPositions();
     Engine.centerView();
     app.trace = null;
     app.step = -1;
@@ -580,6 +556,7 @@
     while (Engine.depth() > target) {
       if (!Engine.ascend()) break;
     }
+    Engine.resetPositions();
     Engine.centerView();
     renderCrumbs();
     syncUrl();
@@ -642,7 +619,6 @@
 
   function bindZoomInput() {
     var canvas = $("stage-canvas");
-    var drag = null;
     if (canvas) {
       canvas.addEventListener("wheel", function (event) {
         event.preventDefault();
@@ -666,25 +642,6 @@
         }
       }, { passive: false });
 
-      // Background drag pans the graph; the triad view has nothing to pan.
-      canvas.addEventListener("pointerdown", function (event) {
-        if (!Engine.dagActive() || event.button !== 0) return;
-        drag = { x: event.clientX, y: event.clientY };
-        if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
-      });
-      canvas.addEventListener("pointermove", function (event) {
-        if (!drag) return;
-        Engine.panBy(event.clientX - drag.x, event.clientY - drag.y);
-        drag = { x: event.clientX, y: event.clientY };
-      });
-      canvas.addEventListener("pointerup", function (event) {
-        if (!drag) return;
-        drag = null;
-        if (canvas.releasePointerCapture) {
-          try { canvas.releasePointerCapture(event.pointerId); } catch (error) { /* ignore */ }
-        }
-        syncDagHud();
-      });
       canvas.addEventListener("dblclick", function (event) {
         if (!Engine.dagActive()) return;
         var rect = canvas.getBoundingClientRect();
@@ -695,7 +652,7 @@
     document.addEventListener("keydown", function (event) {
       if (demoActive()) return;
       if (event.key === "0") {
-        fitDag();
+        fitAll();
       } else if (event.key === "+" || event.key === "=") {
         stepZoom(1);
       } else if (event.key === "-" || event.key === "_") {
@@ -1358,17 +1315,10 @@
   }
 
   function addDagNode() {
-    var draft = dagDraft();
-    var preset =
-      $("dag-preset") && $("dag-preset").value ? $("dag-preset").value : "watershed";
-    var index = draft.nodes.length + 1;
-    var id = "node_" + index;
-    while (draft.nodes.some(function (node) { return node.id === id; })) {
-      index += 1;
-      id = "node_" + index;
-    }
-    draft.nodes.push({ id: id, preset: preset });
-    renderDagDraft();
+    var preset = $("dag-preset") && $("dag-preset").value
+      ? $("dag-preset").value
+      : "watershed";
+    return addDagNodeAt(preset, app.lastPointerWorld || null);
   }
 
   function addDagEdge() {
@@ -1381,7 +1331,7 @@
     var dst = $("dag-dst").value;
     if (!src || !dst) return;
     draft.edges.push({
-      id: "pipe_" + (draft.edges.length + 1),
+      id: nextEdgeId(draft),
       src_node: src,
       src_vessel: "B",
       dst_node: dst,
@@ -1427,7 +1377,7 @@
     $("btn-dag-load").addEventListener("click", function () {
       loadDag($("dag-select").value, {});
     });
-    $("btn-dag-fit").addEventListener("click", fitDag);
+    $("btn-dag-fit").addEventListener("click", fitAll);
     $("btn-dag-node").addEventListener("click", addDagNode);
     $("btn-dag-edge").addEventListener("click", addDagEdge);
     $("btn-dag-run").addEventListener("click", function () { runDag(false); });
@@ -1448,6 +1398,197 @@
       renderDagDraft();
     });
     refreshDagList().then(renderDagDraft);
+  }
+
+  function bindStagePointers(canvas) {
+    var active = false;
+    var local = function (event) {
+      var rect = canvas.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    };
+    canvas.addEventListener("pointerdown", function (event) {
+      if (event.button !== 0) return;
+      var p = local(event);
+      if (event.shiftKey && !Engine.dagActive()) {
+        var info = Engine.layout();
+        var world = Engine.screenToWorld(p.x, p.y);
+        var key = null;
+        ["A", "M", "B"].forEach(function (name) {
+          if (Math.hypot(info[name].x - world.x, info[name].y - world.y) < info.radius * 1.3) {
+            key = name;
+          }
+        });
+        if (key) {
+          app.dragging = { key: key, y: event.clientY };
+          Engine.setDrag(key);
+          return;
+        }
+      }
+      active = true;
+      Engine.pointerDown(p.x, p.y);
+      canvas.style.cursor = cursorFor(Engine.pointerState());
+      if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener("pointermove", function (event) {
+      if (app.dragging) {
+        var radius = Engine.layout().radius;
+        var delta = (app.dragging.y - event.clientY) / (radius * 2);
+        app.dragging.y = event.clientY;
+        if (Math.abs(delta) > 1e-4) pushDrag(app.dragging.key, delta);
+        return;
+      }
+      if (!active) return;
+      var p = local(event);
+      Engine.pointerMove(p.x, p.y);
+      canvas.style.cursor = cursorFor(Engine.pointerState());
+    });
+    canvas.addEventListener("pointerup", function (event) {
+      if (app.dragging) {
+        app.dragging = null;
+        Engine.setDrag(null);
+        return;
+      }
+      if (!active) return;
+      active = false;
+      var p = local(event);
+      Engine.pointerUp(p.x, p.y);
+      canvas.style.cursor = "default";
+      if (canvas.releasePointerCapture) {
+        try { canvas.releasePointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+      }
+      syncDagHud();
+    });
+    canvas.addEventListener("dragover", function (event) {
+      event.preventDefault();
+    });
+    canvas.addEventListener("drop", function (event) {
+      event.preventDefault();
+      var key = "";
+      try { key = event.dataTransfer.getData("text/plain") || ""; } catch (error) { key = ""; }
+      if (!key) return;
+      var p = local(event);
+      addDagNodeAt(key, Engine.screenToWorld(p.x, p.y));
+    });
+  }
+
+  function cursorFor(state) {
+    if (!state) return "default";
+    if (state.mode === "panning-camera") return "grabbing";
+    if (state.mode === "dragging-node") return "move";
+    if (state.mode === "dragging-wire") return "crosshair";
+    return "default";
+  }
+
+  //: Fit is also the reset gesture: session vessel/organ offsets drop, then the
+  //: world (or the graph) is framed again.
+  function fitAll() {
+    Engine.resetPositions();
+    if (Engine.dagActive()) {
+      fitDag();
+      return;
+    }
+    Engine.fitView();
+    syncDagHud();
+  }
+
+  function nextEdgeId(draft) {
+    var index = draft.edges.length + 1;
+    var id = "pipe_" + index;
+    while (draft.edges.some(function (edge) { return edge.id === id; })) {
+      index += 1;
+      id = "pipe_" + index;
+    }
+    return id;
+  }
+
+  function addDagNodeAt(presetKey, world) {
+    var draft = dagDraft();
+    var index = draft.nodes.length + 1;
+    var id = "node_" + index;
+    while (draft.nodes.some(function (node) { return node.id === id; })) {
+      index += 1;
+      id = "node_" + index;
+    }
+    var node = { id: id, preset: presetKey };
+    if (world) {
+      node.pos = [Math.round(world.x * 100) / 100, Math.round(world.y * 100) / 100];
+    }
+    draft.nodes.push(node);
+    renderDagDraft();
+    // Show it immediately; Run posts the graph and re-traces it.
+    var frames = (app.dagTrace && app.dagTrace.frames) || [];
+    Engine.setDag(draft, frames.length ? frames[frames.length - 1] : null);
+    setDagStatus("added " + id + " from " + presetKey, true);
+    return node;
+  }
+
+  //: Canvas gestures are wired to the engine's pointer state machine; only the
+  //: draft is mutated here, so the engine stays free of HTTP and the panel stays
+  //: the single source of truth for the graph.
+  function bindPointerHooks() {
+    Engine.setHooks({
+      select: function (nodeId) {
+        app.dagEditing = nodeId;
+        renderDagDraft();
+        setDagStatus("selected " + nodeId, true);
+      },
+      focus: function (key) {
+        if (Engine.lodOf().organs && Engine.canDescend(key)) {
+          enterVessel(key);
+          return;
+        }
+        cycleOperator();
+      },
+      moved: function (nodeId, pos) {
+        var draft = dagDraft();
+        draft.nodes.forEach(function (node) {
+          if (node.id === nodeId) {
+            node.pos = [Math.round(pos.x * 100) / 100, Math.round(pos.y * 100) / 100];
+          }
+        });
+        // The layout belongs to the graph, so persist it; a drag must not
+        // re-trace on every tick, so only the save runs.
+        saveDagDraft().catch(function () { return null; });
+      },
+      connect: function (srcId, dstId) {
+        var draft = dagDraft();
+        draft.edges.push({
+          id: nextEdgeId(draft),
+          src_node: srcId,
+          src_vessel: "B",
+          dst_node: dstId,
+          dst_vessel: "A",
+          form: "form_5",
+          weight: 0.5,
+        });
+        renderDagDraft();
+        setDagStatus("pipe " + srcId + " \u2192 " + dstId, true);
+        runDag(false);
+      },
+      form: function (edgeId, form) {
+        var draft = dagDraft();
+        draft.edges.forEach(function (edge) {
+          if (edge.id === edgeId) edge.form = form;
+        });
+        renderDagDraft();
+        setDagStatus("pipe " + edgeId + " \u2192 " + form, true);
+        runDag(false);
+      },
+    });
+  }
+
+  //: Presets can be dropped on the canvas; the node lands where the cursor is.
+  function bindPresetDrag() {
+    ["preset", "dag-preset"].forEach(function (id) {
+      var select = $(id);
+      if (!select) return;
+      select.setAttribute("draggable", "true");
+      select.addEventListener("dragstart", function (event) {
+        if (!event.dataTransfer) return;
+        event.dataTransfer.setData("text/plain", select.value);
+        event.dataTransfer.effectAllowed = "copy";
+      });
+    });
   }
 
   window.URPStudio = app;

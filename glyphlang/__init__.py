@@ -33,6 +33,11 @@ from backend.glyphlang.dag import (
     validate_dag,
 )
 from backend.glyphlang.operators import embed, project_slots
+from backend.glyphlang.proposer import (
+    DeterministicReflexProposer,
+    PlanProposer,
+    verify_and_select,
+)
 from backend.glyphlang.physics_verifier import (
     MizanBarrier,
     evaluate_triad_physics,
@@ -64,6 +69,8 @@ __all__ = [
     "CompiledTopology",
     "DAGEdge",
     "DAGNode",
+    "DeterministicReflexProposer",
+    "PlanProposer",
     "GlyphDAG",
     "Holon",
     "MizanBarrier",
@@ -91,4 +98,5 @@ __all__ = [
     "run_trace",
     "stock_to_channel",
     "validate_dag",
+    "verify_and_select",
 ]

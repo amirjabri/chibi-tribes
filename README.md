@@ -1,5 +1,9 @@
 # URP cyber-harness
 
+> **Library reference:** the installable `glyphlang` control-barrier engine
+> (compiler, proposer gate, telemetry bridge, federation) is documented in
+> [docs/glyphlang.md](docs/glyphlang.md).
+
 A neuro-symbolic harness in which a language model **proposes symbols** and a
 deterministic engine **decides**, then renders the decision as a live canvas.
 

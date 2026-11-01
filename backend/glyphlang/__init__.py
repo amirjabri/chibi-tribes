@@ -29,8 +29,18 @@ Design rules enforced throughout
 
 from __future__ import annotations
 
+from .proposer import (
+    DeterministicReflexProposer,
+    PlanProposer,
+    verify_and_select,
+)
+
 __all__ = [
+    "DeterministicReflexProposer",
+    "PlanProposer",
     "operators",
     "physics_verifier",
+    "proposer",
     "radical_grammar",
+    "verify_and_select",
 ]

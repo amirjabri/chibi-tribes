@@ -155,6 +155,56 @@
     fail("radial", "skipped because the wire step failed");
   }
 
+  // 7. a ladder level requested before the canvas is measurable survives the
+  // first fit (?z=16 runs before the canvas has a width).
+  var probeCanvas = document.createElement("canvas");
+  probeCanvas.style.width = "0px";
+  probeCanvas.style.height = "0px";
+  document.body.appendChild(probeCanvas);
+  Engine.attach(probeCanvas);
+  var holon = function (title) {
+    return {
+      title: title,
+      stock: 0.4,
+      color: "#38bdf8",
+      wall: "smooth",
+      crown: "crown_a",
+      affect: "calm",
+      base: "sponge",
+      subject: "S",
+      organs: [],
+      micro: [],
+    };
+  };
+  // The studio shows one view or the other; a stale DAG would make
+  // zoomFactor() measure against dagFitScale instead of the triad fit.
+  Engine.clearDag();
+  Engine.setPreset({
+    triad: {
+      wazn: "form_5",
+      holons: { A: holon("A"), M: holon("M"), B: holon("B") },
+    },
+  });
+  Engine.setZoom(16);
+  var requestedScale = Engine.getCamera().scale;
+  probeCanvas.style.width = "900px";
+  probeCanvas.style.height = "560px";
+  Engine.frame(0, null);
+  Engine.frame(16, null);
+  probe.fit = {
+    requested: requestedScale,
+    zoom: Engine.getZoom(),
+    factor: Engine.zoomFactor(),
+    scale: Engine.getCamera().scale,
+  };
+  if (Engine.getZoom() !== 16) {
+    fail("fit", "ladder level lost, getZoom()=" + Engine.getZoom());
+  }
+  if (Math.abs(Engine.zoomFactor() - 2.4) > 0.05) {
+    fail("fit", "first fit reset the camera, factor=" + Engine.zoomFactor());
+  }
+
+
   document.body.setAttribute("data-probe", JSON.stringify(probe));
   console.log("PROBE " + JSON.stringify(probe));
 </script>

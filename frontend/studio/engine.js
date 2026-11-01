@@ -1408,8 +1408,14 @@ const Engine = (function () {
       canvas.width = width * dpr;
       canvas.height = height * dpr;
     }
-    // Fit the world once the canvas knows its size.
-    if (!fitScale) fitView();
+    // Fit the world once the canvas knows its size.  A deep link can set a
+    // ladder level before the canvas is measurable, so re-apply it after the
+    // fit instead of letting the fit silently reset the camera.
+    if (!fitScale) {
+      const pending = zoom;
+      fitView();
+      if (pending !== 1) setZoom(pending);
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
     ctx.setTransform(

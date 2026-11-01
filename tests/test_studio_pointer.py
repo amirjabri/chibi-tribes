@@ -124,6 +124,12 @@ class SourceGuardTests(unittest.TestCase):
         self.assertIn("addDagNodeAt(", source)
 
 
+    def test_first_fit_reapplies_the_pending_ladder_level(self):
+        source = ENGINE.read_text(encoding="utf-8")
+        self.assertIn("const pending = zoom;", source)
+        self.assertIn("if (pending !== 1) setZoom(pending);", source)
+
+
 @unittest.skipUnless(browser_path(), "no headless chromium available")
 @unittest.skipUnless(PROBE is not None, "harness produced no probe")
 class HarnessTests(unittest.TestCase):
@@ -168,6 +174,12 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(radial["opened"], "pipe_1")
         self.assertEqual(radial["picked"]["edge"], "pipe_1")
         self.assertIn(radial["picked"]["form"], LEGAL_FORMS)
+
+
+    def test_deep_link_zoom_survives_the_first_fit(self):
+        fit = PROBE["fit"]
+        self.assertEqual(fit["zoom"], 16)
+        self.assertAlmostEqual(fit["factor"], 2.4, places=1)
 
 
 if __name__ == "__main__":

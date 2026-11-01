@@ -11,6 +11,23 @@ into its child triad:
 
 ![The studio drilled into vessel A at 16x](../shots/canvas-16x.png)
 
+### Level of detail is the zoom
+
+There is no separate LOD switch: detail follows the camera, so the wheel and the
+`1× / 4× / 16×` buttons agree.
+
+| camera scale | what appears |
+|---|---|
+| ~100 % | three vessels, their slots and the conduit pipes |
+| ~105 % | the four slot glyphs orbit each vessel |
+| ~115 % | each authored organ appears as a satellite |
+| ~130 % | the organ's measured rule, and a depth-2 leaf's micro rules, are drawn |
+
+Clicking a vessel once its organs are visible descends into that vessel's child
+triad; `Backspace` ascends. The rules shown at deep zoom are the authored
+thresholds (`450 L/hr infiltration`, `1 driveway car maximum`, …), not invented
+prose: they are the same strings the server validates.
+
 | vessel | role |
 |---|---|
 | **A** (left, amber) | one party — stock is drawn from the mediator into it |

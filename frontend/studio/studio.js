@@ -168,8 +168,9 @@
 
   function syncDagHud() {
     var node = $("dag-zoom");
-    if (!node) return;
-    node.textContent = Math.round(Engine.getCamera().scale * 100) + "%";
+    if (node) node.textContent = Math.round(Engine.getCamera().scale * 100) + "%";
+    var cam = $("cam-zoom");
+    if (cam) cam.textContent = Math.round(Engine.getCamera().scale * 100) + "%";
   }
 
   function renderDagStatus(payload) {
@@ -209,6 +210,15 @@
         Engine.setDag(app.dag, (payload.trace.frames || []).slice(-1)[0]);
         Engine.setDagIssues((payload.trace && payload.trace.issues) || []);
         fitDag();
+        // ?dagz= forces a camera scale so the macro (dot) view is reproducible.
+        var requested = Number(INITIAL_PARAMS.get("dagz") || 0);
+        if (requested > 0) {
+          Engine.setCamera(requested, Engine.getCamera().panX, Engine.getCamera().panY);
+          var rect = $("stage-canvas").getBoundingClientRect();
+          Engine.fitWorld(rect.width, rect.height);
+          Engine.setCamera(requested, Engine.getCamera().panX, Engine.getCamera().panY);
+          syncDagHud();
+        }
         renderDagStatus(payload);
         renderDagDraft();
         return payload;
@@ -454,9 +464,9 @@
       if (Engine.dagActive()) return; // the graph view has no vessel picking
       var key = pick(event);
       if (!key) return;
-      // At 16x a click descends into the vessel's child triad; below that it
-      // keeps its old meaning (cycle the conduit operator).
-      if (Engine.getZoom() >= 16 && Engine.canDescend(key)) {
+      // Once the organs are visible a click descends into the vessel's child
+      // triad; below that the click keeps its old meaning (cycle the operator).
+      if (Engine.lodOf().organs && Engine.canDescend(key)) {
         enterVessel(key);
         return;
       }
@@ -479,6 +489,7 @@
         btn.setAttribute("aria-pressed", on ? "true" : "false");
       }
     );
+    syncDagHud();
   }
 
   function setZoom(level) {
@@ -550,6 +561,7 @@
 
   function enterVessel(key) {
     if (!Engine.descend(key)) return Promise.resolve(null);
+    Engine.centerView();
     app.trace = null;
     app.step = -1;
     $("step-list").innerHTML = "";
@@ -568,6 +580,7 @@
     while (Engine.depth() > target) {
       if (!Engine.ascend()) break;
     }
+    Engine.centerView();
     renderCrumbs();
     syncUrl();
     return nodeRequest(Engine.focusPath())
@@ -599,7 +612,6 @@
     var params = INITIAL_PARAMS;
     var zoom = Number(params.get("z") || 1);
     app.suppressUrl = true;
-    if (zoom === 4 || zoom === 16) setZoom(zoom);
     var chain = Promise.resolve(null);
     (params.get("focus") || "")
       .split(".")
@@ -612,6 +624,8 @@
       chain = chain.then(function () { return loadDag(graph, {}); });
     }
     return chain.then(function (result) {
+      // Zoom is applied last: focusing a node re-centres the camera.
+      if (zoom === 4 || zoom === 16) setZoom(zoom);
       app.suppressUrl = false;
       syncUrl();
       return result;
@@ -641,7 +655,14 @@
           );
           syncDagHud();
         } else {
-          stepZoom(event.deltaY < 0 ? 1 : -1);
+          var rect = canvas.getBoundingClientRect();
+          var before = Engine.getZoom();
+          Engine.zoomAt(
+            event.deltaY < 0 ? 1.15 : 1 / 1.15,
+            event.clientX - rect.left,
+            event.clientY - rect.top
+          );
+          if (Engine.getZoom() !== before) syncUrl();
         }
       }, { passive: false });
 

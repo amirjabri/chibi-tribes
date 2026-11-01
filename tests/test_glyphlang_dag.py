@@ -413,6 +413,22 @@ class GraphCanvasTests(unittest.TestCase):
         ):
             self.assertIn(needle, html)
 
+    def test_lod_follows_the_camera(self):
+        source = (STUDIO / "engine.js").read_text()
+        for needle in (
+            "const LOD_RING",
+            "const LOD_ORGANS",
+            "const LOD_RULES",
+            "function lodFromScale(",
+            "function lodOf(",
+            "state.lod = lodFromScale(camera.scale);",
+            "holon.micro",
+        ):
+            self.assertIn(needle, source)
+        script = (STUDIO / "studio.js").read_text()
+        self.assertIn("Engine.lodOf().organs", script)
+        self.assertIn("Engine.zoomAt(", script)
+
     def test_macro_frame_budget_is_declared_separately(self):
         from backend.glyphlang import routes
 

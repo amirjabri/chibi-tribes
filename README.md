@@ -24,7 +24,7 @@ own tests; it is not described here.
 
 | | |
 |---|---|
-| Tests | **211**, stdlib `unittest`, no pytest required |
+| Tests | **212**, stdlib `unittest`, no pytest required |
 | Presets | **4** authored scenarios, **39 holons** each (3 → 9 → 27 lattice) |
 | Barrier | `h ≥ 0` gate with safety target `h ≥ 0.05`, evaluated per step |
 | Conservation | `Σstock` invariant; only `form_6` may create, and must declare it |
@@ -73,7 +73,13 @@ Panel **9 · Graph** wires several triads into a split/merge DAG and renders it 
 world space — nodes by topological rank, coupling pipes as Bezier curves with
 sprite operator badges, and the network barrier `h_dag = min_k h_k` on top. The
 camera zooms `0.25×`…`16×` at the cursor, drags to pan, and `0` fits the graph.
-`?dag=watershed_split_merge` deep-links straight to the built-in diamond:
+`?dag=watershed_split_merge` deep-links straight to the built-in diamond, and
+`?dagz=0.28` forces the macro (dot) view.
+
+Level of detail follows the camera everywhere: in the triad view the slot ring,
+then the organ satellites, then the authored organ/micro **rules** appear as you
+zoom (≈105 %, ≈115 %, ≈130 %), and a vessel becomes clickable for drill-down as
+soon as its organs are visible.
 
 ![The graph view: four nodes, split and merge pipes, master h_dag](docs/shots/graph-macro.png)
 
@@ -304,7 +310,7 @@ cybernetic_harness/
 │   ├── studio/{index.html,studio.js,engine.js,studio.css}   # v2 studio
 │   └── index.html, app.js, selftest.*                        # v1 dashboards
 ├── experiments/ablate.py    # the table above, reproducible
-├── tests/                   # 211 stdlib unittest cases
+├── tests/                   # 212 stdlib unittest cases
 ├── .github/workflows/tests.yml
 ├── requirements.txt
 └── LICENSE                  # MIT
@@ -325,7 +331,7 @@ cybernetic_harness/
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -v      # 211 tests
+python -m unittest discover -s tests -v      # 212 tests
 python -m experiments.ablate                 # deterministic arm needs no key
 ```
 

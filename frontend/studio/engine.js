@@ -102,14 +102,49 @@ const Engine = (function () {
     state.builtVersion = state.labelVersion;
   }
 
+  //: Camera scale at which each level of detail switches on.  The triad already
+  //: fills the canvas, so the ladder magnifies only enough to make room for the
+  //: organ satellites and their rules (1 -> 1.4) and keeps all three vessels in
+  //: frame; real magnification is the graph's macro/micro camera.
+  const LOD_RING = 1.05;
+  const LOD_ORGANS = 1.15;
+  const LOD_RULES = 1.3;
+
+  function lodFromScale(scale) {
+    return {
+      // Below this the graph collapses to dots; a fitted 4-node graph (~0.5)
+      // still shows cards, so the macro view has to be asked for.
+      macro: scale < 0.45,
+      ring: scale >= LOD_RING,
+      organs: scale >= LOD_ORGANS,
+      rules: scale >= LOD_RULES,
+      radiusScale: scale >= LOD_RULES ? 1.15 : scale >= LOD_ORGANS ? 1.08 : 1.0,
+    };
+  }
+
+  function centerView() {
+    camera.scale = 1;
+    camera.panX = 0;
+    camera.panY = 0;
+    return getCamera();
+  }
+
   function setZoom(level) {
     zoom = level === 4 ? 4 : level === 16 ? 16 : 1;
-    state.lod = {
-      ring: zoom >= 4,
-      organs: zoom >= 16,
-      radiusScale: zoom === 1 ? 1.0 : zoom === 4 ? 1.15 : 1.3,
-    };
+    const scale = zoom === 16 ? 1.4 : zoom === 4 ? 1.2 : 1;
+    // Scale about the viewport centre, otherwise zooming pushes the triad off
+    // screen (the world origin is the top-left corner, not the middle).
+    const width = canvas ? canvas.clientWidth || canvas.width || 0 : 0;
+    const height = canvas ? canvas.clientHeight || canvas.height || 0 : 0;
+    camera.scale = scale;
+    camera.panX = width / 2 - (width / 2) * scale;
+    camera.panY = height / 2 - (height / 2) * scale;
+    state.lod = lodFromScale(scale);
     return zoom;
+  }
+
+  function lodOf() {
+    return state.lod;
   }
 
   function getZoom() {
@@ -287,23 +322,44 @@ const Engine = (function () {
     }
 
     if (state.lod.organs) {
-      // 16x: the organ rules surface as satellites plus a containment ring.
+      // Zoomed in: each authored organ surfaces as a satellite.
       const organs = holon.organs || [];
       for (let i = 0; i < organs.length; i += 1) {
         const angle = Math.PI / 2 + (i - 1) * 0.5;
-        sprite(
-          target,
-          organs[i].icon,
-          spot.x + Math.cos(angle) * (r + 52),
-          spot.y + Math.sin(angle) * (r + 52),
-          16
-        );
+        const ox = spot.x + Math.cos(angle) * (r + 52);
+        const oy = spot.y + Math.sin(angle) * (r + 52);
+        sprite(target, organs[i].icon, ox, oy, 16);
+        if (state.lod.rules) {
+          // Deep zoom: the organ's measured threshold is the story.
+          text(
+            target,
+            String(organs[i].rule).slice(0, 44),
+            ox,
+            oy + 18,
+            "9px ui-monospace, monospace",
+            "rgba(232,227,245,0.75)"
+          );
+        }
       }
       target.strokeStyle = "rgba(245,185,66,0.35)";
       target.lineWidth = 1;
       target.beginPath();
       target.arc(spot.x, spot.y, r + 42, 0, TAU);
       target.stroke();
+    }
+
+    if (state.lod.rules && holon.micro && holon.micro.length) {
+      // A depth-2 leaf carries its micro rules; zooming exposes them verbatim.
+      for (let i = 0; i < holon.micro.length; i += 1) {
+        text(
+          target,
+          String(holon.micro[i]).slice(0, 28),
+          spot.x,
+          spot.y + r + 62 + i * 10,
+          "8px ui-monospace, monospace",
+          "rgba(157,147,184,0.9)"
+        );
+      }
     }
 
     text(target, score.toFixed(0) + "%", spot.x, spot.y + r * 0.55,
@@ -599,6 +655,32 @@ const Engine = (function () {
   }
 
   function drawDagNode(target, node) {
+    if (state.lod.macro) {
+      // Zoomed out: the network at a glance — a dot, its barrier, its border.
+      const summary = dagNodeTelemetry(node.id);
+      const safeMacro = summary ? Boolean(summary.safe) : false;
+      target.save();
+      target.translate(node.x, node.y);
+      target.beginPath();
+      target.arc(0, 0, 34, 0, TAU);
+      target.fillStyle = "rgba(18,13,29,0.9)";
+      target.fill();
+      target.strokeStyle = safeMacro ? "#2dd4bf" : "#f43f5e";
+      target.lineWidth = dagNodeIssues(node.id) ? 3.6 : 2;
+      target.stroke();
+      if (summary) {
+        text(
+          target,
+          Number(summary.h).toFixed(2),
+          0,
+          4,
+          "600 12px ui-monospace, monospace",
+          safeMacro ? "#5eead4" : "#fda4af"
+        );
+      }
+      target.restore();
+      return;
+    }
     const halfW = 150;
     const halfH = 100;
     const telemetry = dagNodeTelemetry(node.id);
@@ -823,6 +905,10 @@ const Engine = (function () {
     );
 
     state.t = time * 0.001;
+    // Level of detail follows the camera, not a separate switch: zooming in is
+    // how the slot ring, the organs and finally the organ rules appear.
+    state.lod = lodFromScale(camera.scale);
+    zoom = camera.scale >= 5 ? 16 : camera.scale >= 2 ? 4 : 1;
     const started = performance.now();
 
     // One telemetry packet for the whole frame: a trace step when a chain is
@@ -945,6 +1031,7 @@ const Engine = (function () {
     resetSuppression: resetSuppression,
     setZoom: setZoom,
     getZoom: getZoom,
+    lodOf: lodOf,
     // Lattice traversal: zoom is semantic, not only a scale factor.
     canDescend: canDescend,
     descend: descend,
@@ -954,6 +1041,7 @@ const Engine = (function () {
     // World camera + multi-branch graph view.
     setCamera: setCamera,
     getCamera: getCamera,
+    centerView: centerView,
     panBy: panBy,
     zoomAt: zoomAt,
     fitWorld: fitWorld,

@@ -16,8 +16,9 @@ from __future__ import annotations
 import asyncio
 import math
 import time
+from collections import deque
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Deque, Dict, Iterable, List, Optional, Set
 
 from .dag import node_block_norms
 from .physics_verifier import evaluate_triad_physics
@@ -27,6 +28,8 @@ from .radical_grammar import STOCK_MAX, STOCK_MIN, Triad, clamp_stock
 VESSELS = ("A", "M", "B")
 #: Default per-subscriber buffer.  A slow consumer is dropped, never awaited.
 QUEUE_SIZE = 32
+#: How many normalized frames the bridge keeps for audit.
+HISTORY_LIMIT = 100
 
 
 def map_to_stock(value: float, min_val: float, max_val: float) -> float:
@@ -110,11 +113,14 @@ class TelemetryBridge:
         base_triad: Triad,
         preset_key: str = "",
         queue_size: int = QUEUE_SIZE,
+        history_limit: int = HISTORY_LIMIT,
     ) -> None:
         self.triad: Triad = base_triad
         self.preset_key: str = preset_key
         self.channels: Dict[str, ChannelConfig] = {}
         self.subscribers: Set[asyncio.Queue] = set()
+        #: The last N normalized frames, for audit and for /state.
+        self.history: Deque[Dict[str, float]] = deque(maxlen=max(1, int(history_limit)))
         self._lock = asyncio.Lock()
         self._queue_size = max(1, int(queue_size))
         self.seq = 0
@@ -122,9 +128,17 @@ class TelemetryBridge:
 
     # -- bindings --------------------------------------------------------
     def bind_channel(
-        self, signal_key: str, vessel: str, min_val: float, max_val: float
+        self,
+        signal_key: str,
+        vessel: str,
+        min_val: float = 0.0,
+        max_val: float = 1.0,
     ) -> ChannelConfig:
-        config = ChannelConfig(vessel, str(signal_key), min_val, max_val)
+        # A target may be a bare vessel ("A") or node-qualified
+        # ("microgrid.A"); the bridge owns one triad, so the node prefix is
+        # carried for the federation layer rather than used here.
+        target = str(vessel).rsplit(".", 1)[-1].strip()
+        config = ChannelConfig(target, str(signal_key), min_val, max_val)
         self.channels[config.signal_key] = config
         return config
 
@@ -146,6 +160,7 @@ class TelemetryBridge:
         self.preset_key = preset_key
         self.channels = {}
         self.bind_channels(channels)
+        self.history.clear()
         self.seq = 0
         self.last_packet = None
 
@@ -205,15 +220,36 @@ class TelemetryBridge:
         """Current state without ingesting anything (does not bump ``seq``)."""
         return self.packet()
 
+    def get_state(self) -> dict:
+        """Operator view: bindings, latest stocks, and the audit ring."""
+        return {
+            "preset": self.preset_key,
+            "bindings": {
+                signal: config.vessel
+                for signal, config in sorted(self.channels.items())
+            },
+            "latest": {
+                key: round(value, 6) for key, value in self.triad.stocks().items()
+            },
+            "history_count": len(self.history),
+            "history": list(self.history),
+            "seq": self.seq,
+            "subscribers": self.subscriber_count(),
+        }
+
     async def ingest_frame(self, raw: Optional[Dict[str, Any]] = None) -> dict:
         """Map a sensor frame into stocks, rescore, and broadcast one packet."""
         async with self._lock:
             stocks = dict(self.triad.stocks())
+            normalized: Dict[str, float] = {}
             for signal, value in (raw or {}).items():
                 config = self.channels.get(str(signal))
                 if config is None:
                     continue
-                stocks[config.vessel] = config.to_stock(value)
+                normalized[config.signal_key] = config.to_stock(value)
+                stocks[config.vessel] = normalized[config.signal_key]
+            if normalized:
+                self.history.append(dict(normalized))
             self.triad = self.triad.with_stocks(stocks)
             self.seq += 1
             packet = self.packet(stocks)
@@ -224,6 +260,7 @@ class TelemetryBridge:
 
 __all__ = [
     "ChannelConfig",
+    "HISTORY_LIMIT",
     "QUEUE_SIZE",
     "TelemetryBridge",
     "VESSELS",

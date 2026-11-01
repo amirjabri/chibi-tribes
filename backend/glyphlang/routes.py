@@ -709,6 +709,8 @@ def telemetry_state() -> dict:
         "channels": _BRIDGE.channel_table(),
         "subscribers": _BRIDGE.subscriber_count(),
         "seq": _BRIDGE.seq,
+        "history_count": len(_BRIDGE.history),
+        "history": list(_BRIDGE.history),
         "snapshot": _BRIDGE.snapshot(),
         "last": _BRIDGE.last_packet,
         "governor": _GOVERNOR.status(),

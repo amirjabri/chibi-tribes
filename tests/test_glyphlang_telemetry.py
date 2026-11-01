@@ -143,6 +143,33 @@ class BridgeTests(unittest.TestCase):
         bridge.snapshot()
         self.assertEqual(bridge.seq, before)
 
+    def test_history_ring_is_bounded(self):
+        bridge = self.bridge(history_limit=3)
+        for value in range(5):
+            asyncio.run(bridge.ingest_frame({"level": value}))
+        self.assertEqual(len(bridge.history), 3)
+        self.assertEqual(set(bridge.history[-1]), {"level"})
+
+    def test_node_qualified_binding_target(self):
+        bridge = TelemetryBridge(get_preset("watershed"), "watershed")
+        bridge.bind_channel("battery_soc", "microgrid.A")
+        packet = asyncio.run(bridge.ingest_frame({"battery_soc": 1.5}))
+        self.assertEqual(bridge.channels["battery_soc"].vessel, "A")
+        self.assertEqual(packet["stocks"]["A"], 0.98)
+
+    def test_blueprint_assertions_still_hold(self):
+        # The exact assertions from the Stage-1 blueprint, against the real
+        # bridge: a 0..1 channel clamps to the stock bounds.
+        bridge = TelemetryBridge(get_preset("watershed"), "watershed")
+        bridge.bind_channel("battery_soc", "microgrid.A")
+        bridge.bind_channel("well_pressure", "B")
+        packet = asyncio.run(
+            bridge.ingest_frame({"battery_soc": 1.5, "well_pressure": -0.2})
+        )
+        self.assertAlmostEqual(packet["stocks"]["A"], 0.98)
+        self.assertAlmostEqual(packet["stocks"]["B"], 0.05)
+        self.assertAlmostEqual(bridge.get_state()["latest"]["A"], 0.98)
+
 
 class RouteTests(unittest.TestCase):
     @classmethod
@@ -179,6 +206,13 @@ class RouteTests(unittest.TestCase):
         self.assertTrue(body["ok"])
         self.assertEqual(len(body["channels"]), 3)
         self.assertFalse(body["governor"]["running"])
+
+    def test_state_reports_frame_history(self):
+        self.client.post("/api/glyph/telemetry/push", json={"aquifer_head": 1.0})
+        self.client.post("/api/glyph/telemetry/push", json={"aquifer_head": 2.0})
+        body = self.client.get("/api/glyph/telemetry/state").json()
+        self.assertEqual(body["history_count"], 2)
+        self.assertEqual(len(body["history"]), 2)
 
     def test_bind_validates_targets(self):
         bad_vessel = self.client.post(

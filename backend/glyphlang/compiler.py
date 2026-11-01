@@ -183,6 +183,31 @@ def load_topology(path: str | Path) -> Dict[str, Any]:
     return _unwrap(body)
 
 
+class TopologyCompiler:
+    """Object form of :func:`compile_topology`, for callers that want a handle."""
+
+    def __init__(
+        self,
+        spec: Dict[str, Any],
+        resolver: Optional[Any] = None,
+        queue_size: int = QUEUE_SIZE,
+    ) -> None:
+        self.spec = spec
+        self.resolver = resolver
+        self.queue_size = queue_size
+
+    @classmethod
+    def from_file(cls, path: str | Path, **kwargs: Any) -> "TopologyCompiler":
+        return cls(load_topology(path), **kwargs)
+
+    def compile(self) -> CompiledTopology:
+        return compile_topology(self.spec, self.resolver, self.queue_size)
+
+    def audit(self, steps: int = 4) -> Dict[str, Any]:
+        return audit_topology(self.compile(), steps=steps)
+
+
+
 
 def _starved_copy(dag: GlyphDAG) -> GlyphDAG:
     """Every node pinned to its floors: a plan with nothing left to draw on.
@@ -401,6 +426,7 @@ if __name__ == "__main__":
 __all__ = [
     "CompileError",
     "CompiledTopology",
+    "TopologyCompiler",
     "audit_topology",
     "compile_topology",
     "load_topology",

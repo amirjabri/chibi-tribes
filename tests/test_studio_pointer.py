@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import unittest
 from pathlib import Path
@@ -42,7 +44,13 @@ def browser_path():
 
 
 def run_harness():
-    """Return the harness probe dict, or None when no browser can run it."""
+    """Return the harness probe dict, or None when the browser cannot run it.
+
+    The browser is launched in its own process group with crash reporting off:
+    a test that is interrupted must not be able to leave a crashpad handler
+    respawning in the background, and a timeout must reap the whole group
+    (chromium forks a zygote plus renderers).
+    """
     exe = browser_path()
     if exe is None or not HARNESS.exists():
         return None
@@ -51,15 +59,33 @@ def run_harness():
         "--headless",
         "--no-sandbox",
         "--disable-gpu",
+        "--disable-crash-reporter",
+        "--disable-breakpad",
+        "--no-first-run",
         "--virtual-time-budget=1500",
         "--dump-dom",
         HARNESS.as_uri(),
     ]
     try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired):
+        proc = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError:
         return None
-    match = re.search(r'data-probe="([^"]*)"', done.stdout)
+    try:
+        stdout, _ = proc.communicate(timeout=120)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.communicate()
+        return None
+    match = re.search(r'data-probe="([^"]*)"', stdout or "")
     if match is None:
         return None
     try:
@@ -131,9 +157,14 @@ class SourceGuardTests(unittest.TestCase):
 
 
 @unittest.skipUnless(browser_path(), "no headless chromium available")
-@unittest.skipUnless(PROBE is not None, "harness produced no probe")
 class HarnessTests(unittest.TestCase):
     """Behavioural checks, driven through real pointer events in a browser."""
+
+    def setUp(self):
+        # A missing browser skips the class; a browser that loads the page but
+        # produces no probe is a failure, not a skip.
+        if PROBE is None:
+            self.fail("harness produced no probe: engine.js failed to parse or threw")
 
     def test_probe_is_clean(self):
         self.assertTrue(PROBE["ok"], PROBE.get("failures"))

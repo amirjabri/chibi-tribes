@@ -78,6 +78,7 @@
         bindPointerHooks();
         bindPresetDrag();
         bindStagePointers($("stage-canvas"));
+        initTelemetryStream();
         return loadPreset().then(function () {
           return applyUrlState();
         });
@@ -1681,6 +1682,94 @@
       });
     });
   }
+
+  /* -- live telemetry ----------------------------------------------------
+     The stream is advisory input, never authority: a local trace keeps the
+     canvas while it plays, the silent demo is untouched, and a repair arrives
+     as panel text rather than as a number the client invented. */
+
+  var telemetryStream = null;
+
+  function setLivePill(text, cls) {
+    var pill = $("pill-live");
+    if (!pill) return;
+    pill.textContent = text;
+    pill.className = "pill mono " + cls;
+  }
+
+  function showRepair(packet) {
+    if (demoActive()) return;
+    var steps = (packet.steps || []).map(function (step) { return step.form; });
+    var expression = $("expression");
+    if (expression) {
+      expression.textContent =
+        "repair " + (packet.verified ? "verified" : "unverified") +
+        (steps.length ? ": " + steps.join(" \u2192 ") : "");
+    }
+    app.lastRepair = packet;
+  }
+
+  function applyTelemetry(packet) {
+    if (!packet || !packet.stocks) return;
+    if (app.telemetryPaused || demoActive()) return;
+    // A local run owns the canvas; telemetry resumes when it finishes.
+    if (app.trace && app.step >= 0) return;
+    Engine.setStocks(packet.stocks);
+    Engine.setStepPhysics(packet);
+    updateChrome(packet, packet.operator && packet.operator.key);
+  }
+
+  function initTelemetryStream() {
+    if (typeof EventSource === "undefined") {
+      setLivePill("live: n/a", "idle");
+      return null;
+    }
+    if (telemetryStream) return telemetryStream;
+    var stream = new EventSource("/api/glyph/telemetry/stream");
+    telemetryStream = stream;
+    setLivePill("live: connecting", "idle");
+    var pill = $("pill-live");
+    if (pill && !pill.dataset.bound) {
+      pill.dataset.bound = "1";
+      pill.addEventListener("click", toggleTelemetry);
+    }
+    stream.onopen = function () {
+      setLivePill(app.telemetryPaused ? "live: paused" : "live", app.telemetryPaused ? "idle" : "ok");
+    };
+    stream.onerror = function () {
+      // EventSource reconnects on its own; the pill only reports the state.
+      setLivePill(app.telemetryPaused ? "live: paused" : "live: retrying", "idle");
+    };
+    stream.onmessage = function (event) {
+      var packet = null;
+      try {
+        packet = JSON.parse(event.data);
+      } catch (error) {
+        return;
+      }
+      if (!packet) return;
+      if (packet.type === "repair") {
+        showRepair(packet);
+        return;
+      }
+      applyTelemetry(packet);
+    };
+    if (window.addEventListener) {
+      window.addEventListener("beforeunload", function () {
+        if (telemetryStream) telemetryStream.close();
+      });
+    }
+    return stream;
+  }
+
+  function toggleTelemetry() {
+    app.telemetryPaused = !app.telemetryPaused;
+    setLivePill(
+      app.telemetryPaused ? "live: paused" : "live",
+      app.telemetryPaused ? "idle" : "ok"
+    );
+  }
+
 
   window.URPStudio = app;
   app.runSelftest = runSelftest;

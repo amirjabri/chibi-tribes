@@ -143,6 +143,19 @@ class SelectorVetoTests(unittest.TestCase):
         self.assertIn("form_99", reasons[1])
         self.assertIn("GlyphDAG", reasons[2])
 
+    def test_non_numeric_overrides_are_vetoed_not_raised(self):
+        selection = verify_and_select(
+            self.dag,
+            [
+                {"label": "bad-steps", "steps": "many"},
+                {"label": "bad-target", "target": "low"},
+            ],
+        )
+        self.assertFalse(selection["ok"])
+        reasons = [row["reason"] for row in selection["results"]]
+        self.assertIn("numeric", reasons[0])
+        self.assertIn("numeric", reasons[1])
+
     def test_the_budget_is_measured_for_every_survivor(self):
         selection = verify_and_select(
             self.dag, DeterministicReflexProposer().propose(self.dag)

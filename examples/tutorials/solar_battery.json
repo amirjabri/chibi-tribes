@@ -1,0 +1,42 @@
+{
+  "kind": "topology",
+  "spec": {
+    "key": "solar_battery",
+    "title": "Solar array feeding a battery buffer",
+    "nodes": [
+      {
+        "id": "solar",
+        "preset": "watershed",
+        "pos": [0.25, 0.5]
+      },
+      {
+        "id": "battery",
+        "preset": "lab",
+        "pos": [0.75, 0.5]
+      }
+    ],
+    "edges": [
+      {
+        "id": "charge",
+        "src_node": "solar",
+        "dst_node": "battery",
+        "form": "form_5",
+        "weight": 0.4
+      }
+    ],
+    "sensors": [
+      {
+        "signal": "solar_irradiance",
+        "vessel": "solar.A",
+        "min_raw": 0,
+        "max_raw": 1200
+      },
+      {
+        "signal": "battery_voltage",
+        "vessel": "battery.A",
+        "min_raw": 10,
+        "max_raw": 15
+      }
+    ]
+  }
+}

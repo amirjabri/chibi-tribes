@@ -14,7 +14,7 @@ import asyncio
 import unittest
 from unittest import mock
 
-from backend.glyphlang import rosetta_harvester as rh
+from backend import rosetta_harvester as rh
 from backend.glyphlang.presets import PRESETS, get_preset
 from backend.glyphlang.radical_grammar import GLYPHS, RADICALS, WAZN
 from backend.glyphlang.serialize import (

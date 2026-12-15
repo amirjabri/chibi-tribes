@@ -34,11 +34,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
-from ..mediation.analyze import LexicalSpace
-from .cot import plan_steps, run_trace
-from .physics_verifier import evaluate_triad_physics
-from .presets import PRESETS, get_preset
-from .radical_grammar import (
+from .mediation.analyze import LexicalSpace
+from .glyphlang.cot import plan_steps, run_trace
+from .glyphlang.physics_verifier import evaluate_triad_physics
+from .glyphlang.presets import PRESETS, get_preset
+from .glyphlang.radical_grammar import (
     GLYPHS,
     RADICALS,
     STOCK_MAX,
@@ -48,7 +48,7 @@ from .radical_grammar import (
     Triad,
     clamp_stock,
 )
-from .serialize import (
+from .glyphlang.serialize import (
     SEP,
     VESSEL_ORDER,
     describe_state,
@@ -531,8 +531,8 @@ async def harvest_live(
     engine still owns the verdict, so a live harvest can only add chains the
     verifier accepts.
     """
-    from ..settings import settings as llm_settings
-    from .llm_plan import propose_plan
+    from .settings import settings as llm_settings
+    from .glyphlang.llm_plan import propose_plan
 
     if max_calls < 1:
         raise ValueError("--max-calls must be >= 1")
@@ -589,7 +589,7 @@ async def harvest_live(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m backend.glyphlang.rosetta_harvester",
+        prog="python -m backend.rosetta_harvester",
         description="Blind-reconstruction harvester for the glyph language.",
     )
     parser.add_argument(

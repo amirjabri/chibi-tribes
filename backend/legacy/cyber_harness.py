@@ -33,6 +33,7 @@ import numpy as np
 
 from .octave_topology import BASINS, OCTAVE_SIZE
 from .state_engine import DEFAULT_TAU, octave_field, octave_logits
+from ..glyphlang.octave_frame import DEFAULT_ANCHOR_SEED, octave_anchors
 
 TORCH_AVAILABLE = importlib.util.find_spec("torch") is not None
 if TORCH_AVAILABLE:  # pragma: no cover - exercised when torch is installed
@@ -44,8 +45,6 @@ else:  # pragma: no cover
     nn = object  # type: ignore[assignment]
     F = None  # type: ignore[assignment]
 
-#: Deterministic seed for the orthonormal octave frame.
-DEFAULT_ANCHOR_SEED = 0xA17E5
 #: Hidden size used by the demo server when no model is attached.
 DEFAULT_HIDDEN_DIM = 128
 
@@ -58,28 +57,6 @@ DEFAULT_HIDDEN_DIM = 128
 def _unit(vector: np.ndarray) -> np.ndarray:
     norm = float(np.linalg.norm(vector)) or 1.0
     return np.asarray(vector, dtype=np.float64) / norm
-
-
-def octave_anchors(dim: int, seed: int = DEFAULT_ANCHOR_SEED) -> np.ndarray:
-    """Return an ``(8, dim)`` orthonormal frame, deterministic in ``(dim, seed)``.
-
-    The frame is the Q factor of a seeded Gaussian matrix; rows are the eight
-    octave vertices.  ``anchors @ anchors.T == I`` to numerical precision.
-    """
-    dim = int(dim)
-    if dim < OCTAVE_SIZE:
-        raise ValueError(f"hidden_dim must be >= {OCTAVE_SIZE}, got {dim}")
-    rng = np.random.default_rng(int(seed) & 0xFFFFFFFF)
-    raw = rng.standard_normal((OCTAVE_SIZE, dim))
-    q, r = np.linalg.qr(raw.T)
-    signs = np.sign(np.diag(r))
-    signs[signs == 0.0] = 1.0
-    frame = (q * signs).T
-    for row in range(OCTAVE_SIZE):
-        pivot = int(np.argmax(np.abs(frame[row])))
-        if frame[row, pivot] < 0.0:
-            frame[row] = -frame[row]
-    return np.ascontiguousarray(frame, dtype=np.float64)
 
 
 def softmax_np(values: Sequence[float], tau: float = DEFAULT_TAU) -> np.ndarray:

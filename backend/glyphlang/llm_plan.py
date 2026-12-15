@@ -21,10 +21,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ..settings import LLMSettings, settings as default_settings
+from .config import LLMSettings, settings as default_settings
 from .cot import StepPlan, plan_steps, run_trace
 from .radical_grammar import RADICALS, WAZN, Triad
 
@@ -321,7 +320,16 @@ async def _chat(
     numbers — the engine owns every score.
     """
     own = client is None
-    http = client or httpx.AsyncClient(timeout=cfg.timeout)
+    if own:
+        try:
+            import httpx
+        except ImportError:  # pragma: no cover - httpx is a [studio] extra
+            raise RuntimeError(
+                "httpx is required for the LLM planner; pip install '.[studio]'"
+            ) from None
+        http = httpx.AsyncClient(timeout=cfg.timeout)
+    else:
+        http = client
     try:
         response = await http.post(
             f"{cfg.base_url}/chat/completions",

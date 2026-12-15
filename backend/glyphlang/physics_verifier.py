@@ -17,7 +17,7 @@ Two different barrier objects are used on purpose:
     the box ``h = min((A-theta)/(1-theta), (B-theta)/(1-theta))``.  Exact,
     monotone, and the function the reasoning trace is scored against.
 ``corridor_certificate``
-    a :class:`backend.safety.UnionBarrier` of two overlapping lobes, answering the
+    a :class:`backend.glyphlang.barriers.UnionBarrier` of two overlapping lobes, answering the
     genuinely *union*-shaped question "is there a jointly acceptable corridor
     that tolerates a skewed split?".  Reusing the tested non-convex machinery
     here is what it was built for.
@@ -28,8 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from ..legacy.hso import EllipsoidBarrier
-from ..safety import UnionBarrier
+from .barriers import EllipsoidBarrier, UnionBarrier
 from .radical_grammar import (
     GLYPHS,
     RADICALS,

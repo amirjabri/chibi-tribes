@@ -9,7 +9,7 @@ Basis
 -----
 Five slot blocks (crown, wall, stock, affect, base) of eight basin coordinates
 each: ``5 x 8 = 40``.  Each block uses the orthonormal 8-frame from
-:func:`backend.cyber_harness.octave_anchors`, so the whole 40x40 basis is
+:func:`backend.glyphlang.octave_frame.octave_anchors`, so the whole 40x40 basis is
 orthonormal and the slot subspaces are genuinely orthogonal.  That is what makes
 "slot i can be mutated without corrupting slot j" a fact rather than a claim.
 
@@ -35,7 +35,7 @@ from typing import Dict, Iterable, List, Sequence, Tuple
 
 import numpy as np
 
-from ..legacy.cyber_harness import octave_anchors
+from .octave_frame import octave_anchors
 from .radical_grammar import GLYPHS, Triad
 
 BASIN_DIM = 8

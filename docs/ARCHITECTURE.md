@@ -47,8 +47,9 @@ document, not as a requirement.
 backend/
   __main__.py            CLI: telemetry printout, --json, --serve  <- the entry point
   server.py              FastAPI app; mounts /api/glyph and /api/mediation; serves frontend/
-  settings.py            LLMSettings: reads env/.env once, never logs the key
-  safety.py              generic barrier (UnionBarrier) shared with the kernel
+  settings.py            re-export of glyphlang/config.py (LLMSettings, key masking)
+  safety.py              re-export of glyphlang/barriers.py (UnionBarrier)
+  rosetta_harvester.py   state promotion / replay harness (harness tooling, not kernel)
   glyphlang/             THE LIBRARY  (section 3)
   legacy/                the v1/v2 URP half (octave, consensus, HSO): hso.py, hso_packet.py,
                          octave_topology.py, state_engine.py, cyber_harness.py, pipeline.py,
@@ -88,6 +89,8 @@ L2  orchestration glyphlang/compiler.py    spec -> validated (GlyphDAG, Telemetr
      |  depends on
 L1  kernel        glyphlang/radical_grammar.py  alphabet, Holon, Triad, stock in [0.05, 0.98]
                   glyphlang/operators.py        40-vector embed, WAZN operator chains
+                  glyphlang/barriers.py         EllipsoidBarrier, UnionBarrier, certificates
+                  glyphlang/octave_frame.py     the orthonormal 8-vertex frame
                   glyphlang/physics_verifier.py scores, MizanBarrier, transfer, conservation
                   glyphlang/dag.py              GlyphDAG, COUPLING_BUDGET = 0.05, run_dag_trace
                   glyphlang/cot.py              StepPlan, run_trace, TARGET_H = 0.05

@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from .basins import BASIN_COUNT, BASINS, nearest_solfeggio
+from ..glyphlang.barriers import ControlBarrierTelemetry, EllipsoidBarrier
 
 
 def canonical_json(payload: Any) -> str:
@@ -468,54 +469,6 @@ class EthologicalParams:
         )
 
 
-@dataclass
-class ControlBarrierTelemetry:
-    """SMT-flavoured certificate for the safe set ``h(x) >= 0``."""
-
-    constraint: str
-    h_value: float
-    gradient: List[float]
-    safe: bool
-    smt_status: str
-    margin: float
-    solver: str = "interval-arith"
-    scope: str = "point"
-    witness: Optional[List[float]] = None
-    formula: str = ""
-    checked_at: float = field(default_factory=time.time)
-
-    def to_dict(self) -> dict:
-        return {
-            "constraint": self.constraint,
-            "h_value": round(float(self.h_value), 6),
-            "gradient": [round(float(g), 6) for g in self.gradient],
-            "safe": bool(self.safe),
-            "smt_status": self.smt_status,
-            "margin": round(float(self.margin), 6),
-            "solver": self.solver,
-            "scope": self.scope,
-            "witness": None if self.witness is None else list(self.witness),
-            "formula": self.formula,
-            "checked_at": self.checked_at,
-        }
-
-    @classmethod
-    def from_dict(cls, payload: dict) -> "ControlBarrierTelemetry":
-        return cls(
-            constraint=str(payload.get("constraint", "cbf")),
-            h_value=float(payload.get("h_value", 0.0)),
-            gradient=[float(v) for v in payload.get("gradient", [])],
-            safe=bool(payload.get("safe", False)),
-            smt_status=str(payload.get("smt_status", "unknown")),
-            margin=float(payload.get("margin", 0.0)),
-            solver=str(payload.get("solver", "interval-arith")),
-            scope=str(payload.get("scope", "point")),
-            witness=None
-            if payload.get("witness") is None
-            else [float(v) for v in payload["witness"]],
-            formula=str(payload.get("formula", "")),
-            checked_at=float(payload.get("checked_at", time.time())),
-        )
 
 
 @dataclass
@@ -580,91 +533,6 @@ class AffineBarrier:
             witness=witness,
             formula=f"(assert (not (>= {self.expr()} 0)))",
         )
-
-
-@dataclass
-class EllipsoidBarrier:
-    """Axis-aligned ellipsoid CBF ``h(x) = 1 - sum(((x_i-c_i)/r_i)^2)``.
-
-    The safe set is the interior of the ellipsoid, i.e. the Mizan consensus
-    basin.  ``h(x) >= 0`` is verified exactly over a box by evaluating the
-    farthest corner from the centre on every axis.
-    """
-
-    name: str
-    center: Tuple[float, ...]
-    radii: Tuple[float, ...]
-
-    def __post_init__(self) -> None:
-        self.center = tuple(float(c) for c in self.center)
-        self.radii = tuple(float(r) for r in self.radii)
-        if len(self.center) != len(self.radii):
-            raise ValueError("center and radii must have equal dimension")
-        if any(r <= 0.0 for r in self.radii):
-            raise ValueError("radii must be strictly positive")
-
-    def h(self, x: Sequence[float]) -> float:
-        x = [float(v) for v in x]
-        if len(x) != len(self.center):
-            raise ValueError("state dimension does not match barrier")
-        return 1.0 - sum(
-            ((v - c) / r) ** 2 for v, c, r in zip(x, self.center, self.radii)
-        )
-
-    def gradient(self, x: Sequence[float]) -> List[float]:
-        return [
-            -2.0 * (float(v) - c) / (r ** 2)
-            for v, c, r in zip(x, self.center, self.radii)
-        ]
-
-    def expr(self) -> str:
-        terms = " + ".join(
-            f"((x{i}-{c:.4f})/{r:.4f})^2"
-            for i, (c, r) in enumerate(zip(self.center, self.radii))
-        )
-        return f"(1 - ({terms}))"
-
-    def verify(
-        self,
-        x: Sequence[float],
-        box: Optional[Sequence[Tuple[float, float]]] = None,
-    ) -> ControlBarrierTelemetry:
-        point = self.h(x)
-        if box is None:
-            safe = point >= 0.0
-            margin = point
-            witness = None if safe else [float(v) for v in x]
-            scope = "point"
-        else:
-            bounds = [(float(lo), float(hi)) for lo, hi in box]
-            if len(bounds) != len(self.center):
-                raise ValueError("box dimension does not match barrier")
-            corner: List[float] = []
-            worst = 0.0
-            for c, r, (lo, hi) in zip(self.center, self.radii, bounds):
-                far = max(abs(lo - c), abs(hi - c))
-                endpoint = lo if abs(lo - c) >= abs(hi - c) else hi
-                worst += (far / r) ** 2
-                corner.append(endpoint)
-            minimum = 1.0 - worst
-            safe = minimum >= 0.0
-            margin = minimum
-            witness = None if safe else corner
-            scope = "box"
-        return ControlBarrierTelemetry(
-            constraint=self.name,
-            h_value=point,
-            gradient=self.gradient(x),
-            safe=bool(safe),
-            smt_status="unsat" if safe else "sat",
-            margin=float(margin),
-            solver="interval-arith",
-            scope=scope,
-            witness=witness,
-            formula=f"(assert (not (>= {self.expr()} 0)))",
-        )
-
-
 
 
 @dataclass

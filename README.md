@@ -339,11 +339,16 @@ renderer. The components are not new, and saying so makes the rest credible.
 cybernetic_harness/
 ├── backend/
 │   ├── server.py            # FastAPI app: routes, router mounts, static files
-│   ├── settings.py          # provider/model/timeout/thinking, key masking
+│   ├── settings.py          # re-export of the kernel's config.py
+│   ├── safety.py            # re-export of the kernel's barriers.py
+│   ├── rosetta_harvester.py # state promotion / replay harness (harness tooling)
 │   ├── glyphlang/
 │   │   ├── radical_grammar.py   # 24 glyphs, 5 wazn operators, Holon/Triad schemas
 │   │   ├── physics_verifier.py  # scores, MizanBarrier, transfer, corridor
 │   │   ├── operators.py         # 40×40 analytic operator matrices
+│   │   ├── barriers.py          # EllipsoidBarrier, UnionBarrier, certificates
+│   │   ├── octave_frame.py      # the orthonormal 8-vertex octave frame
+│   │   ├── config.py            # LLMSettings: provider/model/timeout/thinking
 │   │   ├── cot.py               # four-step trace + the acceptance gate
 │   │   ├── dag.py               # split/merge graph, couplings, run_dag_trace
 │   │   ├── compiler.py          # topology spec → validated graph + Ostrom card
@@ -355,9 +360,8 @@ cybernetic_harness/
 │   │   ├── routes.py            # /api/glyph/* (mounted by server.py)
 │   │   ├── serialize.py         # canonical text mirror of a triad
 │   │   ├── telemetry.py         # sensor range → stock, fan-out, SSE
-│   │   ├── rosetta_harvester.py # state promotion / replay harness
 │   │   └── federation/          # envelope integrity, policy, mesh gateway
-│   └── hso.py, safety.py, …     # v1/v2 residual-stream + barrier surface (still tested)
+│   └── legacy/              # v1/v2 residual-stream + barrier surface (still tested)
 ├── frontend/
 │   ├── studio/{index.html,studio.js,engine.js,studio.css}   # current studio canvas
 │   ├── index.html, app.js, selftest.*                        # older v2 dashboard (/chat)

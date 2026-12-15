@@ -29,19 +29,19 @@ The vocabulary bridging the two eras is in
 
 ## Five-minute tour
 
+`python demo/tour.py` runs the three headless demonstrations below, and
+[`docs/TOUR.md`](docs/TOUR.md) quotes the output it verifies.
+
 ```bash
 pip install -e .[studio]                  # or: pip install -r requirements.txt
 
+python demo/tour.py                       # compiler card + smart-grid + first DAG
 python -m backend --serve                 # studio + API on http://127.0.0.1:8765/
 #   /            radical-algebra studio (canvas + panels)
 #   /?demo=1     silent demo: every word suppressed, the chain plays itself
 #   /?selftest=1 in-browser render self-test
 
-python -m glyphlang.compiler examples/bioregion_mesh.json   # 8/8 Ostrom card
-python demo/smart_grid/run_all_scenarios.py                         # four field scenarios
-python -m unittest discover -s tests                                # the whole gate
-
-python examples/tutorials/run_tutorial_1.py           # library deep-dive, no browser
+python -m unittest discover -s tests      # the whole gate
 ```
 
 ---
@@ -371,7 +371,9 @@ cybernetic_harness/
 │   ├── studio/{index.html,studio.js,engine.js,studio.css}   # current studio canvas
 │   ├── index.html, app.js, selftest.*                        # older v2 dashboard (/chat)
 │   └── legacy/index_v1.html                                  # v1 dashboard (/legacy)
-├── demo/smart_grid/         # four runnable field scenarios + offline dashboard
+├── demo/
+│   ├── tour.py              # the five-minute tour (see docs/TOUR.md)
+│   └── smart_grid/          # four runnable field scenarios + offline dashboard
 ├── examples/tutorials/      # runnable scripts behind the library tutorials
 ├── experiments/ablate.py    # the table above, reproducible
 ├── tools/                   # mirror/reference regenerators

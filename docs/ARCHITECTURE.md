@@ -83,8 +83,8 @@ frontend/
   legacy/index_v1.html   the v1 single-file dashboard, served at /legacy
 presets/                 runtime USER store (empty in git; URP_PRESET_DIR overrides)
 examples/                shipped sample topologies (bioregion_mesh.json, smart_grid/, tutorials/)
-demo/                    runnable evidence: common/ guards, smart_grid/ scenarios + dashboard
-tests/                   17 modules (+ tests/js/harness.html)
+demo/                    runnable evidence: tour.py, common/ guards, smart_grid/ scenarios + dashboard
+tests/                   19 modules (+ tests/js/harness.html)
 tools/                   make_selftest_reference.py, sync_frontend_mirror.py
 experiments/ablate.py    LLM-vs-deterministic ablation study
 docs/                    glyphlang.md, ARCHITECTURE.md (this file), tutorials/, shots/, history/
@@ -239,6 +239,8 @@ requirement.
 | `test_store.py` | user presets round-trip; the repo ships no user files |
 | `test_docs.py` | every doc link/image resolves and the README lists every kernel module |
 | `test_tutorials.py` | every quoted tutorial output is verbatim script output |
+| `test_tour.py` | every line quoted in `docs/TOUR.md` is really printed by `demo/tour.py` |
+| `test_layering.py` | the four rings, checked on the imports themselves |
 | `test_smart_grid_scenarios.py` | the four `demo/smart_grid/` verdicts and guard maths |
 | `test_perf.py` | wall-clock gates (see below) |
 | `test_backend.py`, `test_rosetta.py` | the v1/v2 half and the rosetta harvester |
@@ -389,7 +391,9 @@ to fit. By API: `POST /api/glyph/dags` then `POST /api/glyph/dags/trace`.
 `audit_topology()`; the CLI is `python -m glyphlang.compiler <spec>`, exiting 1
 if any invariant fails.
 
-**7 - demos.** `/?demo=1` for the silent run, `/?selftest=1` for the measured one.
+**7 - demos and the tour.** `python demo/tour.py` runs the headless five-minute
+tour (see `docs/TOUR.md`); `/?demo=1` is the silent run and `/?selftest=1` the
+measured one.
 
 **8 - ablation.**
 

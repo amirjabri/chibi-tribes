@@ -352,12 +352,16 @@ cybernetic_harness/
 │   ├── llm_plan.py          # planner: JSON contract, repair loop, provenance
 │   ├── presets.py           # 4 authored scenarios (39 holons each)
 │   ├── store.py             # user preset store (presets/ or URP_PRESET_DIR)
-│   ├── routes.py            # /api/glyph/* (mounted by server.py)
+│   ├── routes.py            # /api/glyph/* facade (router + shared objects)
+│   ├── api/                 # route split: presets, dags, selftest, telemetry
 │   ├── serialize.py         # canonical text mirror of a triad
 │   ├── telemetry.py         # sensor range → stock, fan-out, SSE
 │   └── federation/          # envelope integrity, policy, mesh gateway
-├── backend/                 # the harness: server, mediation, legacy surface
-│   ├── server.py            # FastAPI app: routes, router mounts, static files
+├── backend/                 # the harness: app assembly, routes, mediation, legacy
+│   ├── server.py            # FastAPI app assembly and `run()`
+│   ├── static_routes.py     # /, /chat, /legacy, JS/CSS, /preview.png
+│   ├── legacy_routes.py     # /api/* and /api/v1/* (the older URP API)
+│   ├── harness_state.py     # chain ring buffer, v1 pipeline, shared helpers
 │   ├── settings.py          # re-export of glyphlang/config.py
 │   ├── safety.py            # re-export of glyphlang/barriers.py
 │   ├── rosetta_harvester.py # state promotion / replay harness

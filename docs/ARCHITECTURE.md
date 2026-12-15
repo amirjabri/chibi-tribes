@@ -64,7 +64,10 @@ glyphlang/               THE LIBRARY  (section 3)
   routes.py              /api/glyph/* (mounted by backend/server.py)
 backend/                 THE HARNESS
   __main__.py            CLI: telemetry printout, --json, --serve  <- the entry point
-  server.py              FastAPI app; mounts /api/glyph and /api/mediation; serves frontend/
+  server.py              FastAPI app assembly + run(); includes the routers below
+  static_routes.py       /, /chat, /legacy, JS/CSS, /preview.png
+  legacy_routes.py       /api/* and /api/v1/* (the older URP API)
+  harness_state.py       chain ring buffer, v1 pipeline, shared helpers
   settings.py            re-export of glyphlang/config.py (LLMSettings, key masking)
   safety.py              re-export of glyphlang/barriers.py (UnionBarrier)
   rosetta_harvester.py   state promotion / replay harness (harness tooling, not kernel)

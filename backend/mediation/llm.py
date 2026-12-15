@@ -1,6 +1,6 @@
 """OpenRouter transport for the mediating model (server-side only).
 
-Security posture: the API key lives in :mod:`backend.settings`, read from the
+Security posture: the API key lives in :mod:`backend.settings` (a re-export of :mod:`glyphlang.config`), read from the
 environment or ``.env`` (mode 600, git-ignored).  It is never logged, never
 returned in an API response, and never reaches the browser — the dashboard talks
 to ``/api/...`` and this module talks to OpenRouter.

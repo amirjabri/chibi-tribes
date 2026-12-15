@@ -22,7 +22,7 @@ deterministic engine **decides**, then renders the decision as a live canvas.
 *`/?demo=1` — the barrier moves from `h = −1.456` to `h = +0.055`; no word is drawn.*
 
 The radical-algebra compiler is the current surface. The earlier v1/v2
-residual-stream / HSO dashboard still exists (`backend/hso.py`,
+residual-stream / HSO dashboard still exists (`backend/legacy/hso.py`,
 `backend/safety.py`, `/legacy`) with its own tests; it is not described here.
 The vocabulary bridging the two eras is in
 [ARCHITECTURE.md §1](docs/ARCHITECTURE.md#1-two-products-in-one-tree).

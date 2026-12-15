@@ -36,8 +36,8 @@ The tree has two eras of names; this is the map between them.
 | `/api/octave`, `/api/telemetry`, `/api/v1/*` | `/api/glyph/*` |
 
 The radical-algebra studio supersedes the v2.0-Lexigram dashboard. The older
-surface still exists (`backend/hso.py`, `backend/safety.py`, `/legacy`) with its
-own tests; it is not described here. `backend/server_legacy.py` is the previous
+surface still exists (`backend/legacy/hso.py`, `backend/safety.py`, `/legacy`) with its
+own tests; it is not described here. `backend/legacy/server_legacy.py` is the previous
 transport, and the original `CLINE_SPEC.md` is kept only as a historical
 document, not as a requirement.
 
@@ -293,7 +293,7 @@ Open `/?selftest=1`: it renders the 1x/4x/16x ladder muted, posts to
 
 ## 7. Configuration
 
-### Environment (`backend/settings.py`; `.env` is supported and never logged)
+### Environment (`glyphlang/config.py`, re-exported as `backend/settings.py`; `.env` is supported and never logged)
 
 | variable | default | effect |
 |---|---|---|
@@ -418,7 +418,7 @@ server and canvas; the console script is `glyph-verify`.
   trusting a red build.
 * **`fillText == 2` in `engine.js` is load-bearing.** Any new canvas layer must be a
   sprite or a path; two tests assert the count.
-* `backend/server_legacy.py` is history and is not on a live path; the original
+* `backend/legacy/server_legacy.py` is history and is not on a live path; the original
   specification is superseded and kept for provenance only.
 
 ## 10. Quick reference

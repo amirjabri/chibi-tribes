@@ -29,8 +29,8 @@ from .harness import TORCH_AVAILABLE
 from .hso import HolographicStateObject
 from .pipeline import URPPipeline
 
-ROOT = Path(__file__).resolve().parent.parent
-INDEX_PATH = ROOT / "frontend" / "index_v1.html"
+ROOT = Path(__file__).resolve().parents[2]
+INDEX_PATH = ROOT / "frontend" / "legacy" / "index_v1.html"
 _EVALUATE_LOCK = threading.Lock()
 
 

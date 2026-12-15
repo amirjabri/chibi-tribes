@@ -35,7 +35,7 @@ from typing import Dict, Iterable, List, Sequence, Tuple
 
 import numpy as np
 
-from ..cyber_harness import octave_anchors
+from ..legacy.cyber_harness import octave_anchors
 from .radical_grammar import GLYPHS, Triad
 
 BASIN_DIM = 8

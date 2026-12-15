@@ -15,8 +15,8 @@ from __future__ import annotations
 import argparse
 import json
 
-from .harness import harness_backend
-from .pipeline import URPPipeline
+from .legacy.harness import harness_backend
+from .legacy.pipeline import URPPipeline
 from .server import run as run_server
 
 

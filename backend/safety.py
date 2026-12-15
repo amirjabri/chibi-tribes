@@ -22,7 +22,7 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .hso import ControlBarrierTelemetry, EllipsoidBarrier
+from .legacy.hso import ControlBarrierTelemetry, EllipsoidBarrier
 
 Box = Sequence[Tuple[float, float]]
 

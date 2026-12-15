@@ -28,7 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from ..hso import EllipsoidBarrier
+from ..legacy.hso import EllipsoidBarrier
 from ..safety import UnionBarrier
 from .radical_grammar import (
     GLYPHS,

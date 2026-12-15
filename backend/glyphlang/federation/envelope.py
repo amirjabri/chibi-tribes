@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any, Dict
 
-from ...hso_packet import canonical_json
+from ...legacy.hso_packet import canonical_json
 
 #: Bumped whenever the frame layout changes; old frames are refused, not guessed.
 ENVELOPE_VERSION = 1

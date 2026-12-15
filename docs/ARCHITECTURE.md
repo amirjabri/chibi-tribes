@@ -48,16 +48,18 @@ backend/
   __main__.py            CLI: telemetry printout, --json, --serve  <- the entry point
   server.py              FastAPI app; mounts /api/glyph and /api/mediation; serves frontend/
   settings.py            LLMSettings: reads env/.env once, never logs the key
-  safety.py, hso.py      generic barriers (UnionBarrier / EllipsoidBarrier) used by the kernel
-  hso_packet.py          canonical_json + SHA-256 + token seal/verify  <- reused by federation
-  pipeline.py, harness.py, state_engine.py, dynamics.py, basins.py, consensus.py,
-  jacobian.py, graph_metrics.py, filter.py, latent_extractor.py, render.py,
-  octave_topology.py     the v1/v2 URP half (octave, consensus, HSO) - orthogonal to glyphlang
+  safety.py              generic barrier (UnionBarrier) shared with the kernel
   glyphlang/             THE LIBRARY  (section 3)
+  legacy/                the v1/v2 URP half (octave, consensus, HSO): hso.py, hso_packet.py,
+                         octave_topology.py, state_engine.py, cyber_harness.py, pipeline.py,
+                         harness.py, basins.py, consensus.py, filter.py, dynamics.py,
+                         jacobian.py, graph_metrics.py, latent_extractor.py, render.py,
+                         schemas.py, server_legacy.py - imported lazily, off the default path
   mediation/             conversation dashboard and its LLM schema
 frontend/
   studio/                index.html, studio.js, engine.js, studio.css   <- the canvas
-  index.html, app.js     the older v2 dashboard
+  index.html, app.js, style.css, selftest.*   the older v2 dashboard, served at /chat
+  legacy/index_v1.html   the v1 single-file dashboard, served at /legacy
 presets/                 runtime USER store (empty in git; URP_PRESET_DIR overrides)
 examples/                shipped sample topologies (bioregion_mesh.json, smart_grid/, tutorials/)
 demo/                    runnable evidence: common/ guards, smart_grid/ scenarios + dashboard

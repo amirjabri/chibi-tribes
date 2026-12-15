@@ -11,7 +11,7 @@ Routes
 ``GET  /style.css``         dashboard stylesheet
 ``GET  /app.js``            dashboard renderer / local math mirror
 ``GET  /selftest.html``     in-browser math self-test
-``GET  /legacy``            v1 single-file dashboard (``index_v1.html``)
+``GET  /legacy``            v1 single-file dashboard (``frontend/legacy/index_v1.html``)
 ``GET  /preview.png``       reference screenshot
 
 ``GET  /api/health``        capability report (torch/openrouter/cache)
@@ -49,24 +49,24 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 
 from . import __version__
-from .cyber_harness import (
+from .legacy.cyber_harness import (
     build_harness,
     cyber_backend,
     demo_hook_roundtrip,
     synthetic_residual,
 )
-from .dynamics import simulate as simulate_dynamics
-from .graph_metrics import latent_contribution, scenario_metrics
-from .hso_packet import (
+from .legacy.dynamics import simulate as simulate_dynamics
+from .legacy.graph_metrics import latent_contribution, scenario_metrics
+from .legacy.hso_packet import (
     PROTOCOL,
     LENS_PROFILES,
     HolographicStateObject,
     build_packet,
     verify_chain,
 )
-from .jacobian import bifurcation_scan, input_jacobian, stability_report
-from .latent_extractor import extract_hypergraph, status as extractor_status
-from .octave_topology import (
+from .legacy.jacobian import bifurcation_scan, input_jacobian, stability_report
+from .legacy.latent_extractor import extract_hypergraph, status as extractor_status
+from .legacy.octave_topology import (
     BASINS,
     KIND_COLORS,
     OCTAVE_SIZE,
@@ -76,7 +76,7 @@ from .octave_topology import (
     get_scenario,
     validate_all,
 )
-from .schemas import (
+from .legacy.schemas import (
     ChainVerifyRequest,
     Controls,
     EncodeRequest,
@@ -87,7 +87,7 @@ from .schemas import (
     SimulateRequest,
     VerifyRequest,
 )
-from .state_engine import DEFAULT_TAU, evaluate_state, search_mizan
+from .legacy.state_engine import DEFAULT_TAU, evaluate_state, search_mizan
 
 from .glyphlang.routes import router as glyph_router
 from .mediation.routes import router as mediation_router
@@ -147,7 +147,7 @@ _V1_D_MODEL = 128
 def _v1_pipeline() -> Any:
     global _V1_PIPELINE
     if _V1_PIPELINE is None:
-        from .pipeline import URPPipeline
+        from .legacy.pipeline import URPPipeline
 
         _V1_PIPELINE = URPPipeline(d_model=_V1_D_MODEL, session="urp-v1-legacy")
     return _V1_PIPELINE
@@ -238,7 +238,7 @@ def favicon() -> Response:
 
 @app.get("/legacy", include_in_schema=False)
 def legacy_dashboard() -> FileResponse:
-    return _frontend("index_v1.html", "text/html")
+    return _frontend("legacy/index_v1.html", "text/html")
 
 
 @app.get("/preview.png", include_in_schema=False)
@@ -502,7 +502,7 @@ def verify(request: VerifyRequest) -> dict:
         }
     except Exception as v2_error:  # noqa: BLE001 - try the legacy decoder next
         try:
-            from .hso import HolographicStateObject as LegacyHso
+            from .legacy.hso import HolographicStateObject as LegacyHso
 
             legacy = LegacyHso.decode(request.token, verify=request.verify_checksum)
         except Exception as v1_error:  # noqa: BLE001 - wire boundary
@@ -808,7 +808,7 @@ def v1_health() -> dict:
 @app.post("/api/v1/verify")
 def v1_verify(request: VerifyRequest) -> dict:
     """Legacy verifier: decode a v1 HSO token only."""
-    from .hso import HolographicStateObject as LegacyHso
+    from .legacy.hso import HolographicStateObject as LegacyHso
 
     try:
         legacy = LegacyHso.decode(request.token, verify=request.verify_checksum)

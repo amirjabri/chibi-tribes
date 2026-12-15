@@ -13,11 +13,11 @@ import unittest
 
 import numpy as np
 
-from backend.basins import BASIN_COUNT, BASINS, build_anchors
-from backend.consensus import build_barrier, solve as solve_consensus
-from backend.filter import PersonalHolographicFilter, ZOOM_LEVELS
-from backend.harness import URPHarness, harness_backend
-from backend.hso import (
+from backend.legacy.basins import BASIN_COUNT, BASINS, build_anchors
+from backend.legacy.consensus import build_barrier, solve as solve_consensus
+from backend.legacy.filter import PersonalHolographicFilter, ZOOM_LEVELS
+from backend.legacy.harness import URPHarness, harness_backend
+from backend.legacy.hso import (
     AffineBarrier,
     EllipsoidBarrier,
     EthologicalParams,
@@ -26,13 +26,13 @@ from backend.hso import (
     TopologicalRoot,
     canonical_json,
 )
-from backend.pipeline import (
+from backend.legacy.pipeline import (
     URPPipeline,
     basin_distribution,
     phase_state,
     priority_weights,
 )
-from backend.render import render_bindings
+from backend.legacy.render import render_bindings
 
 
 class BasinTests(unittest.TestCase):

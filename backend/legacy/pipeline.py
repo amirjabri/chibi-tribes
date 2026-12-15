@@ -29,7 +29,7 @@ from .hso import (
     TopologicalRoot,
 )
 from .render import render_all, render_bindings
-from .safety import UnionBarrier
+from ..safety import UnionBarrier
 
 #: Softmax temperature shared with the dashboard.
 TEMPERATURE = 0.09

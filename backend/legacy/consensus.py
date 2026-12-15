@@ -19,7 +19,7 @@ from typing import List, Tuple
 import numpy as np
 
 from .hso import EllipsoidBarrier
-from .safety import UnionBarrier
+from ..safety import UnionBarrier
 
 LOBE_CENTERS: Tuple[Tuple[float, float], ...] = ((0.30, 0.55), (0.70, 0.55))
 CONSENSUS_TARGET: Tuple[float, float] = (0.50, 0.55)

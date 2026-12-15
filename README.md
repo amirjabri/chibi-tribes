@@ -360,7 +360,8 @@ cybernetic_harness/
 │   └── hso.py, safety.py, …     # v1/v2 residual-stream + barrier surface (still tested)
 ├── frontend/
 │   ├── studio/{index.html,studio.js,engine.js,studio.css}   # current studio canvas
-│   └── index.html, app.js, selftest.*                        # older v2 dashboard
+│   ├── index.html, app.js, selftest.*                        # older v2 dashboard (/chat)
+│   └── legacy/index_v1.html                                  # v1 dashboard (/legacy)
 ├── demo/smart_grid/         # four runnable field scenarios + offline dashboard
 ├── examples/tutorials/      # runnable scripts behind the library tutorials
 ├── experiments/ablate.py    # the table above, reproducible

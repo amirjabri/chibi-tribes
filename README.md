@@ -3,6 +3,9 @@
 > **Library reference:** the installable `glyphlang` control-barrier engine
 > (compiler, proposer gate, telemetry bridge, federation) is documented in
 > [docs/glyphlang.md](docs/glyphlang.md).
+>
+> **Architecture map:** the four rings, the six data flows and where every
+> invariant is enforced are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 A neuro-symbolic harness in which a language model **proposes symbols** and a
 deterministic engine **decides**, then renders the decision as a live canvas.
@@ -18,9 +21,28 @@ deterministic engine **decides**, then renders the decision as a live canvas.
 
 *`/?demo=1` — the barrier moves from `h = −1.456` to `h = +0.055`; no word is drawn.*
 
-This is the v2 radical-algebra compiler. The earlier v1 residual-stream / HSO
-surface still exists (`backend/hso.py`, `backend/safety.py`, `/legacy`) with its
-own tests; it is not described here.
+The radical-algebra compiler is the current surface. The earlier v1/v2
+residual-stream / HSO dashboard still exists (`backend/hso.py`,
+`backend/safety.py`, `/legacy`) with its own tests; it is not described here.
+The vocabulary bridging the two eras is in
+[ARCHITECTURE.md §1](docs/ARCHITECTURE.md#1-two-products-in-one-tree).
+
+## Five-minute tour
+
+```bash
+pip install -e .[studio]                  # or: pip install -r requirements.txt
+
+python -m backend --serve                 # studio + API on http://127.0.0.1:8765/
+#   /            radical-algebra studio (canvas + panels)
+#   /?demo=1     silent demo: every word suppressed, the chain plays itself
+#   /?selftest=1 in-browser render self-test
+
+python -m backend.glyphlang.compiler examples/bioregion_mesh.json   # 8/8 Ostrom card
+python demo/smart_grid/run_all_scenarios.py                         # four field scenarios
+python -m unittest discover -s tests                                # the whole gate
+
+python examples/tutorials/run_tutorial_1.py           # library deep-dive, no browser
+```
 
 ---
 
@@ -28,7 +50,7 @@ own tests; it is not described here.
 
 | | |
 |---|---|
-| Tests | **212**, stdlib `unittest`, no pytest required |
+| Tests | stdlib `unittest`, no pytest required (`python -m unittest discover -s tests`) |
 | Presets | **4** authored scenarios, **39 holons** each (3 → 9 → 27 lattice) |
 | Barrier | `h ≥ 0` gate with safety target `h ≥ 0.05`, evaluated per step |
 | Conservation | `Σstock` invariant; only `form_6` may create, and must declare it |
@@ -63,6 +85,17 @@ your first trace, reading the canvas, the silent demo, asking the model,
 reproducing the ablation, authoring a motif of your own, sharing it as JSON, and
 composing a split/merge graph. Lessons 01, 02, 03, 05, 06, 07 and 08 need no API
 key.
+
+## Field demos
+
+[`demo/smart_grid/`](demo/smart_grid/README.md) runs the same idea in four
+concrete settings — a 100 A breaker guard, an allostatic solar island, a
+multi-suite LoRa mesh and an HVAC comfort guardrail:
+
+```bash
+python demo/smart_grid/run_all_scenarios.py    # summary table, exit 1 on failure
+python demo/smart_grid/visualise.py --open     # offline animated HTML dashboard
+```
 
 ## Authoring
 
@@ -312,17 +345,28 @@ cybernetic_harness/
 │   │   ├── physics_verifier.py  # scores, MizanBarrier, transfer, corridor
 │   │   ├── operators.py         # 40×40 analytic operator matrices
 │   │   ├── cot.py               # four-step trace + the acceptance gate
+│   │   ├── dag.py               # split/merge graph, couplings, run_dag_trace
+│   │   ├── compiler.py          # topology spec → validated graph + Ostrom card
+│   │   ├── proposer.py          # untrusted-planner gate, verify_and_select
+│   │   ├── governor.py          # opt-in breach → verified repair
 │   │   ├── llm_plan.py          # planner: JSON contract, repair loop, provenance
 │   │   ├── presets.py           # 4 authored scenarios (39 holons each)
+│   │   ├── store.py             # user preset store (presets/ or URP_PRESET_DIR)
 │   │   ├── routes.py            # /api/glyph/* (mounted by server.py)
 │   │   ├── serialize.py         # canonical text mirror of a triad
-│   │   └── rosetta_harvester.py # state promotion / replay harness
-│   └── hso.py, safety.py, …     # v1 residual-stream + barrier surface (still tested)
+│   │   ├── telemetry.py         # sensor range → stock, fan-out, SSE
+│   │   ├── rosetta_harvester.py # state promotion / replay harness
+│   │   └── federation/          # envelope integrity, policy, mesh gateway
+│   └── hso.py, safety.py, …     # v1/v2 residual-stream + barrier surface (still tested)
 ├── frontend/
-│   ├── studio/{index.html,studio.js,engine.js,studio.css}   # v2 studio
-│   └── index.html, app.js, selftest.*                        # v1 dashboards
+│   ├── studio/{index.html,studio.js,engine.js,studio.css}   # current studio canvas
+│   └── index.html, app.js, selftest.*                        # older v2 dashboard
+├── demo/smart_grid/         # four runnable field scenarios + offline dashboard
+├── examples/tutorials/      # runnable scripts behind the library tutorials
 ├── experiments/ablate.py    # the table above, reproducible
-├── tests/                   # 212 stdlib unittest cases
+├── tools/                   # mirror/reference regenerators
+├── docs/                    # ARCHITECTURE.md, glyphlang.md, tutorials/, history/
+├── tests/                   # stdlib unittest suite
 ├── .github/workflows/tests.yml
 ├── requirements.txt
 └── LICENSE                  # MIT
@@ -343,7 +387,7 @@ cybernetic_harness/
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -v      # 212 tests
+python -m unittest discover -s tests -v      # the whole gate
 python -m experiments.ablate                 # deterministic arm needs no key
 ```
 

@@ -1,6 +1,6 @@
 # glyphlang — a deterministic veto between an untrusted planner and a conserved graph
 
-[![Tests](https://img.shields.io/badge/tests-297%2F297%20passing-brightgreen)](#verification)
+[![Tests](https://img.shields.io/badge/tests-stdlib%20unittest-brightgreen)](#verification)
 [![Core deps](https://img.shields.io/badge/core%20deps-pydantic%20%2B%20numpy-blue)](#the-four-layers)
 [![Verify latency](https://img.shields.io/badge/verify-1.5%20ms%20p50%20(triad%2C%204%20ticks)-orange)](#what-it-costs)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](#license)
@@ -207,7 +207,7 @@ move at all** (`Δ == 0` within `1e-9`): zero cascade.
 ## Verification
 
 ```bash
-python -m unittest discover -s tests                             # 297 tests
+python -m unittest discover -s tests                             # the whole gate
 python -m backend.glyphlang.compiler examples/bioregion_mesh.json # exit 0 when 8/8 pass
 git grep -c fillText frontend/studio/engine.js                    # 2 (canvas mute invariant)
 ```

@@ -24,9 +24,22 @@ file you can open and a test you can run; when the two disagree, the test wins.
 | **The harness** | a neuro-symbolic dashboard: a model proposes *symbols*, a deterministic engine scores them, a canvas renders only verified telemetry | `python -m backend --serve` -> `/` (studio), `/chat` (mediation) |
 | **The `glyphlang` library** | the same engine packaged as an installable control-barrier kernel plus compiler, proposer gate and telemetry/federation adapters | `pip install -e .`, `import glyphlang`, `python -m backend.glyphlang.compiler` |
 
-Everything else is scaffolding or history: `logos_engine.py` and `main.py` (a
-`print("Hello from Python!")` stub) are unused; `backend/server_legacy.py` is the
-previous transport; `CLINE_SPEC.md` is the original specification, not code.
+### Vocabulary
+
+The tree has two eras of names; this is the map between them.
+
+| older name (retained on `/legacy`) | current name |
+|---|---|
+| URP / Lexigram / HSO packet | `glyphlang` / Triad / Holon |
+| octave basins, Solfeggio carrier | the 8 octave anchors of the 40-vector frame |
+| CBF `h(x)` over `u1/u2/u3` | `MizanBarrier` over normalised `A`/`B` slots |
+| `/api/octave`, `/api/telemetry`, `/api/v1/*` | `/api/glyph/*` |
+
+The radical-algebra studio supersedes the v2.0-Lexigram dashboard. The older
+surface still exists (`backend/hso.py`, `backend/safety.py`, `/legacy`) with its
+own tests; it is not described here. `backend/server_legacy.py` is the previous
+transport, and the original `CLINE_SPEC.md` is kept only as a historical
+document, not as a requirement.
 
 ## 2. Directory map
 
@@ -46,11 +59,12 @@ frontend/
   studio/                index.html, studio.js, engine.js, studio.css   <- the canvas
   index.html, app.js     the older v2 dashboard
 presets/                 runtime USER store (empty in git; URP_PRESET_DIR overrides)
-examples/                shipped sample topologies (bioregion_mesh.json)
-tests/                   15 files, 297 tests
+examples/                shipped sample topologies (bioregion_mesh.json, smart_grid/, tutorials/)
+demo/                    runnable evidence: common/ guards, smart_grid/ scenarios + dashboard
+tests/                   17 modules (+ tests/js/harness.html)
 tools/                   make_selftest_reference.py, sync_frontend_mirror.py
 experiments/ablate.py    LLM-vs-deterministic ablation study
-docs/                    glyphlang.md, ARCHITECTURE.md (this file), tutorials/, shots/
+docs/                    glyphlang.md, ARCHITECTURE.md (this file), tutorials/, shots/, history/
 pyproject.toml           the glyphlang distribution and its extras
 ```
 
@@ -178,7 +192,7 @@ URP_GOVERNOR=1 -> subscribes to the bridge -> packet with cbf_hx < 0.05
 ### Tier 0 - the whole gate (about 3 s, hermetic)
 
 ```bash
-python -m unittest discover -s tests      # 297 tests
+python -m unittest discover -s tests      # the whole gate
 ```
 
 Hermetic means: no network (the keyless tests poison `httpx.AsyncClient`), no writes
@@ -198,7 +212,9 @@ requirement.
 | `test_packaging.py` | `import glyphlang` is the same objects; the declared dependency floor |
 | `test_studio_pointer.py` | headless Chromium: drag, wire snap, radial picker, deep-link zoom (skips without a browser) |
 | `test_store.py` | user presets round-trip; the repo ships no user files |
-| `test_docs.py` | every doc link and image resolves |
+| `test_docs.py` | every doc link/image resolves and the README lists every kernel module |
+| `test_tutorials.py` | every quoted tutorial output is verbatim script output |
+| `test_smart_grid_scenarios.py` | the four `demo/smart_grid/` verdicts and guard maths |
 | `test_perf.py` | wall-clock gates (see below) |
 | `test_backend.py`, `test_rosetta.py` | the v1/v2 half and the rosetta harvester |
 
@@ -373,7 +389,8 @@ server and canvas; the console script is `glyph-verify`.
   trusting a red build.
 * **`fillText == 2` in `engine.js` is load-bearing.** Any new canvas layer must be a
   sprite or a path; two tests assert the count.
-* `main.py` is a stub and `backend/server_legacy.py` is history; neither is on a live path.
+* `backend/server_legacy.py` is history and is not on a live path; the original
+  specification is superseded and kept for provenance only.
 
 ## 10. Quick reference
 

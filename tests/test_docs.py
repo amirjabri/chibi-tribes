@@ -61,6 +61,20 @@ class DocLinkTests(unittest.TestCase):
         # The README embeds it, so the file has to exist in the tree.
         self.assertTrue((ROOT / "docs" / "silent_demo.png").is_file())
 
+    def test_readme_lists_every_kernel_module(self):
+        # The layout section must not silently omit a new kernel module.
+        package = ROOT / "glyphlang"
+        if not (package / "radical_grammar.py").is_file():
+            package = ROOT / "backend" / "glyphlang"
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        modules = sorted(
+            path.name
+            for path in package.glob("*.py")
+            if path.name != "__init__.py"
+        )
+        missing = [name for name in modules if name not in readme]
+        self.assertEqual(missing, [], "README layout omits kernel modules: %s" % missing)
+
 
 if __name__ == "__main__":
     unittest.main()

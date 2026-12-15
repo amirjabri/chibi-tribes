@@ -21,10 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.glyphlang.compiler import CompileError, TopologyCompiler
-from backend.glyphlang.dag import expand_node, run_dag_trace
-from backend.glyphlang.physics_verifier import margin_report
-from backend.glyphlang.radical_grammar import STOCK_MAX, STOCK_MIN, clamp_stock
+from glyphlang.compiler import CompileError, TopologyCompiler
+from glyphlang.dag import expand_node, run_dag_trace
+from glyphlang.physics_verifier import margin_report
+from glyphlang.radical_grammar import STOCK_MAX, STOCK_MIN, clamp_stock
 
 SPEC = ROOT / "examples" / "tutorials" / "solar_battery.json"
 

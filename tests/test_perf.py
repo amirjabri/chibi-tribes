@@ -19,8 +19,8 @@ from unittest import mock
 
 import numpy as np
 
-from backend.glyphlang.cot import compile_trace
-from backend.glyphlang.operators import (
+from glyphlang.cot import compile_trace
+from glyphlang.operators import (
     basis,
     catalyst_rotation,
     describe,
@@ -28,8 +28,8 @@ from backend.glyphlang.operators import (
     sieve_projector,
     vortex_contraction,
 )
-from backend.glyphlang.physics_verifier import evaluate_triad_physics
-from backend.glyphlang.presets import PRESETS, get_preset
+from glyphlang.physics_verifier import evaluate_triad_physics
+from glyphlang.presets import PRESETS, get_preset
 
 BUDGET_MS = 5.0
 SAMPLES = 50
@@ -125,7 +125,7 @@ class KeylessTests(unittest.TestCase):
     def test_offline_llm_plan_degrades_without_network(self):
         import asyncio
 
-        from backend.glyphlang.llm_plan import propose_plan
+        from glyphlang.llm_plan import propose_plan
 
         with mock.patch("httpx.AsyncClient", side_effect=AssertionError("network")):
             result = asyncio.run(

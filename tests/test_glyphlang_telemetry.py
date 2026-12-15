@@ -26,10 +26,10 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from backend.glyphlang import governor as gov
-from backend.glyphlang import routes
-from backend.glyphlang.presets import get_preset
-from backend.glyphlang.telemetry import (
+from glyphlang import governor as gov
+from glyphlang import routes
+from glyphlang.presets import get_preset
+from glyphlang.telemetry import (
     ChannelConfig,
     TelemetryBridge,
     map_to_stock,

@@ -14,8 +14,8 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from backend.glyphlang import store
-from backend.glyphlang.presets import get_preset
+from glyphlang import store
+from glyphlang.presets import get_preset
 from backend.server import app
 
 

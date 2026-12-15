@@ -15,9 +15,9 @@ import unittest
 from unittest import mock
 
 from backend import rosetta_harvester as rh
-from backend.glyphlang.presets import PRESETS, get_preset
-from backend.glyphlang.radical_grammar import GLYPHS, RADICALS, WAZN
-from backend.glyphlang.serialize import (
+from glyphlang.presets import PRESETS, get_preset
+from glyphlang.radical_grammar import GLYPHS, RADICALS, WAZN
+from glyphlang.serialize import (
     VESSEL_ORDER,
     quantise_stock,
     serialize_state,
@@ -125,7 +125,7 @@ class InjectivityTests(unittest.TestCase):
         self.assertEqual(serialize_state(decorated), base_formula)
         self.assertEqual(state_digest(decorated), base_digest)
         # ...while the whole-model digest does change, as documented.
-        from backend.glyphlang.radical_grammar import triad_digest
+        from glyphlang.radical_grammar import triad_digest
 
         self.assertNotEqual(triad_digest(decorated), triad_digest(triad))
 
@@ -258,7 +258,7 @@ class OfflineAndSpendTests(unittest.TestCase):
             with mock.patch(
                 "backend.settings.settings", mock.Mock(configured=True)
             ), mock.patch(
-                "backend.glyphlang.llm_plan.propose_plan", fake_propose
+                "glyphlang.llm_plan.propose_plan", fake_propose
             ):
                 summary = asyncio.run(rh.harvest_live(store, 3))
         finally:

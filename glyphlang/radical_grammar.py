@@ -1,7 +1,7 @@
 """The 24-glyph radical alphabet, 5-slot Holon schema and wazn operators.
 
 Everything here is data plus validation.  No arithmetic that decides a verdict
-lives in this module — that is :mod:`backend.glyphlang.physics_verifier`.
+lives in this module — that is :mod:`glyphlang.physics_verifier`.
 
 Normalisation
 -------------

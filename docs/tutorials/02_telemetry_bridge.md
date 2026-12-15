@@ -35,8 +35,8 @@ One bridge owns one triad. If you need a coalition, you need a mesh — lesson 0
 ## Step 1 — build a bridge
 
 ```python
-from backend.glyphlang.presets import get_preset
-from backend.glyphlang.telemetry import TelemetryBridge
+from glyphlang.presets import get_preset
+from glyphlang.telemetry import TelemetryBridge
 
 bridge = TelemetryBridge(get_preset("lab"), preset_key="lab")
 ```

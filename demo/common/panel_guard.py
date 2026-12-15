@@ -38,7 +38,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
-from backend.glyphlang.radical_grammar import STOCK_MAX, clamp_stock
+from glyphlang.radical_grammar import STOCK_MAX, clamp_stock
 
 #: 80 % continuous load on a 100 A breaker (OESC continuous-load practice).
 PANEL_LIMIT_AMPS = 80.0

@@ -173,7 +173,7 @@ Allostasis is not about the average night. It is about the worst point.
 `demo/smart_grid/scenarios/multisuite_lora_mesh.py` · 7 acts
 
 The two buildings share a service drop and a transformer but no control wire.
-`backend.glyphlang.federation` ships an in-memory and an HTTP transport; a radio is
+`glyphlang.federation` ships an in-memory and an HTTP transport; a radio is
 a property of the installation, so this demo brings its own (`demo/common/lora.py`),
 which counts **bytes on the air** and can be unplugged.
 

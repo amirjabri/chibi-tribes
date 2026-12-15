@@ -35,9 +35,9 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.glyphlang.federation.envelope import open_frame, seal_frame
-from backend.glyphlang.federation.mesh import MeshGateway, MeshNode
-from backend.glyphlang.federation.policy import (
+from glyphlang.federation.envelope import open_frame, seal_frame
+from glyphlang.federation.mesh import MeshGateway, MeshNode
+from glyphlang.federation.policy import (
     AID_FORM,
     DONOR_FLOOR,
     ISLAND_FLOOR,
@@ -45,7 +45,7 @@ from backend.glyphlang.federation.policy import (
     RECOVER_FLOOR,
     decide,
 )
-from backend.glyphlang.presets import get_preset
+from glyphlang.presets import get_preset
 from demo.common.lora import LoRaRadio, LoRaTransport
 
 

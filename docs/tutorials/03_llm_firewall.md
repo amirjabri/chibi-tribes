@@ -37,8 +37,8 @@ actuation.** The worst a broken model can do is waste a few microseconds.
 ## Step 1 — the plant
 
 ```python
-from backend.glyphlang.compiler import TopologyCompiler
-from backend.glyphlang.dag import run_dag_trace
+from glyphlang.compiler import TopologyCompiler
+from glyphlang.dag import run_dag_trace
 
 dag = TopologyCompiler.from_file("examples/bioregion_mesh.json").compile().dag
 ```
@@ -95,7 +95,7 @@ that drains the donor, a non-graph, and a plan that cannot finish in time.
 ## Step 3 — verify and select
 
 ```python
-from backend.glyphlang.proposer import verify_and_select
+from glyphlang.proposer import verify_and_select
 
 selection = verify_and_select(dag, llm.propose(dag))
 ```
@@ -164,7 +164,7 @@ verifier that can be argued with.
 ## Step 6 — the zero-model fallback
 
 ```python
-from backend.glyphlang.proposer import DeterministicReflexProposer
+from glyphlang.proposer import DeterministicReflexProposer
 
 fallback = verify_and_select(dag, DeterministicReflexProposer().propose(dag))
 ```

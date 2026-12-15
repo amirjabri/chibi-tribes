@@ -30,8 +30,8 @@ Layering:
     :mod:`.physics_verifier`) and nothing from the adapters or surfaces.
 
 Example:
-    >>> from backend.glyphlang.compiler import compile_topology, load_topology
-    >>> from backend.glyphlang.proposer import (
+    >>> from glyphlang.compiler import compile_topology, load_topology
+    >>> from glyphlang.proposer import (
     ...     DeterministicReflexProposer, verify_and_select)
     >>> dag = compile_topology(load_topology("examples/bioregion_mesh.json")).dag
     >>> selection = verify_and_select(dag, DeterministicReflexProposer().propose(dag))
@@ -125,7 +125,7 @@ class PlanProposer(Protocol):
             target_h: The barrier the caller wants to reach; used to decide which
                 nodes count as "in breach".  Defaults to ``TARGET_H`` (``0.05``).
             resolver: Optional preset resolver mapping a preset key to a
-                :class:`~backend.glyphlang.radical_grammar.Triad`, for graphs
+                :class:`~glyphlang.radical_grammar.Triad`, for graphs
                 that reference user presets.  ``None`` means the built-ins.
 
         Returns:
@@ -152,14 +152,14 @@ def node_health(dag: GlyphDAG, resolver: Optional[Any] = None) -> Dict[str, dict
 
     Use this to decide *why* a graph is failing: ``h`` is the node's own margin,
     and ``binding`` names the vessel dragging it down.  It runs the cheap path
-    (:func:`~backend.glyphlang.physics_verifier.margin_report`) rather than a full
+    (:func:`~glyphlang.physics_verifier.margin_report`) rather than a full
     physics report, so it is safe to call per node on every tick.
 
     Args:
         dag: The graph to inspect.  Only ``node.id``, ``node.preset`` and
             ``node.override`` are read.
         resolver: Optional preset resolver mapping a preset key to a
-            :class:`~backend.glyphlang.radical_grammar.Triad`.  ``None`` means the
+            :class:`~glyphlang.radical_grammar.Triad`.  ``None`` means the
             built-in presets.
 
     Returns:
@@ -247,7 +247,7 @@ class DeterministicReflexProposer:
         donor_floor: A node must be at or above this ``h`` to be treated as a
             donor.  Defaults to :data:`DONOR_FLOOR` (``0.12``).
         island_floor: Carried for symmetry with
-            :func:`~backend.glyphlang.federation.policy.decide`; the candidates
+            :func:`~glyphlang.federation.policy.decide`; the candidates
             emitted here do not currently depend on it.  Defaults to
             :data:`ISLAND_FLOOR` (``0.055``).
 
@@ -344,7 +344,7 @@ def _check_operator_keys(dag: GlyphDAG, edge_forms: Dict[str, str]) -> Optional[
 
     Returns:
         ``None`` when every named edge exists and every operator is legal in
-        :data:`~backend.glyphlang.radical_grammar.WAZN`; otherwise a one-line
+        :data:`~glyphlang.radical_grammar.WAZN`; otherwise a one-line
         reason naming the first offender.
     """
     known = {edge.id for edge in dag.edges}
@@ -366,13 +366,13 @@ def verify_and_select(
     """Gate every candidate and return the strongest survivor, or a veto.
 
     This is the whole firewall in one call.  Each candidate is traced by the
-    deterministic engine (:func:`~backend.glyphlang.dag.run_dag_trace`), then
+    deterministic engine (:func:`~glyphlang.dag.run_dag_trace`), then
     checked three ways:
 
     * ``trace.safe`` -- the barrier recovered and conservation balanced;
     * ``trace.monotone`` -- ``h_dag`` never went backwards;
     * every source's *realized* flux stays within
-      :data:`~backend.glyphlang.dag.COUPLING_BUDGET`, recomputed from the frames
+      :data:`~glyphlang.dag.COUPLING_BUDGET`, recomputed from the frames
       by :func:`realized_source_flux` rather than trusted from the weights.
 
     Among survivors the highest final ``h`` wins; ties keep proposal order, which

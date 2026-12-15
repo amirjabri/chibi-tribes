@@ -19,11 +19,11 @@ from unittest import mock
 import httpx
 from fastapi.testclient import TestClient
 
-from backend.glyphlang import llm_plan
-from backend.glyphlang.cot import StepPlan, plan_steps, run_trace
-from backend.glyphlang.physics_verifier import ETA
-from backend.glyphlang.presets import PRESETS, get_preset
-from backend.glyphlang.radical_grammar import GLYPHS, RADICALS, WAZN
+from glyphlang import llm_plan
+from glyphlang.cot import StepPlan, plan_steps, run_trace
+from glyphlang.physics_verifier import ETA
+from glyphlang.presets import PRESETS, get_preset
+from glyphlang.radical_grammar import GLYPHS, RADICALS, WAZN
 from backend.server import app
 from backend.settings import LLMSettings
 

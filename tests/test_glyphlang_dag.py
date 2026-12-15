@@ -21,9 +21,9 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from backend.glyphlang import llm_plan, store
-from backend.glyphlang.cot import TARGET_H, plan_steps
-from backend.glyphlang.dag import (
+from glyphlang import llm_plan, store
+from glyphlang.cot import TARGET_H, plan_steps
+from glyphlang.dag import (
     BUILTIN_DAGS,
     COUPLING_BUDGET,
     DAGEdge,
@@ -32,7 +32,7 @@ from backend.glyphlang.dag import (
     run_dag_trace,
     validate_dag,
 )
-from backend.glyphlang.radical_grammar import WAZN
+from glyphlang.radical_grammar import WAZN
 from backend.server import app
 from backend.settings import LLMSettings
 
@@ -432,7 +432,7 @@ class GraphCanvasTests(unittest.TestCase):
         self.assertIn("Engine.zoomAt(", script)
 
     def test_macro_frame_budget_is_declared_separately(self):
-        from backend.glyphlang import routes
+        from glyphlang import routes
 
         self.assertEqual(routes.FRAME_BUDGET_MS, 6.0)
         self.assertEqual(routes.FRAME_BUDGET_MACRO_MS, 12.0)

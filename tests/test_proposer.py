@@ -20,17 +20,17 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend.glyphlang.compiler import compile_topology, load_topology
-from backend.glyphlang.dag import DAGNode, GlyphDAG
-from backend.glyphlang.proposer import (
+from glyphlang.compiler import compile_topology, load_topology
+from glyphlang.dag import DAGNode, GlyphDAG
+from glyphlang.proposer import (
     COUPLING_BUDGET,
     DeterministicReflexProposer,
     PlanProposer,
     node_health,
     verify_and_select,
 )
-from backend.glyphlang.cot import TARGET_H
-from backend.glyphlang.radical_grammar import STOCK_MIN, WAZN
+from glyphlang.cot import TARGET_H
+from glyphlang.radical_grammar import STOCK_MIN, WAZN
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC_PATH = ROOT / "examples" / "bioregion_mesh.json"

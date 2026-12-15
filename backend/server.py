@@ -89,7 +89,7 @@ from .legacy.schemas import (
 )
 from .legacy.state_engine import DEFAULT_TAU, evaluate_state, search_mizan
 
-from .glyphlang.routes import router as glyph_router
+from glyphlang.routes import router as glyph_router
 from .mediation.routes import router as mediation_router
 
 ROOT = Path(__file__).resolve().parent.parent

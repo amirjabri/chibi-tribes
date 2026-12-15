@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from .basins import BASIN_COUNT, BASINS, nearest_solfeggio
-from ..glyphlang.barriers import ControlBarrierTelemetry, EllipsoidBarrier
+from glyphlang.barriers import ControlBarrierTelemetry, EllipsoidBarrier
 
 
 def canonical_json(payload: Any) -> str:

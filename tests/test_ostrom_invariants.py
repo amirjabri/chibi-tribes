@@ -3,7 +3,7 @@
 This is the library's claim in executable form.  It does not assert that the
 governance is good; it asserts the eight structural invariants the engine can
 actually prove, using values produced by ``run_dag_trace``.  Point ``SPEC_PATH``
-at any compiled topology (or run ``python -m backend.glyphlang.compiler``) to
+at any compiled topology (or run ``python -m glyphlang.compiler``) to
 produce the same card for a different system.
 
 Run with::
@@ -16,7 +16,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from backend.glyphlang.compiler import (
+from glyphlang.compiler import (
     CompileError,
     audit_topology,
     compile_topology,

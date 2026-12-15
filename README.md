@@ -37,7 +37,7 @@ python -m backend --serve                 # studio + API on http://127.0.0.1:876
 #   /?demo=1     silent demo: every word suppressed, the chain plays itself
 #   /?selftest=1 in-browser render self-test
 
-python -m backend.glyphlang.compiler examples/bioregion_mesh.json   # 8/8 Ostrom card
+python -m glyphlang.compiler examples/bioregion_mesh.json   # 8/8 Ostrom card
 python demo/smart_grid/run_all_scenarios.py                         # four field scenarios
 python -m unittest discover -s tests                                # the whole gate
 
@@ -337,30 +337,31 @@ renderer. The components are not new, and saying so makes the rest credible.
 
 ```text
 cybernetic_harness/
-├── backend/
+├── glyphlang/               # the installable kernel (pydantic + numpy)
+│   ├── radical_grammar.py   # 24 glyphs, 5 wazn operators, Holon/Triad schemas
+│   ├── physics_verifier.py  # scores, MizanBarrier, transfer, corridor
+│   ├── operators.py         # 40×40 analytic operator matrices
+│   ├── barriers.py          # EllipsoidBarrier, UnionBarrier, certificates
+│   ├── octave_frame.py      # the orthonormal 8-vertex octave frame
+│   ├── config.py            # LLMSettings: provider/model/timeout/thinking
+│   ├── cot.py               # four-step trace + the acceptance gate
+│   ├── dag.py               # split/merge graph, couplings, run_dag_trace
+│   ├── compiler.py          # topology spec → validated graph + Ostrom card
+│   ├── proposer.py          # untrusted-planner gate, verify_and_select
+│   ├── governor.py          # opt-in breach → verified repair
+│   ├── llm_plan.py          # planner: JSON contract, repair loop, provenance
+│   ├── presets.py           # 4 authored scenarios (39 holons each)
+│   ├── store.py             # user preset store (presets/ or URP_PRESET_DIR)
+│   ├── routes.py            # /api/glyph/* (mounted by server.py)
+│   ├── serialize.py         # canonical text mirror of a triad
+│   ├── telemetry.py         # sensor range → stock, fan-out, SSE
+│   └── federation/          # envelope integrity, policy, mesh gateway
+├── backend/                 # the harness: server, mediation, legacy surface
 │   ├── server.py            # FastAPI app: routes, router mounts, static files
-│   ├── settings.py          # re-export of the kernel's config.py
-│   ├── safety.py            # re-export of the kernel's barriers.py
-│   ├── rosetta_harvester.py # state promotion / replay harness (harness tooling)
-│   ├── glyphlang/
-│   │   ├── radical_grammar.py   # 24 glyphs, 5 wazn operators, Holon/Triad schemas
-│   │   ├── physics_verifier.py  # scores, MizanBarrier, transfer, corridor
-│   │   ├── operators.py         # 40×40 analytic operator matrices
-│   │   ├── barriers.py          # EllipsoidBarrier, UnionBarrier, certificates
-│   │   ├── octave_frame.py      # the orthonormal 8-vertex octave frame
-│   │   ├── config.py            # LLMSettings: provider/model/timeout/thinking
-│   │   ├── cot.py               # four-step trace + the acceptance gate
-│   │   ├── dag.py               # split/merge graph, couplings, run_dag_trace
-│   │   ├── compiler.py          # topology spec → validated graph + Ostrom card
-│   │   ├── proposer.py          # untrusted-planner gate, verify_and_select
-│   │   ├── governor.py          # opt-in breach → verified repair
-│   │   ├── llm_plan.py          # planner: JSON contract, repair loop, provenance
-│   │   ├── presets.py           # 4 authored scenarios (39 holons each)
-│   │   ├── store.py             # user preset store (presets/ or URP_PRESET_DIR)
-│   │   ├── routes.py            # /api/glyph/* (mounted by server.py)
-│   │   ├── serialize.py         # canonical text mirror of a triad
-│   │   ├── telemetry.py         # sensor range → stock, fan-out, SSE
-│   │   └── federation/          # envelope integrity, policy, mesh gateway
+│   ├── settings.py          # re-export of glyphlang/config.py
+│   ├── safety.py            # re-export of glyphlang/barriers.py
+│   ├── rosetta_harvester.py # state promotion / replay harness
+│   ├── mediation/           # conversation API and its LLM schema
 │   └── legacy/              # v1/v2 residual-stream + barrier surface (still tested)
 ├── frontend/
 │   ├── studio/{index.html,studio.js,engine.js,studio.css}   # current studio canvas

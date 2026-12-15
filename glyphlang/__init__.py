@@ -1,28 +1,33 @@
-"""The public face of the kernel: ``import glyphlang`` and you have the engine.
+"""glyphlang: a deterministic veto between an untrusted planner and a conserved graph.
 
-Internal modules keep using ``backend.glyphlang.*`` -- that is the package the
-server and the tests import -- while this module is the flat, stable surface a
-library user sees.  Nothing is re-implemented here: every name below is the same
-object the engine runs, so there is exactly one copy of the logic.
+``import glyphlang`` re-exports the stable public surface.  Every name below is
+the same object the engine runs, so there is exactly one copy of the logic and
+no shim layer to drift.  Layering (lower layers never import from higher ones)::
 
-Layering (lower layers never import from higher ones)::
-
-    glyphlang            this shim
-    backend.glyphlang.*  L1 kernel, L2 compiler/proposer, L3 telemetry/federation
+    L1 kernel        radical_grammar, operators, barriers, octave_frame,
+                     physics_verifier, dag, cot
+    L2 orchestration compiler, proposer, governor, llm_plan, presets, store
+    L3 adapters      telemetry, federation/* (stdlib only)
+    L4 surfaces      routes, the FastAPI app, frontend/studio
 """
 
 from __future__ import annotations
 
-from backend.glyphlang.compiler import (
-    CompileError,
-    CompiledTopology,
-    TopologyCompiler,
-    audit_topology,
-    compile_topology,
-    load_topology,
+#: Compiler names are resolved lazily so ``python -m glyphlang.compiler`` does
+#: not find the module already imported by its own package.
+_COMPILER_NAMES = frozenset(
+    {
+        "CompileError",
+        "CompiledTopology",
+        "TopologyCompiler",
+        "audit_topology",
+        "compile_topology",
+        "load_topology",
+    }
 )
-from backend.glyphlang.cot import TARGET_H, plan_steps, run_trace
-from backend.glyphlang.dag import (
+
+from .cot import TARGET_H, plan_steps, run_trace
+from .dag import (
     BUILTIN_DAGS,
     COUPLING_BUDGET,
     DAGEdge,
@@ -32,18 +37,18 @@ from backend.glyphlang.dag import (
     run_dag_trace,
     validate_dag,
 )
-from backend.glyphlang.operators import embed, project_slots
-from backend.glyphlang.proposer import (
-    DeterministicReflexProposer,
-    PlanProposer,
-    verify_and_select,
-)
-from backend.glyphlang.physics_verifier import (
+from .operators import embed, project_slots
+from .physics_verifier import (
     MizanBarrier,
     evaluate_triad_physics,
     margin_report,
 )
-from backend.glyphlang.radical_grammar import (
+from .proposer import (
+    DeterministicReflexProposer,
+    PlanProposer,
+    verify_and_select,
+)
+from .radical_grammar import (
     STOCK_MAX,
     STOCK_MIN,
     TRIAD_KEYS,
@@ -52,7 +57,7 @@ from backend.glyphlang.radical_grammar import (
     Triad,
     clamp_stock,
 )
-from backend.glyphlang.telemetry import (
+from .telemetry import (
     ChannelConfig,
     TelemetryBridge,
     map_to_stock,
@@ -60,6 +65,21 @@ from backend.glyphlang.telemetry import (
 )
 
 __version__ = "0.2.0"
+
+
+def __getattr__(name: str):
+    if name in _COMPILER_NAMES:
+        from . import compiler
+
+        value = getattr(compiler, name)
+        globals()[name] = value
+        return value
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
+
 
 __all__ = [
     "BUILTIN_DAGS",
@@ -70,10 +90,10 @@ __all__ = [
     "DAGEdge",
     "DAGNode",
     "DeterministicReflexProposer",
-    "PlanProposer",
     "GlyphDAG",
     "Holon",
     "MizanBarrier",
+    "PlanProposer",
     "STOCK_MAX",
     "STOCK_MIN",
     "TARGET_H",

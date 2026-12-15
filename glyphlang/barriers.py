@@ -1,7 +1,7 @@
 """The kernel's barrier primitives: ellipsoids, unions, and certificates.
 
 These are the shared control-barrier objects. They moved down into the kernel
-so :mod:`backend.glyphlang.physics_verifier` no longer reaches into the legacy
+so :mod:`glyphlang.physics_verifier` no longer reaches into the legacy
 URP package for them; ``backend.safety`` and ``backend.legacy.hso`` re-export
 the same classes for their existing callers.
 """

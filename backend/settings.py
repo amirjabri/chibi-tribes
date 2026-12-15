@@ -1,4 +1,4 @@
-"""Compatibility re-export of :mod:`backend.glyphlang.config`.
+"""Compatibility re-export of :mod:`glyphlang.config`.
 
 The kernel owns ``LLMSettings`` so a library user can configure the planner
 without importing the harness package; existing imports keep working.
@@ -6,7 +6,7 @@ without importing the harness package; existing imports keep working.
 
 from __future__ import annotations
 
-from .glyphlang.config import (
+from glyphlang.config import (
     DEFAULT_EFFORT,
     DEFAULT_MODEL,
     DEFAULT_TIMEOUT,

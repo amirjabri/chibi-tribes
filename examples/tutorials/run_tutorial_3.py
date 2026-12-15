@@ -24,14 +24,14 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.glyphlang.compiler import TopologyCompiler
-from backend.glyphlang.dag import COUPLING_BUDGET, GlyphDAG, run_dag_trace
-from backend.glyphlang.proposer import (
+from glyphlang.compiler import TopologyCompiler
+from glyphlang.dag import COUPLING_BUDGET, GlyphDAG, run_dag_trace
+from glyphlang.proposer import (
     Candidate,
     DeterministicReflexProposer,
     verify_and_select,
 )
-from backend.glyphlang.radical_grammar import WAZN
+from glyphlang.radical_grammar import WAZN
 
 SPEC = ROOT / "examples" / "bioregion_mesh.json"
 
@@ -44,7 +44,7 @@ def rule(title: str) -> None:
 class ScriptedLLMProposer:
     """Stands in for a model: returns the plans it was primed with.
 
-    It satisfies :class:`backend.glyphlang.proposer.PlanProposer` and nothing
+    It satisfies :class:`glyphlang.proposer.PlanProposer` and nothing
     else.  A real implementation calls out to a provider here; the gate cannot
     tell the difference, which is the entire point.
     """

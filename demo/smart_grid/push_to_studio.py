@@ -42,7 +42,7 @@ def load(name: str):
 
 def graph_for(choice: str) -> Tuple[Dict[str, Any], int]:
     """Return ``(dag dict, steps)`` for one demo choice."""
-    from backend.glyphlang.dag import GlyphDAG
+    from glyphlang.dag import GlyphDAG
 
     if choice in {"panel_100a", "panel"}:
         module = load("guard_100a_panel")

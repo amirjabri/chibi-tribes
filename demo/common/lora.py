@@ -1,6 +1,6 @@
 """A mock sub-GHz LoRa radio that satisfies the federation ``Transport`` protocol.
 
-``backend.glyphlang.federation.mesh`` ships two transports — ``InMemoryTransport``
+``glyphlang.federation.mesh`` ships two transports — ``InMemoryTransport``
 and ``HTTPTransport`` — and neither models a radio, because a radio is a property
 of the installation. This one does, without touching ``backend/``:
 

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import unittest
 
-from backend.glyphlang.federation import (
+from glyphlang.federation import (
     DONOR_FLOOR,
     ISLAND_FLOOR,
     RECOVER_FLOOR,
@@ -29,8 +29,8 @@ from backend.glyphlang.federation import (
     open_frame,
     seal_frame,
 )
-from backend.glyphlang.presets import get_preset
-from backend.glyphlang.radical_grammar import STOCK_MIN
+from glyphlang.presets import get_preset
+from glyphlang.radical_grammar import STOCK_MIN
 
 
 def node(node_id: str, preset: str, transport=None) -> MeshNode:

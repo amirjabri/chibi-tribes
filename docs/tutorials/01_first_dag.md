@@ -91,7 +91,7 @@ The spec below is `examples/tutorials/solar_battery.json`, abridged:
 [lesson 02](02_telemetry_bridge.md). Compile it:
 
 ```python
-from backend.glyphlang.compiler import TopologyCompiler
+from glyphlang.compiler import TopologyCompiler
 
 compiled = TopologyCompiler.from_file("examples/tutorials/solar_battery.json").compile()
 ```
@@ -119,8 +119,8 @@ CompileError: edge charge: unknown dst_node 'coal_bunker'
 ## Step 2 — look inside a node
 
 ```python
-from backend.glyphlang.dag import expand_node
-from backend.glyphlang.physics_verifier import margin_report
+from glyphlang.dag import expand_node
+from glyphlang.physics_verifier import margin_report
 ```
 
 ```text
@@ -143,7 +143,7 @@ the source into `A` of the destination.
 ## Step 3 — trace four ticks
 
 ```python
-from backend.glyphlang.dag import run_dag_trace
+from glyphlang.dag import run_dag_trace
 
 trace = run_dag_trace(compiled.dag, steps=4)
 ```

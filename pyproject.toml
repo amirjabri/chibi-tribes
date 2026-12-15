@@ -4,10 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "glyphlang"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Invariant cybernetic kernel: radical-algebra triads, DAG couplings, a verified barrier, and the adapters that bind them to real systems"
 readme = "README.md"
 requires-python = ">=3.10"
+license = { text = "MIT" }
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
 # The kernel is *small*, not *dependency-free*: the models are pydantic and the
 # 40-vector operators are numpy. Claiming "stdlib only" would be a lie the user
 # discovers on the first import.
@@ -16,21 +25,22 @@ dependencies = ["pydantic>=2.6", "numpy>=1.24"]
 [project.optional-dependencies]
 # Layer 3 stays stdlib: the HTTP transport and the SSE stream use urllib/asyncio.
 telemetry = []
-# Layer 4: the server, the studio and the browser self-test.
+# Layer 4: the server, the studio, the LLM planner and the browser self-test.
 studio = ["fastapi>=0.110", "uvicorn>=0.27", "httpx>=0.27"]
 dev = ["fastapi>=0.110", "uvicorn>=0.27", "httpx>=0.27"]
 
 [project.scripts]
 # Compile a topology spec and print the Ostrom invariant card.
-glyph-verify = "backend.glyphlang.compiler:main"
+glyph-verify = "glyphlang.compiler:main"
 
 [tool.setuptools]
-# Explicit list: auto-discovery would sweep the venv, the experiments and the
-# test tree into the wheel.
+# The wheel ships the library only; the harness (backend/, frontend/, demo/) runs
+# from a checkout. Explicit list: auto-discovery would sweep the venv, the
+# experiments and the test tree into the wheel.
 packages = [
-    "backend",
-    "backend.glyphlang",
-    "backend.glyphlang.federation",
-    "backend.mediation",
     "glyphlang",
+    "glyphlang.federation",
 ]
+
+[tool.setuptools.dynamic]
+version = { attr = "glyphlang.__version__" }

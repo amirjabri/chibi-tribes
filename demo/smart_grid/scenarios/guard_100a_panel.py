@@ -33,9 +33,9 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.glyphlang.dag import GlyphDAG, expand_node, run_dag_trace
-from backend.glyphlang.physics_verifier import margin_report
-from backend.glyphlang.proposer import verify_and_select
+from glyphlang.dag import GlyphDAG, expand_node, run_dag_trace
+from glyphlang.physics_verifier import margin_report
+from glyphlang.proposer import verify_and_select
 from demo.common.panel_guard import (
     PANEL_BREAKER_AMPS,
     PANEL_LIMIT_AMPS,

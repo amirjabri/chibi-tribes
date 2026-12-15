@@ -33,7 +33,7 @@ import numpy as np
 
 from .octave_topology import BASINS, OCTAVE_SIZE
 from .state_engine import DEFAULT_TAU, octave_field, octave_logits
-from ..glyphlang.octave_frame import DEFAULT_ANCHOR_SEED, octave_anchors
+from glyphlang.octave_frame import DEFAULT_ANCHOR_SEED, octave_anchors
 
 TORCH_AVAILABLE = importlib.util.find_spec("torch") is not None
 if TORCH_AVAILABLE:  # pragma: no cover - exercised when torch is installed

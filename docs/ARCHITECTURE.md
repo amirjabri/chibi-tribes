@@ -22,7 +22,7 @@ file you can open and a test you can run; when the two disagree, the test wins.
 | | what it is | entry points |
 |---|---|---|
 | **The harness** | a neuro-symbolic dashboard: a model proposes *symbols*, a deterministic engine scores them, a canvas renders only verified telemetry | `python -m backend --serve` -> `/` (studio), `/chat` (mediation) |
-| **The `glyphlang` library** | the same engine packaged as an installable control-barrier kernel plus compiler, proposer gate and telemetry/federation adapters | `pip install -e .`, `import glyphlang`, `python -m backend.glyphlang.compiler` |
+| **The `glyphlang` library** | the same engine packaged as an installable control-barrier kernel plus compiler, proposer gate and telemetry/federation adapters | `pip install -e .`, `import glyphlang`, `python -m glyphlang.compiler` |
 
 ### Vocabulary
 
@@ -44,19 +44,36 @@ document, not as a requirement.
 ## 2. Directory map
 
 ```
-backend/
+glyphlang/               THE LIBRARY  (section 3)
+  radical_grammar.py     alphabet, Holon, Triad, stock in [0.05, 0.98]
+  operators.py           40-vector embed, WAZN operator chains
+  barriers.py            EllipsoidBarrier, UnionBarrier, certificates
+  octave_frame.py        the orthonormal 8-vertex octave frame
+  config.py              LLMSettings: reads env/.env once, never logs the key
+  physics_verifier.py    scores, MizanBarrier, transfer, conservation
+  dag.py                 GlyphDAG, COUPLING_BUDGET, run_dag_trace
+  cot.py                 StepPlan, run_trace, TARGET_H
+  compiler.py            spec -> validated (GlyphDAG, TelemetryBridge) + Ostrom card
+  proposer.py            PlanProposer protocol, reflex proposer, verify_and_select
+  governor.py            opt-in breach -> verified repair
+  llm_plan.py            untrusted model access, parse + repair loop
+  presets.py, store.py   built-ins vs user JSON
+  serialize.py           canonical text mirror of a triad
+  telemetry.py           sensor range -> stock, fan-out, SSE (stdlib)
+  federation/            envelope.py, policy.py, mesh.py (stdlib)
+  routes.py              /api/glyph/* (mounted by backend/server.py)
+backend/                 THE HARNESS
   __main__.py            CLI: telemetry printout, --json, --serve  <- the entry point
   server.py              FastAPI app; mounts /api/glyph and /api/mediation; serves frontend/
   settings.py            re-export of glyphlang/config.py (LLMSettings, key masking)
   safety.py              re-export of glyphlang/barriers.py (UnionBarrier)
   rosetta_harvester.py   state promotion / replay harness (harness tooling, not kernel)
-  glyphlang/             THE LIBRARY  (section 3)
+  mediation/             conversation dashboard and its LLM schema
   legacy/                the v1/v2 URP half (octave, consensus, HSO): hso.py, hso_packet.py,
                          octave_topology.py, state_engine.py, cyber_harness.py, pipeline.py,
                          harness.py, basins.py, consensus.py, filter.py, dynamics.py,
                          jacobian.py, graph_metrics.py, latent_extractor.py, render.py,
                          schemas.py, server_legacy.py - imported lazily, off the default path
-  mediation/             conversation dashboard and its LLM schema
 frontend/
   studio/                index.html, studio.js, engine.js, studio.css   <- the canvas
   index.html, app.js, style.css, selftest.*   the older v2 dashboard, served at /chat
@@ -100,9 +117,9 @@ A layer may import only from below it. Two checks that run in a second:
 
 ```bash
 # L1 has no web dependency
-grep -rn "fastapi\|starlette" backend/glyphlang/*.py | grep -v routes.py   # empty
+grep -rn "fastapi\|starlette" glyphlang/*.py | grep -v routes.py   # empty
 # L3 adds no third-party dependency (urllib + asyncio only)
-grep -n "^import\|^from" backend/glyphlang/telemetry.py backend/glyphlang/federation/*.py
+grep -n "^import\|^from" glyphlang/telemetry.py glyphlang/federation/*.py
 ```
 
 ## 4. End-to-end data flows
@@ -249,7 +266,7 @@ browser the 13 canvas tests skip.
 ### Tier 4 - the invariant card
 
 ```bash
-python -m backend.glyphlang.compiler examples/bioregion_mesh.json   # exit 0 => 8/8
+python -m glyphlang.compiler examples/bioregion_mesh.json   # exit 0 => 8/8
 ```
 
 ### Tier 5 - live API
@@ -343,8 +360,8 @@ rewriting sensor state unless `URP_GOVERNOR_APPLY=1`.
 **4 - federation, in process (no hardware needed).**
 
 ```python
-from backend.glyphlang.federation import InMemoryTransport, MeshGateway, MeshNode
-from backend.glyphlang.presets import get_preset
+from glyphlang.federation import InMemoryTransport, MeshGateway, MeshNode
+from glyphlang.presets import get_preset
 
 transport = InMemoryTransport()
 nodes = [MeshNode("highland", get_preset("watershed"), transport),
@@ -366,7 +383,7 @@ badge for the radial Wazn picker, select a node for the override inspector, pres
 to fit. By API: `POST /api/glyph/dags` then `POST /api/glyph/dags/trace`.
 
 **6 - compiler and card.** `TopologyCompiler.from_file(spec).compile()` then
-`audit_topology()`; the CLI is `python -m backend.glyphlang.compiler <spec>`, exiting 1
+`audit_topology()`; the CLI is `python -m glyphlang.compiler <spec>`, exiting 1
 if any invariant fails.
 
 **7 - demos.** `/?demo=1` for the silent run, `/?selftest=1` for the measured one.
@@ -407,7 +424,7 @@ python -m unittest tests.test_proposer -v
 # skip the wall-clock gates
 URP_SKIP_PERF=1 python -m unittest discover -s tests
 # the invariant card (exit 0 = 8/8)
-python -m backend.glyphlang.compiler examples/bioregion_mesh.json
+python -m glyphlang.compiler examples/bioregion_mesh.json
 # serve the studio and the API
 python -m backend --serve
 # a one-shot telemetry printout, or the full JSON payload

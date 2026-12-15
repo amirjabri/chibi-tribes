@@ -13,7 +13,7 @@ a spec that would poison a trace is refused with every issue listed.
 
 ``audit_topology`` is the library's public claim rather than a test fixture.  It
 returns Ostrom's eight institutional principles as measured checks, and
-``python -m backend.glyphlang.compiler spec.json`` prints exactly that card.
+``python -m glyphlang.compiler spec.json`` prints exactly that card.
 """
 
 from __future__ import annotations
@@ -388,9 +388,9 @@ def audit_topology(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """``python -m backend.glyphlang.compiler spec.json`` -> invariant card."""
+    """``python -m glyphlang.compiler spec.json`` -> invariant card."""
     parser = argparse.ArgumentParser(
-        prog="python -m backend.glyphlang.compiler",
+        prog="python -m glyphlang.compiler",
         description="Compile a topology spec and print the Ostrom invariant card.",
     )
     parser.add_argument("spec", help="path to a topology JSON file")

@@ -91,7 +91,7 @@ class RingTests(unittest.TestCase):
     def test_importing_the_library_does_not_pull_the_web_stack(self):
         package = "glyphlang"
         if not (ROOT / "glyphlang" / "radical_grammar.py").is_file():
-            package = "backend.glyphlang"
+            package = "glyphlang"
         probe = (
             "import sys; "
             "sys.path.insert(0, %r); "

@@ -31,8 +31,8 @@ receiver's own valves.
 ## Step 1 — three settlements, one gateway
 
 ```python
-from backend.glyphlang.federation.mesh import InMemoryTransport, MeshGateway, MeshNode
-from backend.glyphlang.presets import get_preset
+from glyphlang.federation.mesh import InMemoryTransport, MeshGateway, MeshNode
+from glyphlang.presets import get_preset
 
 nodes = [
     MeshNode("estuary", get_preset("neighborhood")),

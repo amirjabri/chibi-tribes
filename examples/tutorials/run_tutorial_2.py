@@ -24,9 +24,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.glyphlang.presets import get_preset
-from backend.glyphlang.radical_grammar import STOCK_MAX, STOCK_MIN, STOCK_SPAN
-from backend.glyphlang.telemetry import (
+from glyphlang.presets import get_preset
+from glyphlang.radical_grammar import STOCK_MAX, STOCK_MIN, STOCK_SPAN
+from glyphlang.telemetry import (
     TelemetryBridge,
     map_to_stock,
     stock_to_channel,

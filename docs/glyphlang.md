@@ -35,7 +35,7 @@ Read this before the badges convince you otherwise:
 ```bash
 git clone <this repo> && cd cybernetic_harness
 pip install -e .                       # pydantic + numpy, declared in pyproject
-python -m backend.glyphlang.compiler examples/bioregion_mesh.json
+python -m glyphlang.compiler examples/bioregion_mesh.json
 ```
 
 Actual output on this machine:
@@ -208,7 +208,7 @@ move at all** (`Δ == 0` within `1e-9`): zero cascade.
 
 ```bash
 python -m unittest discover -s tests                             # the whole gate
-python -m backend.glyphlang.compiler examples/bioregion_mesh.json # exit 0 when 8/8 pass
+python -m glyphlang.compiler examples/bioregion_mesh.json # exit 0 when 8/8 pass
 git grep -c fillText frontend/studio/engine.js                    # 2 (canvas mute invariant)
 ```
 

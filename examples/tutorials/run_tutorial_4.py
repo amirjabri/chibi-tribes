@@ -22,19 +22,19 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.glyphlang.federation.envelope import EnvelopeError, open_frame, seal_frame
-from backend.glyphlang.federation.mesh import (
+from glyphlang.federation.envelope import EnvelopeError, open_frame, seal_frame
+from glyphlang.federation.mesh import (
     InMemoryTransport,
     MeshGateway,
     MeshNode,
 )
-from backend.glyphlang.federation.policy import (
+from glyphlang.federation.policy import (
     DONOR_FLOOR,
     ISLAND_FLOOR,
     RECOVER_FLOOR,
     decide,
 )
-from backend.glyphlang.presets import get_preset
+from glyphlang.presets import get_preset
 
 
 def rule(title: str) -> None:

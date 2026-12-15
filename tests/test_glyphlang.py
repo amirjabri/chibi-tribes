@@ -17,9 +17,9 @@ import unittest
 
 import numpy as np
 
-from backend.glyphlang import llm_plan
-from backend.glyphlang.cot import TARGET_H, run_trace
-from backend.glyphlang.physics_verifier import (
+from glyphlang import llm_plan
+from glyphlang.cot import TARGET_H, run_trace
+from glyphlang.physics_verifier import (
     ETA,
     MIZAN,
     THETA,
@@ -34,8 +34,8 @@ from backend.glyphlang.physics_verifier import (
     slot_vector,
     transfer,
 )
-from backend.glyphlang.presets import PRESETS, SCENARIO_TITLES, get_preset
-from backend.glyphlang.radical_grammar import (
+from glyphlang.presets import PRESETS, SCENARIO_TITLES, get_preset
+from glyphlang.radical_grammar import (
     ATLAS_KEYS,
     GLYPHS,
     MAX_DEPTH,
@@ -391,7 +391,7 @@ class EvaluationTests(unittest.TestCase):
 
 class ValidationTests(unittest.TestCase):
     def test_unknown_radical_is_rejected(self):
-        from backend.glyphlang.radical_grammar import Holon
+        from glyphlang.radical_grammar import Holon
 
         with self.assertRaises(Exception):
             Holon(
@@ -409,7 +409,7 @@ class ValidationTests(unittest.TestCase):
             )
 
     def test_stock_outside_bounds_is_rejected(self):
-        from backend.glyphlang.radical_grammar import Holon
+        from glyphlang.radical_grammar import Holon
 
         with self.assertRaises(Exception):
             Holon(
@@ -427,7 +427,7 @@ class ValidationTests(unittest.TestCase):
             )
 
     def test_organ_without_a_threshold_is_rejected(self):
-        from backend.glyphlang.radical_grammar import Organ
+        from glyphlang.radical_grammar import Organ
 
         with self.assertRaises(Exception):
             Organ(icon="x", name="no numbers here", rule="be nice", value=0.5)

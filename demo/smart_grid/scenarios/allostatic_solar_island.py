@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.glyphlang.dag import GlyphDAG, run_dag_trace
-from backend.glyphlang.radical_grammar import clamp_stock
+from glyphlang.dag import GlyphDAG, run_dag_trace
+from glyphlang.radical_grammar import clamp_stock
 
 #: Synthetic solar forecast, kW per 3-hour slot, 06:00 -> 21:00.
 FORECAST_SURROGATE: Dict[str, Tuple[float, ...]] = {

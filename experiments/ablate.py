@@ -31,9 +31,9 @@ import asyncio
 import json
 from typing import Dict, List
 
-from backend.glyphlang import llm_plan
-from backend.glyphlang.cot import TARGET_H, run_trace
-from backend.glyphlang.presets import PRESETS, get_preset
+from glyphlang import llm_plan
+from glyphlang.cot import TARGET_H, run_trace
+from glyphlang.presets import PRESETS, get_preset
 from backend.settings import settings
 
 

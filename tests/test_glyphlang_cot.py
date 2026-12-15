@@ -6,8 +6,8 @@ import unittest
 
 import numpy as np
 
-from backend.glyphlang.cot import CotError, TARGET_H, compile_trace, plan_steps, run_trace
-from backend.glyphlang.operators import (
+from glyphlang.cot import CotError, TARGET_H, compile_trace, plan_steps, run_trace
+from glyphlang.operators import (
     DIM,
     VORTEX_ALPHA,
     apply_chain,
@@ -21,8 +21,8 @@ from backend.glyphlang.operators import (
     spectral_radius,
     vortex_contraction,
 )
-from backend.glyphlang.physics_verifier import evaluate_triad_physics
-from backend.glyphlang.presets import PRESETS, get_preset
+from glyphlang.physics_verifier import evaluate_triad_physics
+from glyphlang.presets import PRESETS, get_preset
 
 
 class BasisTests(unittest.TestCase):

@@ -1,10 +1,10 @@
 """URP cyber-harness backend package.
 
 Importing ``backend`` is cheap: the v1/v2 modules live under ``backend.legacy``
-and every name exported here is resolved lazily, so importing
-``backend.glyphlang`` (or the ``glyphlang`` kernel) does not execute the legacy
-stack. ``backend.glyphlang`` is the library; ``backend.legacy`` is the historical
-URP surface kept for ``/legacy`` and the compatibility API.
+and every name exported here is resolved lazily, so importing the ``glyphlang``
+kernel does not execute the legacy stack. ``glyphlang`` is the library;
+``backend.legacy`` is the historical URP surface kept for ``/legacy`` and the
+compatibility API.
 """
 
 from __future__ import annotations
@@ -12,7 +12,8 @@ from __future__ import annotations
 import importlib
 from typing import Dict, Tuple
 
-__version__ = "2.0.0"
+# Single source: the kernel owns the version; the harness re-exports it.
+from glyphlang import __version__  # noqa: E402
 
 # name -> (module, attribute): the v1/v2 surface, resolved on first access.
 _LAZY: Dict[str, Tuple[str, str]] = {

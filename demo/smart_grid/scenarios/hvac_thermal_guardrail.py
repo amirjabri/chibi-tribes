@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.glyphlang.dag import COUPLING_BUDGET, GlyphDAG, run_dag_trace
+from glyphlang.dag import COUPLING_BUDGET, GlyphDAG, run_dag_trace
 
 #: Indoor comfort floor on vessel B: below this the house is losing the argument.
 COMFORT_FLOOR = 0.70

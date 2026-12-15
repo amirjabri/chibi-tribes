@@ -9,7 +9,7 @@ Basis
 -----
 Five slot blocks (crown, wall, stock, affect, base) of eight basin coordinates
 each: ``5 x 8 = 40``.  Each block uses the orthonormal 8-frame from
-:func:`backend.glyphlang.octave_frame.octave_anchors`, so the whole 40x40 basis is
+:func:`glyphlang.octave_frame.octave_anchors`, so the whole 40x40 basis is
 orthonormal and the slot subspaces are genuinely orthogonal.  That is what makes
 "slot i can be mutated without corrupting slot j" a fact rather than a claim.
 

@@ -3,7 +3,7 @@
 What this proves
 ----------------
 Given **only** a wordless pictographic formula (the string produced by
-:func:`backend.glyphlang.serialize.serialize_state`), a decoder with nothing but
+:func:`glyphlang.serialize.serialize_state`), a decoder with nothing but
 the public alphabet can recover:
 
 * which party is binding,
@@ -35,10 +35,10 @@ from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from .mediation.analyze import LexicalSpace
-from .glyphlang.cot import plan_steps, run_trace
-from .glyphlang.physics_verifier import evaluate_triad_physics
-from .glyphlang.presets import PRESETS, get_preset
-from .glyphlang.radical_grammar import (
+from glyphlang.cot import plan_steps, run_trace
+from glyphlang.physics_verifier import evaluate_triad_physics
+from glyphlang.presets import PRESETS, get_preset
+from glyphlang.radical_grammar import (
     GLYPHS,
     RADICALS,
     STOCK_MAX,
@@ -48,7 +48,7 @@ from .glyphlang.radical_grammar import (
     Triad,
     clamp_stock,
 )
-from .glyphlang.serialize import (
+from glyphlang.serialize import (
     SEP,
     VESSEL_ORDER,
     describe_state,
@@ -532,7 +532,7 @@ async def harvest_live(
     verifier accepts.
     """
     from .settings import settings as llm_settings
-    from .glyphlang.llm_plan import propose_plan
+    from glyphlang.llm_plan import propose_plan
 
     if max_calls < 1:
         raise ValueError("--max-calls must be >= 1")

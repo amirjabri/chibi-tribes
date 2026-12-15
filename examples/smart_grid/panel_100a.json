@@ -1,0 +1,54 @@
+{
+  "key": "panel_100a",
+  "kind": "dag",
+  "schema": 1,
+  "spec": {
+    "edges": [
+      {
+        "dst_node": "house_01_100a",
+        "dst_vessel": "A",
+        "form": "form_6",
+        "id": "service_drop",
+        "src_node": "street_transformer",
+        "src_vessel": "B",
+        "weight": 0.5
+      }
+    ],
+    "key": "panel_100a",
+    "nodes": [
+      {
+        "id": "house_01_100a",
+        "override": {
+          "A": {
+            "stock": 0.523945
+          },
+          "B": {
+            "stock": 0.7
+          }
+        },
+        "pos": [
+          0.0,
+          0.0
+        ],
+        "preset": "lab"
+      },
+      {
+        "id": "street_transformer",
+        "override": {
+          "A": {
+            "stock": 0.98
+          },
+          "B": {
+            "stock": 0.98
+          }
+        },
+        "pos": [
+          1.0,
+          0.0
+        ],
+        "preset": "neighborhood"
+      }
+    ],
+    "title": "100 A service panel on a 50 kVA street transformer"
+  }
+}

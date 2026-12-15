@@ -11,7 +11,7 @@ Each runs in about a second on the project venv.
 python demo/smart_grid/run_all_scenarios.py            # all four, summary table
 python demo/smart_grid/scenarios/guard_100a_panel.py   # one at a time, full detail
 
-python -m unittest tests.test_smart_grid_scenarios -v   # 28 assertions
+python -m unittest tests.test_smart_grid_scenarios -v   # 36 tests
 ```
 
 ```
@@ -24,6 +24,59 @@ PASS  HVAC thermal guardrail         no plan exceeds 0.05/tick, comfort held, ce
 Every number in this file is printed by those commands, and
 `tests/test_smart_grid_scenarios.py` asserts them — so a behaviour change fails
 the suite instead of quietly making this page wrong.
+
+## Seeing it, two ways
+
+**1. Offline HTML dashboard (no server, animated).**
+
+```bash
+python demo/smart_grid/visualise.py --open
+```
+
+Writes `demo/smart_grid/out/smart_grid_dashboard.html` — one self-contained file,
+~24 KB, no CDN and no build step. It embeds the JSON the scenarios measured and
+draws it with inline SVG: a panel gauge that turns red past 80 A, the barrier
+series per tick, the planner's SOC search, the LoRa coalition, and the four flux
+profiles against the budget line. Press **play** to step the tick cursor and watch
+the numbers move.
+
+Because it is a view of the same `run()` dictionaries the tests assert on, the
+page cannot show anything the engine did not produce. `DashboardTests` checks that
+statically: the payload parses, every `DATA.<tab>.<field>` the script reads exists
+in it, and every helper it calls is defined.
+
+**2. The studio canvas (interactive, live server).**
+
+```bash
+python -m backend --serve &                       # http://127.0.0.1:8765/
+python demo/smart_grid/push_to_studio.py panel_100a
+# open http://127.0.0.1:8765/?dag=panel_100a
+```
+
+`push_to_studio.py` POSTs the demo graph through the public API
+(`POST /api/glyph/dags`, then `POST /api/glyph/dags/trace`) and prints the URL.
+The studio then renders it as a canvas you can drag and zoom, with a frame stepper
+over the trace it just computed. The `h_series` it loads is the same one the CLI
+prints:
+
+```
+graph   : panel_100a (2 nodes, 1 edges)
+stored  : POST /dags -> 201
+trace   : 5 frames, h_series [-1.085436, -1.023992, -0.413816, 0.423819, 0.482406]
+open    : http://127.0.0.1:8765/?dag=panel_100a
+```
+
+Choices: `panel_100a`, `solar` (reactive), `allostatic` (certified), `hvac`. Ask
+for a bad plan and the studio *shows the refusal*, because the server answers 422
+with the trace issues rather than an image of a happy graph:
+
+```
+$ python demo/smart_grid/push_to_studio.py hvac --steps 8
+trace   : REFUSED (422) steps=8
+          tick 7: h_dag +0.511352 is below tick 6 (+0.572796)
+          tick 8: h_dag +0.449908 is below tick 7 (+0.511352)
+```
+
 
 ## What each scenario answers
 
@@ -210,7 +263,11 @@ demo/common/panel_guard.py              CT ↔ vessel A (÷256), the inclusive 8
 demo/common/lora.py                     LoRaTransport: bytes on the air, droppable link
 demo/smart_grid/scenarios/              the four scenarios (each: run() -> dict, and main())
 demo/smart_grid/run_all_scenarios.py    summary table, exit 1 if any scenario fails
-tests/test_smart_grid_scenarios.py      28 assertions over run(), plus runner agreement
+demo/smart_grid/visualise.py            offline animated HTML dashboard (out/*.html)
+demo/smart_grid/dashboard_page.py       the dashboard template (inline SVG, no CDN)
+demo/smart_grid/push_to_studio.py       POST a scenario graph to the running studio
+examples/smart_grid/                    authored graph presets for the studio
+tests/test_smart_grid_scenarios.py      36 tests over run(), plus runner agreement
 ```
 
 Each scenario exposes `run() -> dict`, so the tests and the runner assert on

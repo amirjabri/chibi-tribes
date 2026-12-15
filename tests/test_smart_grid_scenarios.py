@@ -345,6 +345,113 @@ class ReadmeTruthTests(unittest.TestCase):
             buffer.getvalue(),
         )
 
+class DashboardTests(unittest.TestCase):
+    """The offline HTML page must be self-contained and reference real data.
+
+    There is no JavaScript runtime on a bare checkout, so the page is checked
+    statically: the embedded payload must parse, every ``DATA.<tab>`` path the
+    script touches must exist in it, and every helper the renderers call must be
+    defined. That catches the only realistic failure — a field renamed in a
+    scenario but not in the page.
+    """
+
+    #: Property/method names that may follow a data path without being data.
+    METHODS = {
+        "map",
+        "filter",
+        "length",
+        "join",
+        "forEach",
+        "concat",
+        "reduce",
+        "slice",
+        "toFixed",
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import json
+        import re
+
+        spec = importlib.util.spec_from_file_location(
+            "visualise", ROOT / "demo" / "smart_grid" / "visualise.py"
+        )
+        cls.visualise = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.visualise)
+        cls.data = cls.visualise.collect()
+        cls.html = cls.visualise.dashboard_page.build_html(cls.data)
+        cls.json = json
+        cls.re = re
+
+    def test_payload_is_valid_json_with_every_scenario(self):
+        match = self.re.search(
+            r'<script id="payload" type="application/json">(.*?)</script>',
+            self.html,
+            self.re.S,
+        )
+        self.assertIsNotNone(match)
+        payload = self.json.loads(match.group(1))
+        self.assertEqual(sorted(payload), ["generated_by", "hvac", "mesh", "panel", "solar"])
+
+    def test_page_is_self_contained(self):
+        self.assertTrue(self.html.rstrip().endswith("</html>"))
+        self.assertNotIn("http://", self.html.replace("http://www.w3.org", ""))
+        self.assertNotIn("https://", self.html)
+        self.assertEqual(self.html.count("<script"), self.html.count("</script>"))
+        for element in ("id=\"play\"", "id=\"cursor\"", "id=\"tick\"", "tab-panel", "tab-solar",
+                        "tab-mesh", "tab-hvac"):
+            self.assertIn(element, self.html)
+
+    def test_every_data_path_the_script_uses_exists(self):
+        scripts = "\n".join(self.re.findall(r"<script>(.*?)</script>", self.html, self.re.S))
+        missing = []
+        # Each render function starts with ``const d = DATA.<tab>;``, so the
+        # chunk after ``function render`` belongs to exactly one scenario.
+        for chunk in scripts.split("function render")[1:]:
+            found = self.re.search(r"DATA\.(panel|solar|mesh|hvac)", chunk)
+            if not found:
+                continue
+            tab = found.group(1)
+            for path in sorted(set(self.re.findall(r"\bd\.([A-Za-z0-9_\.]+)", chunk))):
+                parts = [part for part in path.split(".") if part not in self.METHODS]
+                cursor: Any = self.data[tab]
+                for part in parts:
+                    if isinstance(cursor, dict) and part in cursor:
+                        cursor = cursor[part]
+                    elif (
+                        isinstance(cursor, list)
+                        and part.isdigit()
+                        and int(part) < len(cursor)
+                    ):
+                        cursor = cursor[int(part)]
+                    else:
+                        missing.append("%s.%s" % (tab, path))
+                        break
+        self.assertEqual(
+            missing, [], "the page reads fields no scenario provides: %s" % missing
+        )
+
+    def test_every_helper_is_defined(self):
+        for name in ("esc", "lineChart", "gauge", "bars", "card", "table", "badge",
+                     "renderPanel", "renderSolar", "renderMesh", "renderHvac", "paint"):
+            defined = self.re.search(
+                r"function %s\b|const %s\s*=" % (name, name), self.html
+            )
+            self.assertIsNotNone(defined, "%s is called but never defined" % name)
+
+    def test_the_page_quotes_the_measured_numbers(self):
+        html = self.html
+        for needle in ("116.75", "23.33", "0.694074", "380", "0.05"):
+            self.assertIn(needle, html)
+
+    def test_render_writes_a_file(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.visualise.render(Path(tmp) / "page.html")
+            self.assertTrue(path.is_file())
+            self.assertGreater(path.stat().st_size, 10000)
+
 
 if __name__ == "__main__":
     unittest.main()

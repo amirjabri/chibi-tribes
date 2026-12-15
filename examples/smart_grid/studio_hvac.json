@@ -1,0 +1,54 @@
+{
+  "key": "studio_hvac",
+  "kind": "dag",
+  "schema": 1,
+  "spec": {
+    "edges": [
+      {
+        "dst_node": "house_01",
+        "dst_vessel": "A",
+        "form": "form_6",
+        "id": "compressor",
+        "src_node": "heat_pump",
+        "src_vessel": "B",
+        "weight": 0.4
+      }
+    ],
+    "key": "studio_hvac",
+    "nodes": [
+      {
+        "id": "house_01",
+        "override": {
+          "A": {
+            "stock": 0.52
+          },
+          "B": {
+            "stock": 0.7
+          }
+        },
+        "pos": [
+          1.0,
+          0.0
+        ],
+        "preset": "lab"
+      },
+      {
+        "id": "heat_pump",
+        "override": {
+          "A": {
+            "stock": 0.98
+          },
+          "B": {
+            "stock": 0.98
+          }
+        },
+        "pos": [
+          0.0,
+          0.0
+        ],
+        "preset": "watershed"
+      }
+    ],
+    "title": "studio_hvac"
+  }
+}

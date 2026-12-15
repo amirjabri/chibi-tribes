@@ -1,0 +1,54 @@
+{
+  "key": "studio_allostatic",
+  "kind": "dag",
+  "schema": 1,
+  "spec": {
+    "edges": [
+      {
+        "dst_node": "house_01",
+        "dst_vessel": "A",
+        "form": "form_6",
+        "id": "evening_feed",
+        "src_node": "battery_bank",
+        "src_vessel": "B",
+        "weight": 0.5
+      }
+    ],
+    "key": "studio_allostatic",
+    "nodes": [
+      {
+        "id": "house_01",
+        "override": {
+          "A": {
+            "stock": 0.52
+          },
+          "B": {
+            "stock": 0.66
+          }
+        },
+        "pos": [
+          1.0,
+          0.0
+        ],
+        "preset": "lab"
+      },
+      {
+        "id": "battery_bank",
+        "override": {
+          "A": {
+            "stock": 0.694074
+          },
+          "B": {
+            "stock": 0.98
+          }
+        },
+        "pos": [
+          0.0,
+          0.0
+        ],
+        "preset": "watershed"
+      }
+    ],
+    "title": "studio_allostatic"
+  }
+}

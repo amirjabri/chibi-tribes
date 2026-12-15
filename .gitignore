@@ -12,3 +12,6 @@ venv/
 
 # Editor / workspace settings (per-machine)
 .vscode/
+
+# Generated demo dashboard (rebuild with demo/smart_grid/visualise.py)
+demo/smart_grid/out/

@@ -48,7 +48,11 @@ class DocLinkTests(unittest.TestCase):
 
     def test_tutorial_index_lists_every_lesson(self):
         index = (TUTORIALS / "index.md").read_text(encoding="utf-8")
-        lessons = sorted(path.name for path in TUTORIALS.glob("0*.md"))
+        lessons = sorted(
+            str(path.relative_to(TUTORIALS))
+            for path in TUTORIALS.rglob("*.md")
+            if path.name != "index.md"
+        )
         self.assertTrue(lessons, "no tutorial lessons found")
         for name in lessons:
             self.assertIn("(%s)" % name, index, "index.md omits %s" % name)

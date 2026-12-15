@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tutorial 2 -- wiring physical sensors to the telemetry bridge.
 
-Companion script for ``docs/tutorials/02_telemetry_bridge.md``.  It binds two
+Companion script for ``docs/tutorials/library/02-telemetry-bridge.md``.  It binds two
 raw industrial signals to vessels of one triad, maps bar and volts into the
 normalized ``[0.05, 0.98]`` stock space, and shows the packet the bridge emits
 to every subscriber -- the same packet the backend fans out over SSE.

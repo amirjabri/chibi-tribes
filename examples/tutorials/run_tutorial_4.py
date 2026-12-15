@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tutorial 4 -- bioregional mesh federation and anti-contagion.
 
-Companion script for ``docs/tutorials/04_mesh_federation.md``.
+Companion script for ``docs/tutorials/library/04-mesh-federation.md``.
 
 Three settlements form a coalition.  Each node holds its own triad, broadcasts a
 sealed frame, and decides -- locally, from its own h and nothing else -- whether

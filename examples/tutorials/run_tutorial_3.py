@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tutorial 3 -- safely gating an LLM proposer.
 
-Companion script for ``docs/tutorials/03_llm_firewall.md``.
+Companion script for ``docs/tutorials/library/03-llm-firewall.md``.
 
 An untrusted proposer -- here a scripted stand-in for a language model, so the
 script needs no API key -- submits eight plans for a three-valley coalition in

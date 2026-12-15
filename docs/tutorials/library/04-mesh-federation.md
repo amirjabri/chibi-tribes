@@ -5,7 +5,7 @@ own triad, its own sealed frames, and its own local decision. Then one of them i
 driven to its floors and we prove the only claim that matters: **nothing
 propagates.**
 
-**Time:** twenty minutes. **File:** [`run_tutorial_4.py`](../../examples/tutorials/run_tutorial_4.py).
+**Time:** twenty minutes. **File:** [`run_tutorial_4.py`](../../../examples/tutorials/run_tutorial_4.py).
 
 ```bash
 python examples/tutorials/run_tutorial_4.py
@@ -201,8 +201,8 @@ frames, never forge authority.
 You can run a coalition of independently-owned nodes, show that a collapse stops
 at the node where it happened, and audit every decision back to two numbers.
 
-**Next:** go back to [01 — your first DAG](01_first_dag.md) if you skipped the
-substrate, or read [03 — safely gating an LLM proposer](03_llm_firewall.md) for
+**Next:** go back to [01 — your first DAG](../library/01-first-dag.md) if you skipped the
+substrate, or read [03 — safely gating an LLM proposer](../library/03-llm-firewall.md) for
 the gate that guards each node's plans. **Also relevant:** the
-[architecture note](../ARCHITECTURE.md) for where the federation ring sits, and
-the [field guide](../glyphlang.md) for the operator table.
+[architecture note](../../ARCHITECTURE.md) for where the federation ring sits, and
+the [field guide](../../glyphlang.md) for the operator table.

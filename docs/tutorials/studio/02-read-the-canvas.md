@@ -4,12 +4,12 @@
 
 ## The three vessels
 
-![The studio at 1x: three vessels, pipes and the balance beam](../shots/canvas-1x.png)
+![The studio at 1x: three vessels, pipes and the balance beam](../../shots/canvas-1x.png)
 
 At 16× the slot ring and organ satellites have faded in, and clicking a vessel
 descends into its child triad:
 
-![The studio drilled into vessel A at 16x](../shots/canvas-16x.png)
+![The studio drilled into vessel A at 16x](../../shots/canvas-16x.png)
 
 ### Level of detail is the zoom
 

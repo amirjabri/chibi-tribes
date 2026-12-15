@@ -5,7 +5,7 @@ pressure, volts of battery — into the vessels of one triad, and the packet the
 bridge emits to every subscriber, which is exactly what the backend fans out over
 Server-Sent Events.
 
-**Time:** fifteen minutes. **File:** [`run_tutorial_2.py`](../../examples/tutorials/run_tutorial_2.py).
+**Time:** fifteen minutes. **File:** [`run_tutorial_2.py`](../../../examples/tutorials/run_tutorial_2.py).
 
 ```bash
 python examples/tutorials/run_tutorial_2.py
@@ -218,7 +218,7 @@ You can take a real instrument, map it into the model's legal range, and stream 
 certified packet to any number of consumers without giving a single one of them
 the ability to write to the plant.
 
-**Next:** [03 — Safely gating an LLM proposer](03_llm_firewall.md) puts a model
+**Next:** [03 — Safely gating an LLM proposer](../library/03-llm-firewall.md) puts a model
 in front of these numbers and shows the gate that stops it. **Also relevant:**
-[01 — your first DAG](01_first_dag.md) for the spec format that declares
-`sensors`, and the [field guide](../glyphlang.md) for the packet schema.
+[01 — your first DAG](../library/01-first-dag.md) for the spec format that declares
+`sensors`, and the [field guide](../../glyphlang.md) for the packet schema.

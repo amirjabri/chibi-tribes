@@ -2,7 +2,7 @@
 
 **Goal:** watch a conflict resolve with no readable prose on screen.
 
-![Silent demo: three fluid vessels resolving from fracture to safe, all text suppressed](../silent_demo.png)
+![Silent demo: three fluid vessels resolving from fracture to safe, all text suppressed](../../silent_demo.png)
 
 ## Run it
 

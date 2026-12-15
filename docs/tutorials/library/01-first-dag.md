@@ -4,8 +4,8 @@
 buffer — compiled from a JSON spec, traced for four ticks, and read down to its
 conservation ledger.
 
-**Time:** ten minutes. **Files:** [`solar_battery.json`](../../examples/tutorials/solar_battery.json),
-[`run_tutorial_1.py`](../../examples/tutorials/run_tutorial_1.py).
+**Time:** ten minutes. **Files:** [`solar_battery.json`](../../../examples/tutorials/solar_battery.json),
+[`run_tutorial_1.py`](../../../examples/tutorials/run_tutorial_1.py).
 
 ```bash
 python examples/tutorials/run_tutorial_1.py
@@ -88,7 +88,7 @@ The spec below is `examples/tutorials/solar_battery.json`, abridged:
 ```
 
 `preset` names a shipped triad template; `sensors` are ignored here and used in
-[lesson 02](02_telemetry_bridge.md). Compile it:
+[lesson 02](../library/02-telemetry-bridge.md). Compile it:
 
 ```python
 from glyphlang.compiler import TopologyCompiler
@@ -222,7 +222,7 @@ whole reservoir at once.
 You can compile a graph, read a triad, read a barrier series, and audit a
 conservation ledger. That is the entire substrate; the rest is wiring.
 
-**Next:** [02 — Wiring physical sensors to the telemetry bridge](02_telemetry_bridge.md)
-feeds these vessels from real signals. **Also relevant:** [08 — compose a DAG](08-compose-a-dag.md)
-for split/merge topologies, and the [field guide](../glyphlang.md) for the
+**Next:** [02 — Wiring physical sensors to the telemetry bridge](../library/02-telemetry-bridge.md)
+feeds these vessels from real signals. **Also relevant:** [08 — compose a DAG](../studio/08-compose-a-dag.md)
+for split/merge topologies, and the [field guide](../../glyphlang.md) for the
 operator table.

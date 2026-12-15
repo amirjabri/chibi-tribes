@@ -2,7 +2,7 @@
 
 **Goal:** move a motif between machines as a reviewable JSON file.
 
-![The Compose panel: fork, edit slots and stock, save, export or import](../shots/compose.png)
+![The Compose panel: fork, edit slots and stock, save, export or import](../../shots/compose.png)
 
 ## Where presets live
 
@@ -71,4 +71,4 @@ curl -s -X POST http://127.0.0.1:8765/api/glyph/trace \
   -H 'Content-Type: application/json' -d '{"preset": "my_motif"}'
 ```
 
-Back to the [tutorial index](index.md).
+Back to the [tutorial index](../index.md).

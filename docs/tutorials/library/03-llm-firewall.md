@@ -5,8 +5,8 @@ An untrusted proposer submits eight plans for a coalition in crisis; each one is
 certified or vetoed on measured evidence, and the deterministic fallback takes
 over when the model has nothing left to offer.
 
-**Time:** twenty minutes. **File:** [`run_tutorial_3.py`](../../examples/tutorials/run_tutorial_3.py).
-**Plant:** [`bioregion_mesh.json`](../../examples/bioregion_mesh.json).
+**Time:** twenty minutes. **File:** [`run_tutorial_3.py`](../../../examples/tutorials/run_tutorial_3.py).
+**Plant:** [`bioregion_mesh.json`](../../../examples/bioregion_mesh.json).
 
 ```bash
 python examples/tutorials/run_tutorial_3.py
@@ -214,8 +214,8 @@ this proposer still submits legal plans and the gate still evaluates them.
 You can put a stochastic planner in front of a physical system and keep the
 system's guarantees intact — because the guarantee never depended on the planner.
 
-**Next:** [04 — Bioregional mesh federation](04_mesh_federation.md) scales the same
+**Next:** [04 — Bioregional mesh federation](../library/04-mesh-federation.md) scales the same
 idea across independent nodes that share neither a clock nor a trust domain.
-**Also relevant:** [04 — ask the model](04-ask-the-model.md) for wiring a real
-provider, and [05 — run the ablation](05-run-the-ablation.md) for the measured
+**Also relevant:** [04 — ask the model](../studio/04-ask-the-model.md) for wiring a real
+provider, and [05 — run the ablation](../studio/05-run-the-ablation.md) for the measured
 schema-only versus verifier-gate comparison.

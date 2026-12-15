@@ -78,4 +78,4 @@ One sample per preset, one provider, one model. This is a smoke-level ablation,
 not a benchmark: the numbers move when the model changes. The CI job runs only
 the deterministic arm, because that one is reproducible without a key.
 
-Back to the [tutorial index](index.md).
+Back to the [tutorial index](../index.md).

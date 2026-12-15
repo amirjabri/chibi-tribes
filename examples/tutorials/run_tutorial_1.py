@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tutorial 1 -- your first conserved-flow DAG.
 
-Companion script for ``docs/tutorials/01_first_dag.md``.  It compiles the spec in
+Companion script for ``docs/tutorials/library/01-first-dag.md``.  It compiles the spec in
 ``examples/tutorials/solar_battery.json`` (a solar array charging a battery
 buffer), traces it for four ticks, and reads the two things the engine
 guarantees: the barrier series ``h`` and the conservation ledger.
@@ -127,7 +127,7 @@ def main() -> int:
 
     rule("done")
     print("The graph recovered (h >= %.2f) and the books balanced." % trace.target)
-    print("Next: 02_telemetry_bridge.md feeds these vessels from real sensors.")
+    print("Next: library/02-telemetry-bridge.md feeds these vessels from real sensors.")
     return 0
 
 

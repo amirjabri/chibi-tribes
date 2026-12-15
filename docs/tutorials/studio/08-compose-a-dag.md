@@ -2,7 +2,7 @@
 
 **Goal:** view a multi-branch graph, move the camera, and build one of your own.
 
-![The graph view: four nodes, split and merge pipes, master h_dag](../shots/graph-macro.png)
+![The graph view: four nodes, split and merge pipes, master h_dag](../../shots/graph-macro.png)
 
 ## 1. Look at the built-in diamond
 
@@ -86,7 +86,7 @@ Select a node in panel 9 and press **edit**: four glyph pickers appear for
 vessels **A** and **B** plus an optional stock field. Choosing `— preset —`
 clears that slot again, and the node shows a `custom` chip in the list.
 
-![A node with a slot override: dotted accent, sparkline, form badge](../shots/graph-override.png)
+![A node with a slot override: dotted accent, sparkline, form badge](../../shots/graph-override.png)
 
 On the canvas an overridden node gets a **dotted inner accent**, so you can tell
 a clean preset from an edited one at a glance. The card also carries the node's
@@ -106,4 +106,4 @@ Double-click any node on the canvas to drill into it: the server expands the nod
 (preset + overrides) and hands back a full triad with its physics, which the
 triad view then renders. `Show` in panel 9 returns to the graph.
 
-Back to the [tutorial index](index.md).
+Back to the [tutorial index](../index.md).

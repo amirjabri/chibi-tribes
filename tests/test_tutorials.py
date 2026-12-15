@@ -30,10 +30,10 @@ SCRIPTS = ROOT / "examples" / "tutorials"
 
 #: lesson file -> script that produces the numbers it quotes
 PAIRS = {
-    "01_first_dag.md": "run_tutorial_1.py",
-    "02_telemetry_bridge.md": "run_tutorial_2.py",
-    "03_llm_firewall.md": "run_tutorial_3.py",
-    "04_mesh_federation.md": "run_tutorial_4.py",
+    "library/01-first-dag.md": "run_tutorial_1.py",
+    "library/02-telemetry-bridge.md": "run_tutorial_2.py",
+    "library/03-llm-firewall.md": "run_tutorial_3.py",
+    "library/04-mesh-federation.md": "run_tutorial_4.py",
 }
 
 #: ```text fenced blocks are program output and must match; ```python and ```json

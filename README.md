@@ -102,7 +102,7 @@ python demo/smart_grid/visualise.py --open     # offline animated HTML dashboard
 Panel **8 · Compose** forks a scenario and edits its glyph keys, stock and title
 inside the fixed 24-glyph alphabet, then saves it to `presets/<key>.json` for
 versioning. Built-ins are read-only, and every save is validated by the same
-`Triad` models the engine uses — see [tutorial 06](docs/tutorials/06-author-a-preset.md).
+`Triad` models the engine uses — see [tutorial 06](docs/tutorials/studio/06-author-a-preset.md).
 
 ## Graphs
 
@@ -133,7 +133,7 @@ simultaneously; one starved branch rejects the whole network. Each node can carr
 **per-node slot overrides** (marked with a dotted accent on the card), pipes
 thicken with their coupling weight and their particles speed up with the
 delivered flow, and double-clicking a node drills into its server-expanded triad.
-See [tutorial 08](docs/tutorials/08-compose-a-dag.md).
+See [tutorial 08](docs/tutorials/studio/08-compose-a-dag.md).
 
 ## The silent demo
 

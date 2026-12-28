@@ -54,7 +54,10 @@ def _ensure_sdk_on_path() -> None:
 _ensure_sdk_on_path()
 
 from edu_commons.game_gateway import DIRECTOR_ACTIONS  # noqa: E402
-from edu_sdk import GameBridge  # noqa: E402  (pure stdlib, ships next to the package)
+from edu_sdk import (  # noqa: E402  (pure stdlib, ships next to the package)
+    DEFAULT_TIMEOUT_S,
+    GameBridge,
+)
 
 MAX_SPEED = 9.0
 PEDAL_ACCEL = 3.4
@@ -410,6 +413,13 @@ class PelicanRuntime:
         student_id = str(settings.get("student_id", "demo"))
         interval = float(settings.get("telemetry_interval_s", 2.0) or 2.0)
         mock_mode = bool(settings.get("mock_mode", False))
+        # The default 2.5s is fine for a local 4B model; a cloud dev bridge needs
+        # more headroom, so it is configurable per component or via the env.
+        timeout_s = float(
+            settings.get("timeout_s")
+            or os.environ.get("EDU_GAME_TIMEOUT_S")
+            or DEFAULT_TIMEOUT_S
+        )
         server_url = str(
             settings.get("server_url")
             or os.environ.get("EDU_SERVER_URL")
@@ -420,6 +430,7 @@ class PelicanRuntime:
                 student_id=student_id,
                 server_url=server_url,
                 mock_mode=mock_mode,
+                timeout_s=timeout_s,
             )
         except Exception as exc:  # bad URL / id: keep playing, just locally
             print("[pelican] bridge disabled (%s) — running in mock mode" % exc)
@@ -630,6 +641,7 @@ class PelicanTelemetryComponent(_COMPONENT_BASE):
             ("student_id", "demo"),
             ("server_url", "http://127.0.0.1:8000"),
             ("telemetry_interval_s", 2.0),
+            ("timeout_s", DEFAULT_TIMEOUT_S),
             ("mock_mode", False),
         ]
     )

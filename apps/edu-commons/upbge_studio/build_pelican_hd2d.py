@@ -381,6 +381,7 @@ def _embed_component_metadata(rider) -> None:
             "server_url": "http://127.0.0.1:8000",
             "student_id": "demo",
             "telemetry_interval_s": 2.0,
+            "timeout_s": 2.5,
         },
         sort_keys=True,
     )

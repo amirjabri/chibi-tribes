@@ -37,7 +37,7 @@ from edu_commons.manifest_schema import load_manifest  # noqa: E402
 from edu_commons.server_mount import create_app  # noqa: E402
 from edu_commons.sim_archive import SimArchive  # noqa: E402
 from edu_commons.studio_launcher import DEFAULT_UPBGE  # noqa: E402
-from edu_sdk import GameBridge  # noqa: E402
+from edu_sdk import DEFAULT_TIMEOUT_S, GameBridge  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from pelican_component import (  # noqa: E402
     GLIDE_MIN_SPEED,
@@ -293,6 +293,32 @@ class PelicanSimTests(unittest.TestCase):
         self.assertIn("SPEED", lines[0])
         self.assertIn("KIPU", lines[1])
         self.assertIn("DIRECTOR", lines[2])
+
+    def test_pelican_runtime_bridge_timeout_is_configurable(self):
+        previous = os.environ.pop("EDU_GAME_TIMEOUT_S", None)
+        runtimes = []
+
+        def build(settings):
+            runtime = PelicanRuntime(FakeOwner(), dict(settings, mock_mode=True))
+            runtimes.append(runtime)
+            return runtime
+
+        try:
+            # Default stays 2.5s; a component arg or env var can widen it for a
+            # slower model / dev bridge without touching GameBridge itself.
+            self.assertAlmostEqual(build({}).bridge.timeout_s, DEFAULT_TIMEOUT_S)
+            tuned = build({"timeout_s": 6.0})
+            self.assertAlmostEqual(tuned.bridge.timeout_s, 6.0)
+            os.environ["EDU_GAME_TIMEOUT_S"] = "5.0"
+            self.assertAlmostEqual(build({}).bridge.timeout_s, 5.0)
+            self.assertAlmostEqual(tuned.bridge.timeout_s, 6.0)  # arg beats env
+        finally:
+            if previous is None:
+                os.environ.pop("EDU_GAME_TIMEOUT_S", None)
+            else:
+                os.environ["EDU_GAME_TIMEOUT_S"] = previous
+            for runtime in runtimes:
+                runtime.dispose()
 
 
 class PelicanRoundtripTests(unittest.TestCase):

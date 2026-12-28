@@ -67,6 +67,10 @@ disable the check with `UPBGE_SOFTWARE_GL=0`. Software GL is slow on a 2-core
 laptop, so expect a low frame rate — the physics, KIPU telemetry and director
 roundturn still run normally.
 
+The game → harness bridge times out after `2.5 s` (`edu_sdk.DEFAULT_TIMEOUT_S`).
+If `:8080` is backed by a slower model or a dev bridge, raise it with the
+`timeout_s` component arg or `EDU_GAME_TIMEOUT_S=6`.
+
 ## Files
 
 | File | What it does |

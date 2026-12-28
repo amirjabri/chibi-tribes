@@ -19,7 +19,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0"]
+# `httpx` is what starlette's TestClient rides on: the roundtrip tests talk to
+# server_mount through FastAPI's own client, so it belongs with the test tools.
+dev = ["pytest>=7.0", "httpx>=0.27"]
 # Tier 3B UI only: the Marimo coach notebooks in hub_marimo/. Never a required
 # dependency — `import edu_commons` must stay free of marimo, sympy and z3 — and
 # the floor closes CVE-2026-39987.

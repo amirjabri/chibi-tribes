@@ -1,0 +1,280 @@
+"""The harness HTTP surface: ``/api/health``, ``/api/kipu/*``, ``/api/game/*``.
+
+Tier 3B. This is the only module in the Option-A stack that is allowed a
+third-party import (FastAPI for the ASGI surface); everything it calls —
+KIPU reducer, game gateway, advisory, archive, LLM worker — is stdlib on top
+of ``core.harness``.
+
+Design rules that come straight from the charter:
+
+* **Loopback only.** ``main()`` refuses to bind anything but ``127.0.0.1`` /
+  ``localhost`` / ``::1``; ``docs_url``/``redoc_url`` are disabled so an
+  airgapped image never fetches Swagger UI from a CDN.
+* **Bounded.** Every director turn returns one action from a fixed enum and one
+  line of at most 140 characters; every telemetry numeric is clamped.
+* **Evidence first.** Telemetry events and director turns are appended to
+  ``sim_archive.jsonl`` before the reply is sent.
+
+Run it with::
+
+    PYTHONPATH=apps/edu-commons/src:. python -m edu_commons.server_mount
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+from fastapi import Body, FastAPI, HTTPException, Query
+
+from core.harness.charter import CharterViolation
+
+from .edu_kipu_reducer import (
+    POSTURE_FALLOW,
+    EduKipuReducer,
+    EventSchemaError,
+    reducer_from_manifest,
+)
+from .game_gateway import (
+    DIRECTOR_ACTIONS,
+    handle_npc_turn,
+    kipu_event_for,
+    normalize_telemetry,
+)
+from .jepa_advisory import advisory_for
+from .manifest_schema import EduCartridgeManifest, load_manifest
+from .sim_archive import SimArchive, record_director_turn, record_game_event
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8000
+MAX_STUDENTS = 64
+HISTORY_LIMIT = 64
+
+
+class TooManyStudents(CharterViolation):
+    """The demo harness caps how many saves it keeps in memory."""
+
+
+def kipu_view(reducer: EduKipuReducer) -> dict[str, Any]:
+    """The compact KIPU payload every endpoint returns."""
+    return {
+        "fallow_locked": reducer.posture == POSTURE_FALLOW,
+        "heat": round(reducer.heat, 6),
+        "kula_pulses": reducer.kula_pulses,
+        "posture": reducer.posture,
+        "reserves": round(reducer.reserves, 6),
+        "tick": reducer.tick,
+    }
+
+
+@dataclass
+class ServerState:
+    """In-memory state for the demo harness (one KIPU graph per student)."""
+
+    manifest: EduCartridgeManifest
+    archive: SimArchive
+    transport: Any = None
+    reducers: dict[str, EduKipuReducer] = field(default_factory=dict)
+    histories: dict[str, list[dict[str, float]]] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def reducer(self, student_id: str) -> EduKipuReducer:
+        with self.lock:
+            existing = self.reducers.get(student_id)
+            if existing is not None:
+                return existing
+            if len(self.reducers) >= MAX_STUDENTS:
+                raise TooManyStudents(
+                    "the harness keeps at most %d student graphs in memory" % MAX_STUDENTS
+                )
+            fresh = reducer_from_manifest(self.manifest)
+            self.reducers[student_id] = fresh
+            return fresh
+
+    def remember(self, student_id: str, view: Mapping[str, Any]) -> None:
+        with self.lock:
+            history = self.histories.setdefault(student_id, [])
+            history.append(
+                {"heat": float(view["heat"]), "reserves": float(view["reserves"])}
+            )
+            if len(history) > HISTORY_LIMIT:
+                del history[:-HISTORY_LIMIT]
+
+    def history_for(self, student_id: str) -> list[dict[str, float]]:
+        with self.lock:
+            return list(self.histories.get(student_id, []))
+
+    def reset(self, student_id: str) -> EduKipuReducer:
+        with self.lock:
+            fresh = reducer_from_manifest(self.manifest)
+            self.reducers[student_id] = fresh
+            self.histories[student_id] = []
+            return fresh
+
+
+def create_app(
+    manifest: EduCartridgeManifest | None = None,
+    archive: SimArchive | None = None,
+    transport: Any = None,
+    env: Mapping[str, str] | None = None,
+) -> FastAPI:
+    """Build the FastAPI app. ``transport`` is injectable for tests."""
+    manifest = manifest or load_manifest()
+    archive = archive or SimArchive(env=env)
+    state = ServerState(manifest=manifest, archive=archive, transport=transport)
+    app = FastAPI(
+        title="edu-commons harness",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.state.harness = state
+
+    def _student(student_id: str) -> str:
+        if not isinstance(student_id, str) or not student_id or len(student_id) > 48:
+            raise HTTPException(status_code=400, detail="invalid student_id")
+        return student_id
+
+    def _apply(student_id: str, event: Mapping[str, Any]):
+        reducer = state.reducer(student_id)
+        try:
+            outcome = reducer.apply(dict(event))
+        except EventSchemaError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        view = kipu_view(reducer)
+        state.remember(student_id, view)
+        return outcome.to_canonical_dict(), view
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {
+            "archive": str(archive.path),
+            "director_actions": list(DIRECTOR_ACTIONS),
+            "manifest_digest": manifest.digest(),
+            "status": "ok",
+            "students": sorted(state.reducers),
+        }
+
+    @app.get("/api/kipu/state")
+    def kipu_state(student_id: str = Query("demo")) -> dict[str, Any]:
+        student_id = _student(student_id)
+        view = kipu_view(state.reducer(student_id))
+        return {"kipu": view, "student_id": student_id}
+
+    @app.post("/api/kipu/event")
+    def kipu_event(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        student_id = _student(str(payload.get("student_id", "demo")))
+        event = {
+            key: payload[key]
+            for key in ("kind", "magnitude", "peer_count", "concept_tag")
+            if key in payload
+        }
+        outcome, view = _apply(student_id, event)
+        archive.append(
+            {"event": event, "kind": "kipu_event", "kipu": view, "student_id": student_id}
+        )
+        return {"kipu": view, "ok": True, "outcome": outcome, "student_id": student_id}
+
+    @app.post("/api/kipu/reset")
+    def kipu_reset(payload: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
+        body = payload or {}
+        student_id = _student(str(body.get("student_id", "demo")))
+        view = kipu_view(state.reset(student_id))
+        archive.append({"kind": "kipu_reset", "kipu": view, "student_id": student_id})
+        return {"kipu": view, "ok": True, "student_id": student_id}
+
+    @app.get("/api/kipu/advisory")
+    def kipu_advisory(student_id: str = Query("demo")) -> dict[str, Any]:
+        student_id = _student(student_id)
+        reducer = state.reducer(student_id)
+        history = state.history_for(student_id)
+        advisory = advisory_for(
+            manifest,
+            reducer,
+            reserve_history=[entry["reserves"] for entry in history[:-1]],
+            heat_history=[entry["heat"] for entry in history[:-1]],
+        )
+        return {"advisory": advisory.to_canonical_dict(), "student_id": student_id}
+
+    @app.post("/api/game/event")
+    def game_event(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        student_id = _student(str(payload.get("student_id", "demo")))
+        raw_event = payload.get("event")
+        if not isinstance(raw_event, Mapping):
+            raise HTTPException(status_code=400, detail="payload.event must be an object")
+        telemetry = normalize_telemetry(raw_event)
+        telemetry["kind"] = str(raw_event.get("kind", ""))
+        try:
+            kipu_evt = kipu_event_for(telemetry)
+        except CharterViolation as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        outcome = None
+        if kipu_evt is None:
+            view = kipu_view(state.reducer(student_id))
+        else:
+            outcome, view = _apply(student_id, kipu_evt)
+        record_game_event(archive, student_id=student_id, event=dict(raw_event), kipu=view)
+        return {
+            "kipu": view,
+            "kipu_applied": kipu_evt is not None,
+            "ok": True,
+            "outcome": outcome,
+            "student_id": student_id,
+        }
+
+    @app.post("/api/game/npc")
+    def game_npc(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        student_id = _student(str(payload.get("student_id", "demo")))
+        reducer = state.reducer(student_id)
+        try:
+            decision = handle_npc_turn(
+                payload,
+                manifest=manifest,
+                transport=state.transport,
+                kipu_state=reducer,
+            )
+        except CharterViolation as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        decision_dict = decision.to_canonical_dict()
+        record_director_turn(
+            archive, student_id=student_id, request=payload, decision=decision_dict
+        )
+        return {"ok": True, "student_id": student_id, **decision_dict}
+
+    return app
+
+
+app = create_app()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m edu_commons.server_mount`` — loopback uvicorn only."""
+    import argparse
+
+    import uvicorn
+
+    parser = argparse.ArgumentParser(
+        description="Run the edu-commons harness API (loopback only)."
+    )
+    parser.add_argument("--host", default=os.environ.get("EDU_SERVER_HOST", DEFAULT_HOST))
+    parser.add_argument(
+        "--port", type=int, default=int(os.environ.get("EDU_SERVER_PORT", DEFAULT_PORT))
+    )
+    args = parser.parse_args(argv)
+    if args.host not in LOOPBACK_HOSTS:
+        raise CharterViolation(
+            "airgap_enforced: refusing to bind %r (loopback only)" % (args.host,)
+        )
+    uvicorn.run(app, host=args.host, port=int(args.port), log_level="info")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+__all__ = ["ServerState", "TooManyStudents", "app", "create_app", "kipu_view", "main"]

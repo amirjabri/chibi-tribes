@@ -418,17 +418,30 @@ class LlmWorker:
         return "local-coach"
 
     # -- transport -------------------------------------------------------
-    def _payload(self, messages: Sequence[Mapping[str, str]]) -> dict[str, Any]:
+    def _payload(
+        self, messages: Sequence[Mapping[str, str]], max_tokens: int = MAX_REPLY_TOKENS
+    ) -> dict[str, Any]:
         return {
             "model": self._model_hint(),
             "messages": [dict(message) for message in messages],
             "temperature": float(self.manifest.hardware_tiers.temperature),
-            "max_tokens": MAX_REPLY_TOKENS,
+            "max_tokens": int(max_tokens),
             "stream": False,
         }
 
-    def _complete(self, messages: Sequence[Mapping[str, str]]) -> tuple[str, str]:
-        payload = self._payload(messages)
+    def complete(
+        self, messages: Sequence[Mapping[str, str]], *, max_tokens: int = MAX_REPLY_TOKENS
+    ) -> tuple[str, str]:
+        """One raw bounded completion: ``(content, model_id)``.
+
+        Used by callers that are not a PRIMM turn (the game director).
+        """
+        return self._complete(messages, max_tokens=max_tokens)
+
+    def _complete(
+        self, messages: Sequence[Mapping[str, str]], max_tokens: int = MAX_REPLY_TOKENS
+    ) -> tuple[str, str]:
+        payload = self._payload(messages, max_tokens)
         try:
             response = self.transport(self.endpoint_url, payload, self.timeout_s)
         except LlmWorkerError:

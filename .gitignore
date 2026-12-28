@@ -15,3 +15,6 @@ venv/
 
 # Generated demo dashboard (rebuild with demo/smart_grid/visualise.py)
 demo/smart_grid/out/
+
+# Generated UPBGE demo assets (rebuild with upbge_studio/run_pelican_demo.sh --build-only)
+apps/edu-commons/upbge_studio/assets/

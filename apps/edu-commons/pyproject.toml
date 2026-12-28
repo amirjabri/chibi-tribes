@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "edu-commons"
 version = "0.1.0"
-description = "Tier 3 student commons: charter manifest, hardware probe, sandboxed verifiers and the Kipu graph reducer"
+description = "Tier 3 student commons: charter manifest, hardware probe, sandboxed verifiers, the Kipu graph reducer and the game director gateway"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 # Tier 3 only. ``core/`` (Tier 0-2) never imports these: tools/ast_lint.py
@@ -24,9 +24,16 @@ dev = ["pytest>=7.0"]
 # dependency — `import edu_commons` must stay free of marimo, sympy and z3 — and
 # the floor closes CVE-2026-39987.
 ui = ["marimo>=0.23.0"]
+# Tier 3B server only: server_mount.py is the single module allowed a
+# third-party import (FastAPI + uvicorn) and only to serve the loopback API.
+server = ["fastapi>=0.110", "uvicorn>=0.29"]
 
 [tool.setuptools]
 package-dir = { "" = "src" }
+# `edu_sdk` is a top-level module next to the package on purpose: a game script
+# inside UPBGE's bundled Python does `from edu_sdk import GameBridge` and needs
+# nothing else.
+py-modules = ["edu_sdk"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

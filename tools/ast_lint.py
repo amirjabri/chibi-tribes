@@ -49,7 +49,7 @@ BANNED_IN_CORE = frozenset(
 
 #: Top-level names that are first-party inside a tier, not third-party.
 CORE_FIRST_PARTY = frozenset({"core"})
-TIER3_FIRST_PARTY = frozenset({"core", "edu_commons"})
+TIER3_FIRST_PARTY = frozenset({"core", "edu_commons", "edu_sdk"})
 
 CORE_DIR = "core"
 
@@ -63,9 +63,17 @@ STDLIB_ONLY_MODULES = (
     "apps/edu-commons/src/edu_commons/cognitive_planner.py",
     "apps/edu-commons/src/edu_commons/llm_worker.py",
     "apps/edu-commons/src/edu_commons/shadow_mode.py",
+    "apps/edu-commons/src/edu_commons/sim_archive.py",
+    "apps/edu-commons/src/edu_commons/jepa_advisory.py",
+    "apps/edu-commons/src/edu_commons/game_gateway.py",
+    "apps/edu-commons/src/edu_commons/studio_launcher.py",
+    "apps/edu-commons/src/edu_sdk.py",
     "apps/edu-commons/src/edu_commons/verifiers/__init__.py",
     "apps/edu-commons/src/edu_commons/verifiers/contracts.py",
     "apps/edu-commons/src/edu_commons/verifiers/python_ast_gate.py",
+    # UPBGE studio: the sprite generator is pure stdlib. pelican_component.py is
+    # deliberately *not* listed — it imports UPBGE's builtin ``bge``/``blf``.
+    "apps/edu-commons/upbge_studio/pelican_sprite_gen.py",
 )
 
 

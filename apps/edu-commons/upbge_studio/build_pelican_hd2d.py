@@ -377,6 +377,7 @@ def _embed_component_metadata(rider) -> None:
     rider["edu_component"] = "pelican_component.PelicanTelemetryComponent"
     rider["edu_component_args"] = json.dumps(
         {
+            "lite_graphics": False,
             "mock_mode": False,
             "server_url": "http://127.0.0.1:8000",
             "student_id": "demo",

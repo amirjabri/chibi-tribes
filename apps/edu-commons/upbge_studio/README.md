@@ -71,6 +71,15 @@ The game → harness bridge times out after `2.5 s` (`edu_sdk.DEFAULT_TIMEOUT_S`
 If `:8080` is backed by a slower model or a dev bridge, raise it with the
 `timeout_s` component arg or `EDU_GAME_TIMEOUT_S=6`.
 
+**Software GL performance:** llvmpipe renders EEVEE on the CPU, so single-digit
+FPS is expected on a 2-core laptop. When `run_pelican_demo.sh` selects llvmpipe
+it automatically enables lite graphics: the window opens at `800x450`
+(`--window-geometry 0 0 800 450`) and `pelican_component.py` turns camera DoF
+and EEVEE shadows off at play start (`[pelican] lite graphics: DoF off,
+shadows off`). The saved `.blend` still has the full f/1.8 bokeh for GPU hosts;
+`EDU_LITE_GRAPHICS=0` disables lite mode and `UPBGE_WINDOW_GEOMETRY="0 0 1024 576"`
+overrides the window geometry.
+
 ## Files
 
 | File | What it does |

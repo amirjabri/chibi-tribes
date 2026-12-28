@@ -7,7 +7,10 @@
 # Integrated Intel GPUs (HD 4000 = OpenGL 4.2) cannot run UPBGE's OpenGL 4.3+
 # backend directly; the script detects that via glxinfo and exports
 # LIBGL_ALWAYS_SOFTWARE=1 (Mesa llvmpipe). UPBGE_SOFTWARE_GL=1 forces it,
-# UPBGE_SOFTWARE_GL=0 disables the check.
+# UPBGE_SOFTWARE_GL=0 disables the check. Software GL also enables lite graphics:
+# --window-geometry 0 0 800 450 plus DoF/EEVEE shadows off at play start
+# (EDU_LITE_GRAPHICS=0 disables lite mode; UPBGE_WINDOW_GEOMETRY="sx sy w h"
+# overrides the window geometry).
 #
 # Needs Terminal 2 running:  PYTHONPATH=apps/edu-commons/src:. python -m edu_commons.server_mount
 set -euo pipefail
@@ -59,10 +62,24 @@ if [[ "$software_gl" != "0" ]]; then
   fi
 fi
 if [[ "${LIBGL_ALWAYS_SOFTWARE:-}" == "1" ]]; then
+  export EDU_LITE_GRAPHICS="${EDU_LITE_GRAPHICS:-1}"
   echo "run_pelican_demo: hardware OpenGL ${gl_version:-<4.3/unavailable} — using Mesa llvmpipe (LIBGL_ALWAYS_SOFTWARE=1); UPBGE needs 4.3+"
+fi
+
+# Lite graphics turns DoF + EEVEE shadows off at play start (pelican_component.py
+# reads EDU_LITE_GRAPHICS) and shrinks the window, cutting llvmpipe pixel work.
+window_args=()
+if [[ -n "${UPBGE_WINDOW_GEOMETRY:-}" ]]; then
+  read -r -a geometry <<< "${UPBGE_WINDOW_GEOMETRY}"
+  window_args=(--window-geometry "${geometry[@]}")
+elif [[ "${EDU_LITE_GRAPHICS:-0}" == "1" ]]; then
+  window_args=(--window-geometry 0 0 800 450)
 fi
 
 echo "run_pelican_demo: harness at $EDU_SERVER_URL"
 echo "run_pelican_demo: opening $BLEND in UPBGE — press P in the 3D viewport to play"
 echo "                  D pedal · A brake · SPACE hop · F glide · E ask the director"
-exec "$UPBGE_BIN" "$BLEND" --python "$ATTACH_SCRIPT"
+if [[ "${EDU_LITE_GRAPHICS:-0}" == "1" ]]; then
+  echo "run_pelican_demo: lite graphics on (${window_args[*]:-default window}) — DoF/shadows off; EDU_LITE_GRAPHICS=0 restores full bokeh"
+fi
+exec "$UPBGE_BIN" "${window_args[@]}" "$BLEND" --python "$ATTACH_SCRIPT"

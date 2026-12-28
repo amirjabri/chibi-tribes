@@ -320,6 +320,51 @@ class PelicanSimTests(unittest.TestCase):
             for runtime in runtimes:
                 runtime.dispose()
 
+    def test_pelican_runtime_lite_graphics_disables_dof_and_shadows(self):
+        import types
+
+        def fake_owner():
+            dof = types.SimpleNamespace(use_dof=True)
+            eevee = types.SimpleNamespace(use_shadows=True)
+            camera = types.SimpleNamespace(data=types.SimpleNamespace(dof=dof))
+            scene = types.SimpleNamespace(post_draw=[], camera=camera, eevee=eevee)
+            return types.SimpleNamespace(scene=scene), dof, eevee
+
+        # lite_graphics setting: DoF + shadows off at play start
+        owner, dof, eevee = fake_owner()
+        runtime = PelicanRuntime(owner, {"mock_mode": True, "lite_graphics": True})
+        self.addCleanup(runtime.dispose)
+        runtime.start()
+        self.assertTrue(runtime.lite_graphics)
+        self.assertFalse(dof.use_dof)
+        self.assertFalse(eevee.use_shadows)
+
+        # default: the full bokeh look stays for hardware GL
+        owner_default, dof_default, eevee_default = fake_owner()
+        default_runtime = PelicanRuntime(owner_default, {"mock_mode": True})
+        self.addCleanup(default_runtime.dispose)
+        default_runtime.start()
+        self.assertFalse(default_runtime.lite_graphics)
+        self.assertTrue(dof_default.use_dof)
+        self.assertTrue(eevee_default.use_shadows)
+
+        # EDU_LITE_GRAPHICS=1 switches it on without a component arg
+        previous = os.environ.get("EDU_LITE_GRAPHICS")
+        os.environ["EDU_LITE_GRAPHICS"] = "1"
+        try:
+            owner_env, dof_env, eevee_env = fake_owner()
+            env_runtime = PelicanRuntime(owner_env, {"mock_mode": True})
+            self.addCleanup(env_runtime.dispose)
+            env_runtime.start()
+            self.assertTrue(env_runtime.lite_graphics)
+            self.assertFalse(dof_env.use_dof)
+            self.assertFalse(eevee_env.use_shadows)
+        finally:
+            if previous is None:
+                os.environ.pop("EDU_LITE_GRAPHICS", None)
+            else:
+                os.environ["EDU_LITE_GRAPHICS"] = previous
+
 
 class PelicanRoundtripTests(unittest.TestCase):
     def test_pelican_telemetry_live_roundtrip_via_server_mount(self):

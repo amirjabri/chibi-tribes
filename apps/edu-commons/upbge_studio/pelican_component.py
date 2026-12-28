@@ -420,6 +420,16 @@ class PelicanRuntime:
             or os.environ.get("EDU_GAME_TIMEOUT_S")
             or DEFAULT_TIMEOUT_S
         )
+        # Software GL (Mesa llvmpipe on an Intel HD 4000) is fast enough for the
+        # game loop only if the heaviest EEVEE passes are off; run_pelican_demo.sh
+        # sets EDU_LITE_GRAPHICS=1 whenever it exports LIBGL_ALWAYS_SOFTWARE=1.
+        self.lite_graphics = any(
+            str(value).strip().lower() in ("1", "true", "yes", "on")
+            for value in (
+                settings.get("lite_graphics"),
+                os.environ.get("EDU_LITE_GRAPHICS", ""),
+            )
+        )
         server_url = str(
             settings.get("server_url")
             or os.environ.get("EDU_SERVER_URL")
@@ -452,6 +462,38 @@ class PelicanRuntime:
                 self.hud_registered = True
             except Exception:
                 self.hud_registered = False
+        self._apply_lite_graphics()
+
+    def _apply_lite_graphics(self) -> None:
+        """Disable camera DoF + EEVEE shadows for a software-GL playtest.
+
+        The saved ``.blend`` keeps the full f/1.8 bokeh look; this runs at play
+        start only when lite graphics is on (llvmpipe / EDU_LITE_GRAPHICS=1).
+        """
+        if not self.lite_graphics or self.scene is None:
+            return
+        notes: list[str] = []
+        camera = getattr(self.scene, "camera", None)
+        if camera is None:
+            camera = self._find("HD2DCamera")
+        for holder in (camera, getattr(camera, "data", None)):
+            dof = getattr(holder, "dof", None)
+            if dof is not None and hasattr(dof, "use_dof"):
+                try:
+                    dof.use_dof = False
+                    notes.append("DoF off")
+                except Exception:
+                    pass
+                break
+        eevee = getattr(self.scene, "eevee", None)
+        if eevee is not None and hasattr(eevee, "use_shadows"):
+            try:
+                eevee.use_shadows = False
+                notes.append("shadows off")
+            except Exception:
+                pass
+        if notes:
+            print("[pelican] lite graphics: %s" % ", ".join(notes))
 
     def update(self) -> None:
         inputs = self.read_inputs()
@@ -642,6 +684,7 @@ class PelicanTelemetryComponent(_COMPONENT_BASE):
             ("server_url", "http://127.0.0.1:8000"),
             ("telemetry_interval_s", 2.0),
             ("timeout_s", DEFAULT_TIMEOUT_S),
+            ("lite_graphics", False),
             ("mock_mode", False),
         ]
     )

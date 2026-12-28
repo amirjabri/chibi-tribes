@@ -15,6 +15,12 @@ is explicitly set to the empty string so a Vulkan-enabled build does not try to
 open a device and die with an out-of-memory error on a machine that has no
 VRAM to give. ``CUDA_VISIBLE_DEVICES`` is cleared for the same reason.
 
+An Intel integrated GPU reports less free VRAM than the manifest's 5500 MiB
+floor, so the probe selects ``cpu_fallback``: ``-ngl 0``, ``-c 4096``, no flash
+attention, no ``--device``, and the empty device-visibility overrides above.
+:mod:`edu_commons.llama_launcher` is the ``python -m`` entry point that prints
+or runs the plan this module selects.
+
 Stdlib only: ``dataclasses``, ``re``, ``subprocess``, ``urllib``.
 """
 

@@ -2,9 +2,9 @@
 
 Importing this package pulls **no third-party wheels**: the manifest schema,
 the hardware probe, the Kipu reducer, the profile store, the planner, the LLM
-worker, the game gateway, the archive, the advisory and the studio launcher are
-all pure stdlib on top of ``core.harness``. Only two things are optional and
-imported by the caller on purpose:
+worker, the game gateway, the archive, the advisory, the llama launcher and the
+studio launcher are all pure stdlib on top of ``core.harness``. Only two things
+are optional and imported by the caller on purpose:
 
 * :mod:`edu_commons.verifiers` (``sympy`` / ``z3-solver``), and
 * :mod:`edu_commons.server_mount` (FastAPI/uvicorn, the loopback API).

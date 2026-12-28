@@ -182,6 +182,81 @@ class PrimmGrammarTests(unittest.TestCase):
         self.assertEqual(first.to_canonical_dict()["state"], "HINT_ESCALATE")
         self.assertIsInstance(first.to_canonical_dict()["reserves"], float)
 
+    def test_sprint1_step_offer_cannot_skip_predict_verify(self):
+        """Sprint 2 audit: STEP_OFFER -> STEP_OFFER may not advance milestones.
+
+        The self-loop is only a soft re-offer of the *open* milestone; opening a
+        new one before PREDICT -> VERIFY completes raises TransitionBlocked.
+        Also proves the SymPy grader reaps its child on a pre-ready failure.
+        """
+        session = PrimSession()
+        session.record_choice("route")
+        session.record_choice("budget")
+        session.request_plan()
+
+        self.assertIs(session.offer_step("slope-1"), PrimState.STEP_OFFER)
+        self.assertEqual(session.milestone_index, 1)
+        self.assertEqual(session.open_milestone, "slope-1")
+
+        # A same-state re-offer of the open milestone is allowed ...
+        self.assertIs(session.offer_step("slope-1"), PrimState.STEP_OFFER)
+        self.assertEqual(session.milestone_index, 1, "a soft re-offer must not advance")
+
+        # ... but it cannot be used to open the next one.
+        with self.assertRaises(TransitionBlocked):
+            session.offer_step("slope-2")
+        self.assertEqual(session.milestone_index, 1)
+        self.assertEqual(session.open_milestone, "slope-1")
+
+        # Recording PREDICT alone does not open the gate either.
+        session.record_prediction("rises by 2")
+        with self.assertRaises(TransitionBlocked):
+            session.offer_step("slope-2")
+        session.enter_verify()
+        with self.assertRaises(TransitionBlocked):
+            session.offer_step("slope-2")  # still inside VERIFY
+
+        # Only a passed VERIFY clears the open milestone.
+        session.submit_verification(True)
+        self.assertIsNone(session.open_milestone)
+        self.assertIs(session.offer_step("slope-2"), PrimState.STEP_OFFER)
+        self.assertEqual(session.milestone_index, 2)
+
+        # A failed verify keeps the milestone open, keeps the hint rung, and
+        # only the same milestone may be re-offered.
+        session.record_prediction("falls by 1")
+        session.enter_verify()
+        self.assertIs(session.submit_verification(False, "off by one"), PrimState.HINT_ESCALATE)
+        with self.assertRaises(TransitionBlocked):
+            session.offer_step("slope-3")
+        self.assertIs(session.offer_step("slope-2"), PrimState.STEP_OFFER)
+        self.assertEqual(session.milestone_index, 2)
+        self.assertEqual(session.hint_rung, 1)
+        self.assertEqual(session.open_milestone, "slope-2")
+
+        # -- sympy_grader: no child survives a pre-ready failure -------------
+        import multiprocessing
+        from unittest import mock
+
+        from edu_commons.verifiers import sympy_grader
+
+        self.assertEqual(multiprocessing.active_children(), [])
+        with mock.patch.object(sympy_grader, "STARTUP_TIMEOUT_S", 0.0001):
+            starved = sympy_grader.grade_symbolic("x + 1", "x + 1", concept_tag="cleanup")
+        self.assertFalse(starved.passed)
+        self.assertEqual(starved.violation_code, "TIMEOUT")
+        self.assertIn("never became ready", starved.counterexample_or_error or "")
+        self.assertEqual(
+            multiprocessing.active_children(),
+            [],
+            "a pre-ready child was left running or unreaped",
+        )
+
+        # A normal grade also leaves nothing behind.
+        graded = sympy_grader.grade_symbolic("x + 1", "1 + x", concept_tag="cleanup")
+        self.assertTrue(graded.passed, graded)
+        self.assertEqual(multiprocessing.active_children(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

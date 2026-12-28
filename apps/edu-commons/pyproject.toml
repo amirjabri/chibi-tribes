@@ -20,6 +20,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
+# Tier 3B UI only: the Marimo coach notebooks in hub_marimo/. Never a required
+# dependency — `import edu_commons` must stay free of marimo, sympy and z3 — and
+# the floor closes CVE-2026-39987.
+ui = ["marimo>=0.23.0"]
 
 [tool.setuptools]
 package-dir = { "" = "src" }

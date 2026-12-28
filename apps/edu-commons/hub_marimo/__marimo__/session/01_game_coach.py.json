@@ -1,0 +1,282 @@
+{
+  "version": "1",
+  "metadata": {
+    "marimo_version": "0.26.1",
+    "script_metadata_hash": null
+  },
+  "cells": [
+    {
+      "id": "Hbol",
+      "code_hash": "538ae2b2564af8548ba8a0eb227d1793",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h1 id=\"01-game-coach-a-primm-lab\">01 \u00b7 Game Coach \u2014 a PRIMM lab</h1>\n<span class=\"paragraph\">One student, one turn at a time:\n<strong>INTERVIEW \u2192 PLAN \u2192 STEP_OFFER \u2192 PREDICT \u2192 VERIFY</strong> \u2192\n(<code>HINT_ESCALATE</code> | <code>TRICKSTER_FLIP</code> | <code>STEP_OFFER</code> | <code>FALLOW_LOCK</code> | <code>DREAM_CONSOLIDATE</code>).</span>\n<ul>\n<li><strong>KIPU HUD</strong> shows <code>reserves</code>, <code>heat</code> and the PRIMM posture. A hot or drained\n  graph opens the <strong>grace valve</strong>: the line budget shrinks and the coach offers a\n  creative 4-bar MML / sprite cooldown instead of the next hard milestone.</li>\n<li><strong>VERIFY stays locked</strong> until a non-empty prediction is recorded.</li>\n<li>Student code is checked by <code>python_ast_gate</code> only. This notebook <strong>never</strong> calls\n  <code>pyxel.run()</code> or <code>Ursina().run()</code> \u2014 games launch in a subprocess in Sprint 3.</li>\n<li>The coach is the bounded local worker: loopback only, at most 15 code lines,\n  one retry, then a deterministic clip, and a clean offline fallback when\n  <code>llama-server</code> is not running.</li>\n</ul></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "MJUe",
+      "code_hash": "f613f082cbd618f6c3bb3c558cec33e8",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/plain": ""
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "vblA",
+      "code_hash": "403aa2a467e45ab92cf45a36f1dfc87a",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/plain": ""
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "bkHC",
+      "code_hash": "59754a6379c42077a0a124ddef301baf",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/plain": ""
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "lEQa",
+      "code_hash": "0e91be174185a5c4e75ca72ebd4ac06c",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>Charter</strong> \u2014 priors merged \u2014 fallow enter <code>0.30</code>, release <code>0.72</code></span></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "PKri",
+      "code_hash": "7aade9ecd408e96842e9e84300eeb468",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/plain": ""
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "Xref",
+      "code_hash": "4b1f30dca628534729c0fe09099a955a",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>KIPU HUD</strong> \u2014 reserves <code>0.50</code> \u00b7 heat <code>0.50</code> \u00b7 posture <code>NOMINAL</code></span></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "SFPL",
+      "code_hash": "165348661ff21a26c5f8445e45fbb105",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/plain": ""
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "BYtC",
+      "code_hash": "85cfed0b31d3c80c43a761775a502670",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>PRIMM</strong> \u2014 state <code>INTERVIEW</code> \u00b7 milestone <code>0</code> \u00b7 choices <code>0</code> \u00b7 hint rung <code>0</code></span></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "RGSE",
+      "code_hash": "d5a763f9e0e4ba5fb5fb17aef3b9b025",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='RGSE-0' random-id='ca7cf480-d5cd-2edf-09eb-17f66e62270b'><marimo-text data-initial-value='&quot;&quot;' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eDesign choice 1 (e.g. &#x27;move first, clamp after&#x27;)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-placeholder='&quot;&quot;' data-kind='&quot;text&quot;' data-full-width='true' data-disabled='false' data-debounce='true'></marimo-text></marimo-ui-element><marimo-ui-element object-id='RGSE-1' random-id='d1c24dae-2850-fd28-c1ea-4ec450d851ed'><marimo-text data-initial-value='&quot;&quot;' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eDesign choice 2 (e.g. &#x27;one small step per turn&#x27;)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-placeholder='&quot;&quot;' data-kind='&quot;text&quot;' data-full-width='true' data-disabled='false' data-debounce='true'></marimo-text></marimo-ui-element><marimo-ui-element object-id='RGSE-2' random-id='b6c14354-52d3-b6e5-bafe-103f07aa1d4e'><marimo-button data-initial-value='0' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eRecord both choices (INTERVIEW)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-kind='&quot;neutral&quot;' data-disabled='false' data-full-width='false'></marimo-button></marimo-ui-element></div>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "Kclp",
+      "code_hash": "a8411e8ef1890097237e4338dd63fe82",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/html": "<marimo-ui-element object-id='Kclp-0' random-id='3193cc01-a08e-0fdd-61ae-871a8055c7c1'><marimo-button data-initial-value='0' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003ePLAN (unlocks after 2 recorded choices)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-kind='&quot;neutral&quot;' data-disabled='false' data-full-width='false'></marimo-button></marimo-ui-element>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "emfo",
+      "code_hash": "0cc48fc26b8c591f387a065c4b0f2b62",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>Coach directive (4 lines, exactly)</strong></span>\n<div class=\"language-scdoc codehilite\"><pre><span></span><code>TARGET: causal_prediction | mastery=0.50 | seed=none\nSTRATEGY: bridge=bridge_spatial_first | scaffold=scaffold_blanks\nBUDGET: max_code_lines=12 | grace_valve=false\nCHECK: PREDICT: if the sprite's dx doubles, where does it land after one frame?\n</code></pre></div></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "Hstk",
+      "code_hash": "9b3b9ad68cceac88d6ee60b0b82b8af3",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/html": "<marimo-ui-element object-id='Hstk-0' random-id='3d7a0733-ad42-71a7-6271-a7c7a0bb59c5'><marimo-button data-initial-value='0' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eOffer this milestone (STEP_OFFER \u00b7 causal_prediction)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-kind='&quot;neutral&quot;' data-disabled='false' data-full-width='false'></marimo-button></marimo-ui-element>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "nWHF",
+      "code_hash": "2f5cea8cfc228bfc51800e27fb46acde",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='nWHF-0' random-id='5686e0e9-ba9a-a6cd-1435-59dd9952b680'><marimo-text-area data-initial-value='&quot;&quot;' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eYour prediction \u2014 required before VERIFY unlocks&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-placeholder='&quot;&quot;' data-disabled='false' data-debounce='true' data-full-width='true' data-rows='2'></marimo-text-area></marimo-ui-element><marimo-ui-element object-id='nWHF-1' random-id='32ea016c-71d3-cdd1-959d-f8ff435c8afe'><marimo-button data-initial-value='0' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eRecord prediction (PREDICT)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-kind='&quot;neutral&quot;' data-disabled='false' data-full-width='false'></marimo-button></marimo-ui-element></div>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "iLit",
+      "code_hash": "db4453615a6c3c85ea5be2ddcaa82761",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Prediction on record: <code>\u2014 none yet \u2014</code></span></span><marimo-ui-element object-id='iLit-0' random-id='ab8b5a60-39bd-f809-76dc-c740c90831e1'><marimo-button data-initial-value='0' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eVERIFY (locked until a non-empty prediction is recorded)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-kind='&quot;neutral&quot;' data-disabled='true' data-full-width='false'></marimo-button></marimo-ui-element></div>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "ZHCJ",
+      "code_hash": "1f5b7815a8866fd17690c4a1e62e6d81",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/plain": ""
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "ROlb",
+      "code_hash": "fd920df6fe2299ccf41976b999aa3415",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Submit code above to get a deterministic verdict.</span></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "qnkX",
+      "code_hash": "a2895827218f235f26093af8128ad3ea",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>COACH</strong> <code>offline-fallback</code> \u00b7 gate=<code>OFFLINE_FALLBACK</code> \u00b7 lines=<code>0</code> \u00b7 retries=<code>0</code></span>\n<span class=\"paragraph\">TARGET: causal_prediction | mastery=0.50 | seed=none\nSTRATEGY: bridge=bridge_spatial_first | scaffold=scaffold_blanks\nBUDGET: max_code_lines=12 | grace_valve=false\nCHECK: PREDICT: if the sprite's dx doubles, where does it land after one frame?</span>\n<span class=\"paragraph\">Coach offline: llama-server is not answering, so work the next micro-step yourself.\nVerifier: not run yet.\nWrite at most 12 lines, then answer: PREDICT: if the sprite's dx doubles, where does it land after one frame?</span></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "TqIu",
+      "code_hash": "0e0999235f66118d700cab1ff351fca2",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='TqIu-0' random-id='921f4a3c-5f4d-bcdb-b14d-ceee108b7a47'><marimo-button data-initial-value='0' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eTRICKSTER_FLIP \u2014 flip the step and re-predict&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-kind='&quot;neutral&quot;' data-disabled='true' data-full-width='false'></marimo-button></marimo-ui-element><span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">A trickster flip re-asks the same milestone with a twist; it never opens a new one.</span></span></div>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "Vxnm",
+      "code_hash": "6047122725baa333ee47204647432374",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/html": "<marimo-ui-element object-id='Vxnm-0' random-id='e3ec8c03-c0ed-e6f3-711e-5c760d69c8ea'><marimo-button data-initial-value='0' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eSend this check to KIPU (verified \u2192 reserves up \u00b7 tinker \u2192 heat up)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-kind='&quot;neutral&quot;' data-disabled='true' data-full-width='false'></marimo-button></marimo-ui-element>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "DnEU",
+      "code_hash": "84ddb3ccddf6c86fafa539da83d94d64",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><hr />\n<span class=\"paragraph\"><strong>Why the notebook never launches a game.</strong> <code>python_ast_gate</code> refuses\n<code>pyxel.run()</code> and <code>Ursina().run()</code> by dotted callee (<code>forbidden_calls</code>), so student\ncode is only ever <em>read</em>. Sprint 3 adds a headless subprocess launcher for Pyxel\n3.0.8, an ASGI mount (<code>server_mount.py</code>) and the Hearth SSE stream.</span>\n<span class=\"paragraph\"><strong>Saves.</strong> The profile is written atomically to\n<code>&lt;EDU_SAVES_DIR&gt;/&lt;student_id&gt;/student_cognitive_profile.json</code>; path traversal,\nsymlinks out of the save zone and tampered digests are all refused.</span></span>"
+          }
+        }
+      ],
+      "console": []
+    }
+  ]
+}

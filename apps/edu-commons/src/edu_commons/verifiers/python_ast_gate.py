@@ -98,6 +98,28 @@ def _literal_number(node: ast.AST) -> float | None:
     return None
 
 
+def dotted_callable(func: ast.AST) -> str:
+    """Best-effort dotted name of a callee: ``pyxel.run`` / ``Ursina.run``.
+
+    ``Ursina().run()`` and ``pyxel.run(...)`` both resolve to ``<name>.<attr>``
+    so a lab can forbid a launch method without forbidding the module.
+    """
+    parts: list[str] = []
+    node: ast.AST = func
+    while True:
+        if isinstance(node, ast.Call):
+            node = node.func
+            continue
+        if isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+            continue
+        if isinstance(node, ast.Name):
+            parts.append(node.id)
+        break
+    return ".".join(reversed(parts))
+
+
 def _iter_imports(tree: ast.AST) -> Iterator[tuple[str, int, int]]:
     """Yield ``(top_level_name, relative_level, lineno)`` for every import."""
     for node in ast.walk(tree):
@@ -112,7 +134,10 @@ def _iter_imports(tree: ast.AST) -> Iterator[tuple[str, int, int]]:
 
 
 def _first_construct_problem(
-    tree: ast.AST, allowed_imports: frozenset[str], exponent_cap: float
+    tree: ast.AST,
+    allowed_imports: frozenset[str],
+    exponent_cap: float,
+    forbidden_calls: frozenset[str] = frozenset(),
 ) -> tuple[str, str] | None:
     """Return ``(violation_code, message)`` for the first banned construct."""
     for name, level, lineno in _iter_imports(tree):
@@ -157,6 +182,14 @@ def _first_construct_problem(
                 )
         elif isinstance(node, ast.Call):
             func = node.func
+            if forbidden_calls:
+                callee = dotted_callable(func)
+                if callee in forbidden_calls:
+                    return (
+                        "FORBIDDEN_CALL",
+                        "line %d: %s() may not be called here (this lab only displays that code)"
+                        % (node.lineno, callee),
+                    )
             if (
                 isinstance(func, ast.Name)
                 and func.id == "pow"
@@ -183,12 +216,16 @@ def check_python_source(
     max_lines: int | None = None,
     previous_code: str | None = None,
     min_diff_ratio: float = 0.0,
+    forbidden_calls: frozenset[str] = frozenset(),
 ) -> VerifierVerdict:
     """Gate one student submission without executing a single instruction.
 
     ``max_lines`` is opt-in: pass the manifest's ``max_code_lines_per_turn``
     floor to enforce the per-turn code budget. ``min_diff_ratio`` is
     opt-in too: 0.0 means "do not require a change this turn".
+    ``forbidden_calls`` lists dotted callees a lab must not run in-process —
+    the Marimo coach passes ``{"pyxel.run", "Ursina.run"}`` because Sprint 3
+    launches games in a subprocess, never inside the notebook.
     """
     started = time.perf_counter()
     source = code or ""
@@ -224,7 +261,9 @@ def check_python_source(
             % (_code_line_count(source), max_lines),
         )
 
-    construct = _first_construct_problem(tree, allowed_imports, exponent_cap)
+    construct = _first_construct_problem(
+        tree, allowed_imports, exponent_cap, forbidden_calls
+    )
     if construct is not None:
         return verdict(False, construct[0], construct[1])
 

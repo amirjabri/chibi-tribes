@@ -481,37 +481,54 @@ def grade_symbolic(
     process = context.Process(target=_child_entry, args=(payload, result_queue), daemon=True)
     process.start()
 
-    became_ready, early = _await_ready(result_queue, process, STARTUP_TIMEOUT_S)
-    if became_ready:
-        process.join(timeout_s)
+    answer: dict[str, Any] | None = None
+    timeout_message: str | None = None
+    try:
+        became_ready, early = _await_ready(result_queue, process, STARTUP_TIMEOUT_S)
+        if became_ready:
+            process.join(timeout_s)
+            if process.is_alive():
+                timeout_message = "grading exceeded %.1fs and the child was killed" % timeout_s
+            else:
+                answer = _collect_answer(result_queue)
+        else:
+            process.join(0.2)
+            if process.is_alive():
+                timeout_message = (
+                    "grader child never became ready within %.1fs and was killed"
+                    % STARTUP_TIMEOUT_S
+                )
+            else:
+                answer = early
+    finally:
+        # No child may outlive this call. Every path — pre-ready crash, startup
+        # timeout, grading timeout, or an answer — reaps here, so a caller never
+        # inherits a zombie or a runaway grader.
         if process.is_alive():
             process.kill()
-            process.join(0.2)
+        process.join(0.5)
+        try:
             result_queue.close()
-            return _verdict(
-                False,
-                concept_tag,
-                "TIMEOUT",
-                "grading exceeded %.1fs and the child was killed" % timeout_s,
-                {},
-                code_diff_ratio,
-                started,
-            )
-        exitcode = process.exitcode
-        answer = _collect_answer(result_queue)
-        result_queue.close()
-    else:
-        process.join(0.2)
-        exitcode = process.exitcode
-        answer = early
-        result_queue.close()
+        except (OSError, ValueError):  # pragma: no cover - queue already closed
+            pass
+
+    if timeout_message is not None:
+        return _verdict(
+            False,
+            concept_tag,
+            "TIMEOUT",
+            timeout_message,
+            {},
+            code_diff_ratio,
+            started,
+        )
 
     if not isinstance(answer, dict):
         return _verdict(
             False,
             concept_tag,
             "CHILD_CRASHED",
-            "grader child exited with code %s before answering" % exitcode,
+            "grader child exited with code %s before answering" % process.exitcode,
             {},
             code_diff_ratio,
             started,

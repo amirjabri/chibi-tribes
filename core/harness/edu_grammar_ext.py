@@ -62,6 +62,11 @@ class TransitionBlocked(CharterViolation):
 ALLOWED_TRANSITIONS: dict[PrimState, frozenset[PrimState]] = {
     PrimState.INTERVIEW: frozenset({PrimState.PLAN}),
     PrimState.PLAN: frozenset({PrimState.STEP_OFFER, PrimState.FALLOW_LOCK}),
+    # `STEP_OFFER -> STEP_OFFER` is a *soft re-offer* of the milestone that is
+    # already open (`current_step`): it neither advances the milestone counter
+    # nor clears the prediction. Opening a *different* milestone while
+    # `PREDICT -> VERIFY` is outstanding raises TransitionBlocked, so no caller
+    # can skip the gate (see `offer_step`).
     PrimState.STEP_OFFER: frozenset(
         {
             PrimState.STEP_OFFER,
@@ -256,6 +261,22 @@ class PrimSession:
         if self.state is PrimState.FALLOW_LOCK:
             self.fallow_locked = True
 
+    # -- milestone bookkeeping -------------------------------------------
+    @property
+    def milestone_index(self) -> int:
+        """Distinct milestones offered so far (``steps_offered``).
+
+        A same-state re-offer of the open milestone does not move this number;
+        only a fresh ``offer_step`` after the previous ``PREDICT -> VERIFY``
+        completed does.
+        """
+        return self.steps_offered
+
+    @property
+    def open_milestone(self) -> str | None:
+        """The step id still awaiting ``PREDICT -> VERIFY``, if any."""
+        return self.current_step
+
     # -- fallow queries --------------------------------------------------
     @property
     def fallow_should_enter(self) -> bool:
@@ -373,7 +394,15 @@ class PrimSession:
 
     # -- STEP_OFFER ------------------------------------------------------
     def offer_step(self, step_id: str) -> PrimState:
-        """Offer the next practice step, unless ``FALLOW_LOCK`` preempts it."""
+        """Offer the next milestone, or soften the one already open.
+
+        ``STEP_OFFER -> STEP_OFFER`` is a *soft re-offer*: legal only for the
+        milestone that is already open (``current_step``), and it never
+        advances :attr:`milestone_index` (``steps_offered``) or clears the
+        prediction. Offering a different step while ``PREDICT -> VERIFY`` is
+        still outstanding raises :class:`TransitionBlocked`, so a caller cannot
+        skip the gate by offering steps in a loop.
+        """
         if self.state not in (
             PrimState.PLAN,
             PrimState.STEP_OFFER,
@@ -387,6 +416,15 @@ class PrimSession:
             raise TransitionBlocked("a step offer needs a non-empty step id")
         if self.fallow_should_enter:
             self._latch_fallow()
+            return self.state
+        if self.current_step is not None:
+            if step_id != self.current_step:
+                raise TransitionBlocked(
+                    "milestone %r is still open: PREDICT -> VERIFY must complete before "
+                    "%r can be offered" % (self.current_step, step_id)
+                )
+            self._transition(PrimState.STEP_OFFER)
+            self.turns += 1
             return self.state
         self._transition(PrimState.STEP_OFFER)
         self.current_step = step_id

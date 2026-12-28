@@ -311,7 +311,11 @@ class PelicanSimTests(unittest.TestCase):
             self.assertAlmostEqual(tuned.bridge.timeout_s, 6.0)
             os.environ["EDU_GAME_TIMEOUT_S"] = "5.0"
             self.assertAlmostEqual(build({}).bridge.timeout_s, 5.0)
-            self.assertAlmostEqual(tuned.bridge.timeout_s, 6.0)  # arg beats env
+            # env wins over the arg (UPBGE always passes the 2.5 default in args)
+            self.assertAlmostEqual(build({"timeout_s": 6.0}).bridge.timeout_s, 5.0)
+            self.assertAlmostEqual(
+                build({"timeout_s": DEFAULT_TIMEOUT_S}).bridge.timeout_s, 5.0
+            )
         finally:
             if previous is None:
                 os.environ.pop("EDU_GAME_TIMEOUT_S", None)
@@ -364,6 +368,70 @@ class PelicanSimTests(unittest.TestCase):
                 os.environ.pop("EDU_LITE_GRAPHICS", None)
             else:
                 os.environ["EDU_LITE_GRAPHICS"] = previous
+
+    def test_pelican_runtime_kx_object_lists_and_rider_camera_motion(self):
+        import types
+
+        class ObjectList:
+            """Mimics UPBGE's EXP_ListValue without a .get method."""
+
+            def __init__(self, items):
+                self._items = list(items)
+
+            def __iter__(self):
+                return iter(self._items)
+
+            def __getitem__(self, key):
+                if isinstance(key, int):
+                    return self._items[key]
+                for item in self._items:
+                    if item.name == key:
+                        return item
+                raise KeyError(key)
+
+        rider = types.SimpleNamespace(
+            name="PelicanRider",
+            worldPosition=types.SimpleNamespace(x=0.0, y=0.0, z=0.0),
+        )
+        camera = types.SimpleNamespace(
+            name="HD2DCamera",
+            worldPosition=types.SimpleNamespace(x=1.5, y=-10.0, z=4.2),
+        )
+        scene = types.SimpleNamespace(objects=ObjectList([rider, camera]))
+        runtime = PelicanRuntime(types.SimpleNamespace(scene=scene), {"mock_mode": True})
+        self.addCleanup(runtime.dispose)
+        runtime.sim.distance_m = 12.5
+        runtime.sim.hop_height = 0.75
+        runtime.apply_visuals()
+        self.assertAlmostEqual(rider.worldPosition.x, 12.5)
+        self.assertAlmostEqual(rider.worldPosition.z, 0.75)
+        self.assertAlmostEqual(camera.worldPosition.x, 14.0)
+
+    def test_component_subclasses_kx_python_component_when_bge_is_present(self):
+        # In the UPBGE player ``import bge`` succeeds (with no ``__component__``
+        # attribute); the class must subclass bge.types.KX_PythonComponent or
+        # the engine rejects it as "not a KX_PythonComponent subclass".
+        code = (
+            "import sys, types\n"
+            "for p in (%r, %r, %r):\n"
+            "    sys.path.insert(0, p)\n"
+            "fake = types.ModuleType('bge')\n"
+            "base = type('KX_PythonComponent', (object,), {})\n"
+            "fake.types = types.SimpleNamespace(KX_PythonComponent=base)\n"
+            "sys.modules['bge'] = fake\n"
+            "import pelican_component\n"
+            "assert not hasattr(fake, '__component__')\n"
+            "assert issubclass(pelican_component.PelicanTelemetryComponent, base)\n"
+            "print('SUBCLASS_OK')\n"
+        ) % (str(ROOT), str(SRC), str(STUDIO))
+        completed = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr[-1000:])
+        self.assertIn("SUBCLASS_OK", completed.stdout)
 
 
 class PelicanRoundtripTests(unittest.TestCase):
@@ -476,6 +544,7 @@ class PelicanBuildTests(unittest.TestCase):
             "pelican_component.py",
             "build_pelican_hd2d.py",
             "attach_pelican_component.py",
+            "render_pelican_clip.py",
         )
         sources = {}
         for name in scripts:
@@ -492,6 +561,11 @@ class PelicanBuildTests(unittest.TestCase):
         self.assertIn('"Closest"', builder)
         self.assertNotIn("scene.node_tree", builder)
         self.assertNotIn("import bgl", sources["pelican_component.py"])
+        # Blender 5.0 exposes FFMPEG only when media_type is VIDEO; this is the
+        # exact API trap that broke the first clip render.
+        renderer = sources["render_pelican_clip.py"]
+        self.assertIn('media_type = "VIDEO"', renderer)
+        self.assertIn('file_format = "FFMPEG"', renderer)
 
         # 3. it never calls the operators that segfault in UPBGE 0.50.1 --background
         forbidden = {

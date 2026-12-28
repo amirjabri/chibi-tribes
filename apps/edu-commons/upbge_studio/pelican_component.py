@@ -414,10 +414,11 @@ class PelicanRuntime:
         interval = float(settings.get("telemetry_interval_s", 2.0) or 2.0)
         mock_mode = bool(settings.get("mock_mode", False))
         # The default 2.5s is fine for a local 4B model; a cloud dev bridge needs
-        # more headroom, so it is configurable per component or via the env.
+        # more headroom. The env var wins because UPBGE always passes the UI arg
+        # default (2.5) in ``args``.
         timeout_s = float(
-            settings.get("timeout_s")
-            or os.environ.get("EDU_GAME_TIMEOUT_S")
+            os.environ.get("EDU_GAME_TIMEOUT_S")
+            or settings.get("timeout_s")
             or DEFAULT_TIMEOUT_S
         )
         # Software GL (Mesa llvmpipe on an Intel HD 4000) is fast enough for the
@@ -462,6 +463,15 @@ class PelicanRuntime:
                 self.hud_registered = True
             except Exception:
                 self.hud_registered = False
+            try:
+                camera = self._find("HD2DCamera")
+                if (
+                    camera is not None
+                    and getattr(scene, "active_camera", None) is not camera
+                ):
+                    scene.active_camera = camera
+            except Exception:
+                pass
         self._apply_lite_graphics()
 
     def _apply_lite_graphics(self) -> None:
@@ -469,29 +479,47 @@ class PelicanRuntime:
 
         The saved ``.blend`` keeps the full f/1.8 bokeh look; this runs at play
         start only when lite graphics is on (llvmpipe / EDU_LITE_GRAPHICS=1).
+        In the player ``self.scene`` is a KX_Scene (no camera/eevee attributes);
+        the bpy scene holds the render settings and camera data.
         """
-        if not self.lite_graphics or self.scene is None:
+        if not self.lite_graphics:
             return
+        scenes: list[Any] = []
+        if self.scene is not None:
+            scenes.append(self.scene)
+        try:
+            import bpy
+
+            bpy_scene = bpy.context.scene
+            if bpy_scene is not None and bpy_scene is not self.scene:
+                scenes.append(bpy_scene)
+        except Exception:
+            pass
         notes: list[str] = []
-        camera = getattr(self.scene, "camera", None)
-        if camera is None:
-            camera = self._find("HD2DCamera")
-        for holder in (camera, getattr(camera, "data", None)):
-            dof = getattr(holder, "dof", None)
-            if dof is not None and hasattr(dof, "use_dof"):
+        for scene in scenes:
+            camera = getattr(scene, "camera", None) or getattr(
+                scene, "active_camera", None
+            )
+            if camera is None and scene is self.scene:
+                camera = self._find("HD2DCamera")
+            for holder in (camera, getattr(camera, "data", None)):
+                dof = getattr(holder, "dof", None)
+                if dof is not None and hasattr(dof, "use_dof"):
+                    try:
+                        dof.use_dof = False
+                        if "DoF off" not in notes:
+                            notes.append("DoF off")
+                    except Exception:
+                        pass
+                    break
+            eevee = getattr(scene, "eevee", None)
+            if eevee is not None and hasattr(eevee, "use_shadows"):
                 try:
-                    dof.use_dof = False
-                    notes.append("DoF off")
+                    eevee.use_shadows = False
+                    if "shadows off" not in notes:
+                        notes.append("shadows off")
                 except Exception:
                     pass
-                break
-        eevee = getattr(self.scene, "eevee", None)
-        if eevee is not None and hasattr(eevee, "use_shadows"):
-            try:
-                eevee.use_shadows = False
-                notes.append("shadows off")
-            except Exception:
-                pass
         if notes:
             print("[pelican] lite graphics: %s" % ", ".join(notes))
 
@@ -544,14 +572,36 @@ class PelicanRuntime:
         scene = self.scene
         if scene is None:
             return None
-        try:
-            return scene.objects.get(name)
-        except Exception:
+        objects = getattr(scene, "objects", None)
+        if objects is None:
             return None
+        try:
+            found = objects.get(name)
+            if found is not None:
+                return found
+        except Exception:
+            pass
+        try:
+            return objects[name]
+        except Exception:
+            pass
+        try:
+            for obj in objects:
+                if getattr(obj, "name", None) == name:
+                    return obj
+        except Exception:
+            pass
+        return None
 
     def apply_visuals(self) -> None:
         rider = self._find("PelicanRider")
         camera = self._find("HD2DCamera")
+        if rider is not None:
+            try:
+                rider.worldPosition.x = float(self.sim.distance_m)
+                rider.worldPosition.z = float(self.sim.hop_height)
+            except Exception:
+                pass
         if camera is not None and rider is not None:
             try:
                 camera.worldPosition.x = rider.worldPosition.x + self.CAMERA_OFFSET_X
@@ -561,22 +611,54 @@ class PelicanRuntime:
         self.apply_lighting()
 
     def apply_uv_frame(self, rider: Any = None) -> None:
-        """Shift the sprite's UV window to ``pedal_phase / 4`` of the sheet."""
+        """Shift the sprite's UV window to ``pedal_phase / 4`` of the sheet.
+
+        In the player the rider is a KX_GameObject: it has no ``material_slots``
+        and its ``meshes[0].materials`` are KX_BlenderMaterial proxies without a
+        node tree. The real bpy material (``PelicanSprite``) carries
+        ``PelicanUV``, so ``bpy`` is the primary path there.
+        """
         rider = rider if rider is not None else self._find("PelicanRider")
-        if rider is None:
-            return
+        trees: list[Any] = []
         try:
-            for slot in rider.material_slots:
-                material = slot.material
-                if material is None or material.node_tree is None:
-                    continue
-                for node in material.node_tree.nodes:
-                    if node.name == "PelicanUV":
-                        location = node.inputs["Location"].default_value
-                        location[0] = 0.25 * float(self.sim.pedal_phase)
-                        return
+            for slot in getattr(rider, "material_slots", []) or []:
+                tree = getattr(getattr(slot, "material", None), "node_tree", None)
+                if tree is not None:
+                    trees.append(tree)
         except Exception:
             pass
+        if not trees:
+            try:
+                import bpy
+
+                names = ["PelicanSprite"]
+                try:
+                    for mesh in rider.meshes:
+                        for material in mesh.materials:
+                            name = str(getattr(material, "name", ""))
+                            if name.startswith("MA"):
+                                name = name[2:]
+                            if name and name not in names:
+                                names.append(name)
+                except Exception:
+                    pass
+                for name in names:
+                    tree = getattr(bpy.data.materials.get(name), "node_tree", None)
+                    if tree is not None:
+                        trees.append(tree)
+                        break
+            except Exception:
+                pass
+        for tree in trees:
+            try:
+                for node in tree.nodes:
+                    if node.name == "PelicanUV":
+                        node.inputs["Location"].default_value[0] = 0.25 * float(
+                            self.sim.pedal_phase
+                        )
+                        return
+            except Exception:
+                continue
 
     def apply_lighting(self) -> None:
         """Golden coast -> warm amber under heat -> twilight blue in fallow."""
@@ -594,16 +676,30 @@ class PelicanRuntime:
             )
             energy = round(4.0 + 1.2 * warmth, 4)
         sun = self._find("KipuSun")
-        if sun is not None and getattr(sun, "data", None) is not None:
+        lantern = self._find("PelicanLantern")
+        sun_data = getattr(sun, "data", None) if sun is not None else None
+        lantern_data = getattr(lantern, "data", None) if lantern is not None else None
+        if sun_data is None or lantern_data is None:
             try:
-                sun.data.color = colour
-                sun.data.energy = energy
+                import bpy
+
+                if sun_data is None:
+                    sun_data = getattr(bpy.data.objects.get("KipuSun"), "data", None)
+                if lantern_data is None:
+                    lantern_data = getattr(
+                        bpy.data.objects.get("PelicanLantern"), "data", None
+                    )
             except Exception:
                 pass
-        lantern = self._find("PelicanLantern")
-        if lantern is not None and getattr(lantern, "data", None) is not None:
+        if sun_data is not None:
             try:
-                lantern.data.color = (0.70, 0.82, 1.0) if gliding else (1.0, 0.80, 0.55)
+                sun_data.color = colour
+                sun_data.energy = energy
+            except Exception:
+                pass
+        if lantern_data is not None:
+            try:
+                lantern_data.color = (0.70, 0.82, 1.0) if gliding else (1.0, 0.80, 0.55)
             except Exception:
                 pass
 
@@ -620,10 +716,13 @@ class PelicanRuntime:
             % (sim.reserves, sim.heat, "   [FALLOW LOCK]" if sim.fallow_locked else ""),
         ]
         if sim.last_action:
-            lines.append(
-                "DIRECTOR %s%s"
-                % (sim.last_action, " | " + sim.last_line if sim.last_line else "")
+            director = "%s%s" % (
+                sim.last_action,
+                " | " + sim.last_line if sim.last_line else "",
             )
+            if len(director) > 68:  # keep the blf line inside a small lite window
+                director = director[:67].rstrip() + "…"
+            lines.append("DIRECTOR %s" % director)
         else:
             lines.append("DIRECTOR (waiting for a turn)")
         return lines
@@ -648,13 +747,13 @@ class PelicanRuntime:
 
 _RUNTIME: PelicanRuntime | None = None
 
-if bge is not None and not hasattr(bge, "__component__"):
-    # UPBGE editor inspection: the module is imported only to list components, so
-    # nothing here may touch a scene. Define the classes and stop.
-    _COMPONENT_BASE: Any = object
-elif bge is not None and hasattr(bge.types, "KX_PythonComponent"):
-    _COMPONENT_BASE = bge.types.KX_PythonComponent
-else:  # CPython (tests, builder) — bge is None
+# Inside the UPBGE player ``import bge`` succeeds and a Python Component must
+# subclass ``bge.types.KX_PythonComponent`` or the engine rejects it with
+# "is not a KX_PythonComponent subclass". The editor, --background and CPython
+# cannot import ``bge`` at all, so ``object`` is the fallback there.
+if bge is not None and hasattr(getattr(bge, "types", None), "KX_PythonComponent"):
+    _COMPONENT_BASE: Any = bge.types.KX_PythonComponent
+else:
     _COMPONENT_BASE = object
 
 
@@ -690,7 +789,11 @@ class PelicanTelemetryComponent(_COMPONENT_BASE):
     )
 
     def start(self, args: Any = None) -> None:
-        self._runtime = ensure_runtime(self.object, dict(args or {}))
+        try:
+            settings = dict(args or {})
+        except Exception:
+            settings = {}
+        self._runtime = ensure_runtime(self.object, settings)
 
     def update(self) -> None:
         runtime = getattr(self, "_runtime", None) or _RUNTIME

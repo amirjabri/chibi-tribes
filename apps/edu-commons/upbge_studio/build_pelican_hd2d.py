@@ -117,6 +117,15 @@ def _configure_scene(scene) -> None:
                     setattr(eevee, attribute, value)
                 except Exception:
                     pass
+    # Pressing P launches the game from the viewport perspective and UPBGE then
+    # renders a synthetic __default__cam__ unless the viewport is in camera view.
+    # This UPBGE flag makes game_pre switch to the game camera, so HD2DCamera is
+    # the active camera from frame 1 (bge_netlogic registers it on load).
+    if hasattr(scene, "jump_in_game_cam"):
+        try:
+            scene.jump_in_game_cam = True
+        except Exception:
+            pass
 
 
 def _configure_world(scene) -> None:

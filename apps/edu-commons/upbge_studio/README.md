@@ -52,7 +52,19 @@ instead: `-ngl 99 -fa on -c 8192 --device Vulkan0` (plus
 `RADV_PERFTEST=nogttspill` on AMD) with a 4B Q4_K_M model.
 
 Hover the 3D viewport and press **P**: `D`/`→` pedal, `A`/`←` brake, `SPACE`
-hop, `E` ask the Harbor Director now, `F` gentle glide.
+hop, `E` ask the Harbor Director now, `F` gentle glide. `P` starts with
+`HD2DCamera` active (`jump_in_game_cam`), the pelican rides along `distance_m`
+with the camera following, and the sprite's `PelicanUV` frame cycles with
+`pedal_phase`.
+
+Preview render (headless, no display needed):
+
+```bash
+LIBGL_ALWAYS_SOFTWARE=1 "$HOME/opt/upbge/blender" --background \
+  apps/edu-commons/upbge_studio/assets/pelican_hd2d.blend \
+  --python apps/edu-commons/upbge_studio/render_pelican_clip.py
+# -> apps/edu-commons/upbge_studio/assets/pelican_hd2d_preview.mp4
+```
 
 `run_pelican_demo.sh --build-only` just rebuilds `assets/pelican_hd2d.blend`.
 Without the harness (or without llama-server) the game still runs: `edu_sdk`
@@ -89,6 +101,7 @@ overrides the window geometry.
 | `pelican_component.py` | `PelicanSimState` (pure Python, unit-tested) + the `bge`/`blf` adapter + `PelicanTelemetryComponent` |
 | `attach_pelican_component.py` | interactive one-click component register |
 | `run_pelican_demo.sh` | build-if-missing + launch with `PYTHONPATH`/`EDU_SERVER_URL` + llvmpipe GL fallback below OpenGL 4.3 |
+| `render_pelican_clip.py` | drives `PelicanSimState` over a 4 s ride and renders an MP4 preview headlessly (Blender's built-in FFmpeg, `media_type="VIDEO"`) |
 
 ## Why the attach step is interactive
 

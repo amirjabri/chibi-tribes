@@ -57,6 +57,13 @@ def main() -> int:
         return 1
     _ensure_module_path()
     _refresh_text()
+    # Make P start from HD2DCamera instead of a synthetic viewport camera.
+    scene = getattr(bpy.context, "scene", None)
+    if scene is not None and hasattr(scene, "jump_in_game_cam"):
+        try:
+            scene.jump_in_game_cam = True
+        except Exception:
+            pass
 
     existing = {component.name for component in getattr(rider.game, "components", [])}
     if COMPONENT_CLASS in existing:

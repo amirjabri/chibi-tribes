@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "edu-commons"
+version = "0.1.0"
+description = "Tier 3 student commons: charter manifest, hardware probe, sandboxed verifiers and the Kipu graph reducer"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+# Tier 3 only. ``core/`` (Tier 0-2) never imports these: tools/ast_lint.py
+# fails the build if it does. ``sympy`` and ``z3-solver`` are needed only by
+# edu_commons.verifiers.sympy_grader / z3_logic_grader; the manifest schema,
+# the hardware probe and the reducer stay pure stdlib so the distro image can
+# import them before any wheel is installed.
+dependencies = [
+    "sympy>=1.12",
+    "z3-solver>=4.12",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

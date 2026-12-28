@@ -1,0 +1,69 @@
+# edu-commons cartridge manifest — Sprint 1.
+#
+# Four blocks. The first is immutable, the second is hot-reloadable within hard
+# bounds, the third keeps the three storage zones separate so the app drops
+# into an immutable bootc/overlayroot image without code changes, and the
+# fourth is a standard OpenAI-compatible llama-server contract (no custom
+# fork lock-in).
+#
+# Parsed by edu_commons.manifest_schema with a pure-stdlib YAML subset parser
+# (mappings, scalars, block sequences, comments). No PyYAML, no Pydantic.
+
+# 1. Immutable. Any override that weakens these raises CharterViolation.
+viability_floors:
+  airgap_enforced: true
+  max_code_lines_per_turn: 15
+  max_slew_per_event: 0.15
+  deterministic_grading_required: true
+  preserve_error_traces: true
+  solo_demurrage_bypass: true
+
+# 2. Hot-reloadable within hard bounds. The fallow bands must stay ordered:
+#    enter_reserves < release_reserves and enter_heat > release_heat.
+tunable_charter:
+  fallow_enter_reserves: 0.30
+  fallow_enter_heat: 0.75
+  fallow_release_reserves: 0.72
+  fallow_release_heat: 0.35
+  max_hint_rung: 3
+  trickster_interval_steps: 2
+  demurrage_decay_factor: 0.85
+  kula_ring_min_hops: 3
+  exploration_epsilon: 0.15
+
+# 3. Three-zone storage separation. app_root is the read-only code tree; the
+#    other two are overridable with EDU_PACKS_DIR / EDU_SAVES_DIR.
+storage_paths:
+  packs_dir: "/var/lib/edu-packs"
+  saves_dir: "/mnt/student_saves"
+
+# 4. Hardware tiers over the standard llama-server HTTP contract.
+hardware_tiers:
+  api_base: "http://127.0.0.1:8080/v1"
+  force_nonempty_content: true
+  temperature: 0.25
+  tiers:
+    gpu_vulkan:
+      min_free_vram_mib: 5500
+      ctx_size: 8192
+      n_gpu_layers: 99
+      cache_type_k: "q8_0"
+      cache_type_v: "q8_0"
+      flash_attn: true
+      recommended_model: "4b-q4_k_m"
+    gpu_cuda:
+      min_free_vram_mib: 5500
+      ctx_size: 8192
+      n_gpu_layers: 99
+      cache_type_k: "q8_0"
+      cache_type_v: "q8_0"
+      flash_attn: true
+      recommended_model: "4b-q4_k_m"
+    cpu_fallback:
+      min_free_vram_mib: 0
+      ctx_size: 4096
+      n_gpu_layers: 0
+      cache_type_k: "q8_0"
+      cache_type_v: "q8_0"
+      flash_attn: false
+      recommended_model: "1.5b-3b-q4_k_m"

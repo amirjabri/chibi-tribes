@@ -29,5 +29,14 @@ jobs:
         env:
           URP_DISABLE_TORCH: ${{ matrix.backend == 'numpy' && '1' || '0' }}
         run: python -m unittest discover -s tests -v
+      - name: Tier boundary lint (core/ is pure stdlib)
+        run: python tools/ast_lint.py
+      - name: edu-commons Sprint 1 gate (Tier 3)
+        if: matrix.backend == 'numpy'
+        env:
+          PYTHONHASHSEED: "0"
+        run: |
+          pip install sympy z3-solver pytest
+          python -m pytest apps/edu-commons/tests -q
       - name: Deterministic ablation (no API key required)
         run: python -m experiments.ablate

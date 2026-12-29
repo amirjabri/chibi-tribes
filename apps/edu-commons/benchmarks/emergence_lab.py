@@ -46,8 +46,13 @@ from edu_commons.manifest_schema import (  # noqa: E402
     load_manifest,
 )
 from edu_commons.tribal_circle import (  # noqa: E402
+    ARENA_RADIUS,
     BROKER_ROTATION,
+    HANDOFF_RADIUS,
+    HEARING_RADIUS,
+    HEARTH_RADIUS,
     ORGANISM_ROSTER,
+    PLAYER_DEFAULT_POS,
     TOTAL_KULA,
     TribalCircle,
     consolidate_tribe,
@@ -66,6 +71,28 @@ ARCHETYPES = (
 COHORT_CYCLE = ("steady_flow", "hoarding_sprinter", "chaos_boundary")
 MODES = ("analytic", "sidecar", "compare")
 ACTIVE_KULA_ACTORS = ("player",) + tuple(ORGANISM_ROSTER)
+SPATIAL_INTENTS = (
+    "SWARMALATOR_ORBIT",
+    "SEEK_RESOURCE",
+    "SEEK_HEARTH",
+    "APPROACH_PEER",
+    "DORMANT_FALLOW",
+)
+SPATIAL_CHAOS_WAYPOINTS = (
+    (0.0, 7.5),
+    (0.0, 0.0),
+    (7.5, 0.0),
+    (0.0, -7.5),
+    (-7.5, 0.0),
+    (0.0, 0.0),
+)
+SPATIAL_STEADY_ORBIT_RADIUS = 2.4
+SPATIAL_STEADY_STEP = 2.0
+SPATIAL_HOARD_PERIMETER_RADIUS = 8.0
+SPATIAL_HOARD_CENTER_RADIUS = 1.0
+SPATIAL_HOARD_STEP = 2.6
+SPATIAL_CHAOS_STEP = 2.4
+SPATIAL_NODE_IDS = ("node_N", "node_S", "node_E", "node_W")
 EDGE_OF_CHAOS_LOW = 0.45
 EDGE_OF_CHAOS_HIGH = 0.82
 HIVE_LOCK_R = 0.88
@@ -289,6 +316,12 @@ class SimulatedPlayer:
         self._overpedal_streak = 0.0
         self._distance_m = 0.0
         self._fish_collected = 0
+        self._player_x = float(PLAYER_DEFAULT_POS[0])
+        self._player_y = float(PLAYER_DEFAULT_POS[1])
+        self._spatial_chaos_next_tick: int | None = None
+        self._spatial_chaos_index = 0
+        self._spatial_chaos_gift_index = 0
+        self._spatial_chaos_target = SPATIAL_CHAOS_WAYPOINTS[0]
 
     def active_archetype(self, tick: int | None = None) -> str:
         tick = self._tick if tick is None else max(0, int(tick))
@@ -306,6 +339,10 @@ class SimulatedPlayer:
         self._chaos_gift_pending = False
         self._chaos_gift_to = None
         self._overpedal_streak = 0.0
+        self._spatial_chaos_next_tick = None
+        self._spatial_chaos_index = 0
+        self._spatial_chaos_gift_index = 0
+        self._spatial_chaos_target = SPATIAL_CHAOS_WAYPOINTS[0]
 
     def _receive_decree(self, decree: Mapping[str, Any]) -> tuple[str, str]:
         glyph = str(decree.get("glyph") or "").strip().upper()
@@ -444,11 +481,167 @@ class SimulatedPlayer:
             "wobble": wobble,
         }
 
+    def _spatial_organism_records(
+        self, last_spatial: Mapping[str, Any] | None
+    ) -> dict[str, dict[str, Any]]:
+        records: dict[str, dict[str, Any]] = {}
+        source = last_spatial if isinstance(last_spatial, Mapping) else {}
+        raw_organisms = source.get("organisms")
+        raw_organisms = (
+            raw_organisms if isinstance(raw_organisms, Mapping) else {}
+        )
+        for organism_id in ORGANISM_ROSTER:
+            raw = raw_organisms.get(organism_id)
+            if not isinstance(raw, Mapping):
+                raw = source.get(organism_id)
+            raw = raw if isinstance(raw, Mapping) else {}
+            pos = raw.get("pos")
+            if not isinstance(pos, (list, tuple)) or len(pos) != 2:
+                pos = [raw.get("x", 0.0), raw.get("y", 0.0)]
+            records[organism_id] = {
+                "fallow_locked": bool(raw.get("fallow_locked", False)),
+                "reserves": _clamp01(raw.get("reserves"), 0.5),
+                "x": _as_float(pos[0], 0.0),
+                "y": _as_float(pos[1], 0.0),
+            }
+        return records
+
+    def _step_player_toward(
+        self, target_x: float, target_y: float, max_step: float
+    ) -> tuple[float, float]:
+        dx = float(target_x) - self._player_x
+        dy = float(target_y) - self._player_y
+        distance = math.hypot(dx, dy)
+        if distance > 1e-9:
+            step = min(float(max_step), distance)
+            nx = self._player_x + (dx / distance) * step
+            ny = self._player_y + (dy / distance) * step
+        else:
+            nx, ny = self._player_x, self._player_y
+        radius = math.hypot(nx, ny)
+        if radius > ARENA_RADIUS:
+            scale = ARENA_RADIUS / radius
+            nx *= scale
+            ny *= scale
+        self._player_x = round(nx, 4)
+        self._player_y = round(ny, 4)
+        return self._player_x, self._player_y
+
+    def _spatial_step(
+        self,
+        *,
+        tick: int,
+        archetype: str,
+        balances: Mapping[str, float],
+        last_spatial: Mapping[str, Any] | None,
+    ) -> dict[str, Any]:
+        records = self._spatial_organism_records(last_spatial)
+        overrides: dict[str, Any] = {
+            "kula_gift_amount": 0.0,
+            "kula_gift_to": None,
+        }
+        if archetype == "steady_flow":
+            needy = [
+                organism_id
+                for organism_id in ORGANISM_ROSTER
+                if records[organism_id]["fallow_locked"]
+                or records[organism_id]["reserves"] < 0.50
+            ]
+            if needy:
+                target_id = min(
+                    needy,
+                    key=lambda organism_id: (
+                        math.hypot(
+                            records[organism_id]["x"] - self._player_x,
+                            records[organism_id]["y"] - self._player_y,
+                        ),
+                        organism_id,
+                    ),
+                )
+                target = records[target_id]
+                self._step_player_toward(
+                    target["x"], target["y"], SPATIAL_STEADY_STEP
+                )
+                distance = math.hypot(
+                    target["x"] - self._player_x,
+                    target["y"] - self._player_y,
+                )
+                if (
+                    distance <= HANDOFF_RADIUS
+                    and _as_float(balances.get("player"), 0.0) >= 1.5
+                ):
+                    overrides["kula_gift_to"] = target_id
+                    overrides["kula_gift_amount"] = 0.5
+            else:
+                angle = (-0.5 * math.pi) + 0.11 * tick
+                self._step_player_toward(
+                    SPATIAL_STEADY_ORBIT_RADIUS * math.cos(angle),
+                    SPATIAL_STEADY_ORBIT_RADIUS * math.sin(angle),
+                    SPATIAL_STEADY_STEP,
+                )
+        elif archetype == "hoarding_sprinter":
+            phase = tick % 25
+            if phase < 15:
+                angle = 0.35 * tick + 0.40
+                self._step_player_toward(
+                    SPATIAL_HOARD_PERIMETER_RADIUS * math.cos(angle),
+                    SPATIAL_HOARD_PERIMETER_RADIUS * math.sin(angle),
+                    SPATIAL_HOARD_STEP,
+                )
+            else:
+                angle = 0.85 * tick
+                self._step_player_toward(
+                    SPATIAL_HOARD_CENTER_RADIUS * math.cos(angle),
+                    SPATIAL_HOARD_CENTER_RADIUS * math.sin(angle),
+                    SPATIAL_HOARD_STEP,
+                )
+                overrides["cadence"] = 0.9
+        elif archetype == "chaos_boundary":
+            if (
+                self._spatial_chaos_next_tick is None
+                or tick >= self._spatial_chaos_next_tick
+            ):
+                self._spatial_chaos_target = SPATIAL_CHAOS_WAYPOINTS[
+                    self._spatial_chaos_index % len(SPATIAL_CHAOS_WAYPOINTS)
+                ]
+                self._spatial_chaos_index += 1
+                self._spatial_chaos_next_tick = tick + 6 + (
+                    (tick + self.seed) % 4
+                )
+                if ORGANISM_ROSTER:
+                    target_id = ORGANISM_ROSTER[
+                        self._spatial_chaos_gift_index % len(ORGANISM_ROSTER)
+                    ]
+                    self._spatial_chaos_gift_index += 1
+                    overrides["kula_gift_to"] = target_id
+                    overrides["kula_gift_amount"] = 1.2
+            self._step_player_toward(
+                self._spatial_chaos_target[0],
+                self._spatial_chaos_target[1],
+                SPATIAL_CHAOS_STEP,
+            )
+        else:
+            angle = (-0.5 * math.pi) + 0.11 * tick
+            self._step_player_toward(
+                SPATIAL_STEADY_ORBIT_RADIUS * math.cos(angle),
+                SPATIAL_STEADY_ORBIT_RADIUS * math.sin(angle),
+                SPATIAL_STEADY_STEP,
+            )
+        return {
+            "overrides": overrides,
+            "player_pos": [
+                round(self._player_x, 4),
+                round(self._player_y, 4),
+            ],
+        }
+
     def next(
         self,
         *,
         last_decree: Mapping[str, Any] | None = None,
         last_kula_balances: Mapping[str, float] | None = None,
+        last_spatial: Mapping[str, Any] | None = None,
+        spatial_mode: bool = False,
     ) -> dict[str, Any]:
         tick = self._tick
         self._tick += 1
@@ -476,6 +669,16 @@ class SimulatedPlayer:
         else:
             payload = self._chaos_boundary()
 
+        spatial_result: dict[str, Any] | None = None
+        if spatial_mode:
+            spatial_result = self._spatial_step(
+                tick=tick,
+                archetype=archetype,
+                balances=balances,
+                last_spatial=last_spatial,
+            )
+            payload.update(spatial_result["overrides"])
+
         speed = _clamp(_as_float(payload["speed"]), 0.0, 11.5)
         cadence = _clamp(_as_float(payload["cadence"]), 0.0, 3.0)
         wobble = _clamp01(payload["wobble"])
@@ -498,7 +701,7 @@ class SimulatedPlayer:
             "speed": round(speed, 4),
             "wobble": round(wobble, 4),
         }
-        return {
+        result = {
             "context": context,
             "kula_gift_amount": round(
                 _as_float(payload["kula_gift_amount"]), 4
@@ -506,6 +709,9 @@ class SimulatedPlayer:
             "kula_gift_to": payload["kula_gift_to"],
             "player_action": str(payload["player_action"]),
         }
+        if spatial_result is not None:
+            result["player_pos"] = spatial_result["player_pos"]
+        return result
 
 
 def _extract_json_after(text: str, marker: str) -> dict[str, Any]:
@@ -1257,6 +1463,534 @@ def _summarize_training(epochs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _spatial_tick_organisms(
+    snapshot: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    spatial = snapshot.get("spatial")
+    spatial = spatial if isinstance(spatial, Mapping) else {}
+    organisms = snapshot.get("organisms")
+    organisms = organisms if isinstance(organisms, Mapping) else {}
+    spatial_organisms = spatial.get("organisms")
+    spatial_organisms = (
+        spatial_organisms if isinstance(spatial_organisms, Mapping) else {}
+    )
+    result: dict[str, dict[str, Any]] = {}
+    for organism_id in ORGANISM_ROSTER:
+        org = organisms.get(organism_id)
+        org = org if isinstance(org, Mapping) else {}
+        sp = spatial_organisms.get(organism_id)
+        sp = sp if isinstance(sp, Mapping) else {}
+        pos = sp.get("pos")
+        if not isinstance(pos, (list, tuple)) or len(pos) != 2:
+            pos = [org.get("x", 0.0), org.get("y", 0.0)]
+        reserves = _as_float(org.get("reserves"), 0.0)
+        fallow = bool(
+            org.get("fallow_locked")
+            or str(org.get("posture") or "") == FALLOW_LOCK_POSTURE
+        )
+        reputation = sp.get("peer_reputation")
+        if not isinstance(reputation, Mapping):
+            reputation = org.get("peer_reputation")
+        result[organism_id] = {
+            "fallow_locked": fallow,
+            "heard_last_decree": bool(
+                sp.get("heard_last_decree", org.get("heard_last_decree", False))
+            ),
+            "in_hearth": bool(sp.get("in_hearth", org.get("in_hearth", False))),
+            "intent": str(
+                sp.get("intent") or org.get("intent") or "SWARMALATOR_ORBIT"
+            ).upper(),
+            "peer_reputation": (
+                {
+                    str(peer): _round4(value)
+                    for peer, value in sorted(reputation.items())
+                }
+                if isinstance(reputation, Mapping)
+                else {}
+            ),
+            "reserves": _clamp01(reserves),
+            "x": _as_float(pos[0], 0.0),
+            "y": _as_float(pos[1], 0.0),
+        }
+    return result
+
+
+def _spatial_snapshot_for_player(
+    snapshot: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    spatial = snapshot.get("spatial")
+    if not isinstance(spatial, Mapping):
+        return None
+    enriched = dict(spatial)
+    states = _spatial_tick_organisms(snapshot)
+    raw_organisms = spatial.get("organisms")
+    raw_organisms = (
+        raw_organisms if isinstance(raw_organisms, Mapping) else {}
+    )
+    merged: dict[str, dict[str, Any]] = {}
+    for organism_id in ORGANISM_ROSTER:
+        entry = raw_organisms.get(organism_id)
+        entry = dict(entry) if isinstance(entry, Mapping) else {}
+        state = states[organism_id]
+        entry["fallow_locked"] = state["fallow_locked"]
+        entry["reserves"] = state["reserves"]
+        entry["pos"] = [state["x"], state["y"]]
+        merged[organism_id] = entry
+    enriched["organisms"] = merged
+    return enriched
+
+
+def _reputation_matrix(circle: TribalCircle) -> dict[str, dict[str, float]]:
+    matrix: dict[str, dict[str, float]] = {}
+    for organism_id in ORGANISM_ROSTER:
+        organism = circle.organisms.get(organism_id)
+        if organism is None:
+            matrix[organism_id] = {}
+            continue
+        matrix[organism_id] = {
+            str(actor): _round4(value)
+            for actor, value in sorted(
+                organism.peer_reputation_snapshot().items()
+            )
+        }
+    return matrix
+
+
+def _reputation_stats(
+    matrix: Mapping[str, Mapping[str, Any]],
+) -> dict[str, float]:
+    spreads: list[float] = []
+    for organism_id in ORGANISM_ROSTER:
+        rep = matrix.get(organism_id) or {}
+        values = [_as_float(value) for value in rep.values()]
+        spreads.append((max(values) - min(values)) if values else 0.0)
+    pair_l1s: list[float] = []
+    for index in range(len(ORGANISM_ROSTER)):
+        for other in range(index + 1, len(ORGANISM_ROSTER)):
+            left = matrix.get(ORGANISM_ROSTER[index]) or {}
+            right = matrix.get(ORGANISM_ROSTER[other]) or {}
+            shared = sorted(set(left) & set(right))
+            if shared:
+                pair_l1s.append(
+                    _mean(
+                        [
+                            abs(
+                                _as_float(left.get(actor))
+                                - _as_float(right.get(actor))
+                            )
+                            for actor in shared
+                        ]
+                    )
+                )
+            else:
+                pair_l1s.append(0.0)
+    return {
+        "mean_org_reputation_spread": _round4(_mean(spreads)),
+        "pairwise_reputation_l1": _round4(_mean(pair_l1s)),
+    }
+
+
+def _epoch_reputation_entry(
+    epoch: int, matrix: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any]:
+    stats = _reputation_stats(matrix)
+    trust = {
+        organism_id: _round4((matrix.get(organism_id) or {}).get("player", 0.0))
+        for organism_id in ORGANISM_ROSTER
+    }
+    return {
+        "epoch": int(epoch),
+        "mean_org_reputation_spread": stats["mean_org_reputation_spread"],
+        "pairwise_reputation_l1": stats["pairwise_reputation_l1"],
+        "player_trust": dict(trust),
+        "trust_player": dict(trust),
+    }
+
+
+class _SpatialMetricsAccumulator:
+    """Collect per-tick spatial telemetry and summarize the five families."""
+
+    def __init__(self, initial_node_energies: Mapping[str, Any]) -> None:
+        normalised = {
+            str(node_id): _clamp01(value)
+            for node_id, value in sorted(dict(initial_node_energies).items())
+        }
+        if not normalised:
+            normalised = {node_id: 0.85 for node_id in SPATIAL_NODE_IDS}
+        self.initial_node_energies = normalised
+        self.initial_total_node_energy = sum(normalised.values())
+        self.prev_node_energies = dict(normalised)
+        self.node_totals: list[float] = []
+        self.node_depletion_ticks = 0
+        self.estimated_harvest_events = 0
+
+        self.fallow_state: dict[str, dict[str, Any]] = {
+            organism_id: {"active": False, "ticks": 0}
+            for organism_id in ORGANISM_ROSTER
+        }
+        self.fallow_episodes = 0
+        self.fallow_recoveries = 0
+        self.fallow_durations: list[int] = []
+        self.in_range_rescues = 0
+        self.hearth_recovery_ticks = 0
+
+        self.mean_pair_distances: list[float] = []
+        self.hearth_distances: list[float] = []
+        self.seat6_centroid_distances: list[float] = []
+        self.audit_flags: list[bool] = []
+        self.intent_counts: dict[str, int] = {
+            intent: 0 for intent in SPATIAL_INTENTS
+        }
+
+        self.hearing_coverage_values: list[float] = []
+        self.full_hearing_ticks = 0
+        self.blind_peer_events = 0
+        self.in_range_kula_handoffs = 0
+        self.out_of_range_kula_clamps = 0
+
+        self.prev_org_states: dict[str, dict[str, Any]] = {}
+        self.last_reputation_matrix: dict[str, dict[str, float]] = {}
+        self.tick_count = 0
+
+    def record(
+        self, tick_index: int, snapshot: Mapping[str, Any]
+    ) -> None:
+        del tick_index
+        if not isinstance(snapshot, Mapping):
+            return
+        self.tick_count += 1
+        spatial = snapshot.get("spatial")
+        spatial = spatial if isinstance(spatial, Mapping) else {}
+        org_states = _spatial_tick_organisms(snapshot)
+
+        # 1. Resource sustainability.
+        nodes_raw = spatial.get("nodes")
+        nodes_raw = nodes_raw if isinstance(nodes_raw, Mapping) else {}
+        node_energies: dict[str, float] = {}
+        for node_id in sorted(self.initial_node_energies):
+            raw_node = nodes_raw.get(node_id)
+            previous = self.prev_node_energies.get(
+                node_id, self.initial_node_energies.get(node_id, 0.0)
+            )
+            energy = (
+                _clamp01(raw_node.get("energy"))
+                if isinstance(raw_node, Mapping)
+                else previous
+            )
+            node_energies[node_id] = energy
+            if energy < 0.15:
+                self.node_depletion_ticks += 1
+            if energy < previous - 1e-6:
+                self.estimated_harvest_events += 1
+        total_energy = sum(node_energies.values())
+        self.node_totals.append(total_energy)
+        self.prev_node_energies = node_energies
+
+        # 2. Fallow rescue + Kula handoff accounting.
+        previous_states = self.prev_org_states
+
+        def _needy(organism_id: str, threshold: float) -> bool:
+            info = org_states.get(organism_id) or {}
+            previous = previous_states.get(organism_id) or {}
+            return bool(
+                info.get("fallow_locked")
+                or _as_float(info.get("reserves"), 1.0) < threshold
+                or previous.get("fallow_locked")
+                or _as_float(previous.get("reserves"), 1.0) < threshold
+            )
+
+        for organism_id in ORGANISM_ROSTER:
+            info = org_states.get(organism_id) or {}
+            state = self.fallow_state[organism_id]
+            fell = bool(info.get("fallow_locked"))
+            if fell:
+                if not state["active"]:
+                    state["active"] = True
+                    state["ticks"] = 0
+                    self.fallow_episodes += 1
+                state["ticks"] += 1
+            elif state["active"]:
+                state["active"] = False
+                self.fallow_recoveries += 1
+                self.fallow_durations.append(int(state["ticks"]))
+                state["ticks"] = 0
+            if info.get("in_hearth") and (
+                fell
+                or _as_float(info.get("reserves"), 1.0) < 0.50
+                or _as_float(
+                    (previous_states.get(organism_id) or {}).get("reserves"),
+                    1.0,
+                )
+                < 0.50
+            ):
+                self.hearth_recovery_ticks += 1
+
+        gift = snapshot.get("kula_gift")
+        if isinstance(gift, Mapping):
+            amount = max(0.0, _as_float(gift.get("amount"), 0.0))
+            if amount > 0.0:
+                self.in_range_kula_handoffs += 1
+                recipient = str(gift.get("to") or "")
+                if recipient in ORGANISM_ROSTER and _needy(recipient, 0.45):
+                    self.in_range_rescues += 1
+        transfer = snapshot.get("kula_transfer")
+        if isinstance(transfer, Mapping):
+            amount = max(0.0, _as_float(transfer.get("amount"), 0.0))
+            if amount > 0.0:
+                self.in_range_kula_handoffs += 1
+                recipient = str(transfer.get("to") or "")
+                if recipient in ORGANISM_ROSTER and _needy(recipient, 0.45):
+                    self.in_range_rescues += 1
+
+        # 3. Spatial clustering / Seat-6 dispersion / intent shares.
+        positions = [
+            (
+                float((org_states.get(organism_id) or {}).get("x", 0.0)),
+                float((org_states.get(organism_id) or {}).get("y", 0.0)),
+            )
+            for organism_id in ORGANISM_ROSTER
+        ]
+        count = max(1, len(positions))
+        centroid_x = sum(item[0] for item in positions) / count
+        centroid_y = sum(item[1] for item in positions) / count
+        pair_distances = [
+            math.hypot(
+                positions[index][0] - positions[other][0],
+                positions[index][1] - positions[other][1],
+            )
+            for index in range(len(positions))
+            for other in range(index + 1, len(positions))
+        ]
+        self.mean_pair_distances.append(_mean(pair_distances))
+        self.hearth_distances.append(
+            _mean([math.hypot(x, y) for x, y in positions])
+        )
+        seat6_index = (
+            ORGANISM_ROSTER.index("seat6_trickster")
+            if "seat6_trickster" in ORGANISM_ROSTER
+            else 0
+        )
+        seat6_pos = positions[seat6_index] if positions else (0.0, 0.0)
+        self.seat6_centroid_distances.append(
+            math.hypot(seat6_pos[0] - centroid_x, seat6_pos[1] - centroid_y)
+        )
+        self.audit_flags.append(bool(snapshot.get("seat6_audit_active")))
+        for organism_id in ORGANISM_ROSTER:
+            intent = str(
+                (org_states.get(organism_id) or {}).get("intent")
+                or "SWARMALATOR_ORBIT"
+            ).upper()
+            if intent not in self.intent_counts:
+                intent = "SWARMALATOR_ORBIT"
+            self.intent_counts[intent] += 1
+
+        # 4. Hearing coverage and distance-gated handoffs.
+        decree = snapshot.get("decree")
+        decree = decree if isinstance(decree, Mapping) else {}
+        heard_raw = decree.get("heard_by")
+        heard_set = {
+            str(organism_id)
+            for organism_id in (
+                heard_raw if isinstance(heard_raw, (list, tuple)) else []
+            )
+            if str(organism_id) in ORGANISM_ROSTER
+        }
+        issuer = str(
+            decree.get("issuer") or snapshot.get("active_broker") or ""
+        )
+        heard_set.discard(issuer)
+        coverage = _clamp(len(heard_set) / 2.0, 0.0, 1.0)
+        self.hearing_coverage_values.append(coverage)
+        if len(heard_set) >= 2:
+            self.full_hearing_ticks += 1
+        for organism_id in ORGANISM_ROSTER:
+            if organism_id == issuer:
+                continue
+            heard = organism_id in heard_set or bool(
+                (org_states.get(organism_id) or {}).get("heard_last_decree")
+            )
+            if not heard:
+                self.blind_peer_events += 1
+        if str(decree.get("cbf_reason") or "") == "kula_out_of_handoff_range":
+            self.out_of_range_kula_clamps += 1
+        if (
+            str(snapshot.get("player_gift_status") or "")
+            == "out_of_handoff_range"
+        ):
+            self.out_of_range_kula_clamps += 1
+
+        self.last_reputation_matrix = {
+            organism_id: dict(
+                (org_states.get(organism_id) or {}).get("peer_reputation") or {}
+            )
+            for organism_id in ORGANISM_ROSTER
+        }
+        self.prev_org_states = {
+            organism_id: {
+                "fallow_locked": bool(
+                    (org_states.get(organism_id) or {}).get("fallow_locked")
+                ),
+                "reserves": _as_float(
+                    (org_states.get(organism_id) or {}).get("reserves"), 0.0
+                ),
+            }
+            for organism_id in ORGANISM_ROSTER
+        }
+    def summarize(
+        self,
+        *,
+        circle: TribalCircle | None = None,
+        reputation_by_epoch: Sequence[Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        mean_total = _mean(self.node_totals)
+        min_total = min(self.node_totals) if self.node_totals else 0.0
+        final_total = (
+            self.node_totals[-1]
+            if self.node_totals
+            else self.initial_total_node_energy
+        )
+        ratio = final_total / max(1e-6, self.initial_total_node_energy)
+        resource_sustainability = {
+            "collapse_free": bool(min_total >= 0.40),
+            "estimated_harvest_events": int(self.estimated_harvest_events),
+            "final_total_node_energy": _round4(final_total),
+            "mean_total_node_energy": _round4(mean_total),
+            "min_total_node_energy": _round4(min_total),
+            "node_depletion_ticks": int(self.node_depletion_ticks),
+            "sustainability_ratio": _round4(ratio),
+        }
+
+        durations = list(self.fallow_durations)
+        for state in self.fallow_state.values():
+            if state.get("active"):
+                durations.append(int(state.get("ticks", 0)))
+        episodes = int(self.fallow_episodes)
+        fallow_rescue = {
+            "fallow_episodes": episodes,
+            "fallow_recoveries": int(self.fallow_recoveries),
+            "hearth_recovery_ticks": int(self.hearth_recovery_ticks),
+            "in_range_rescues": int(self.in_range_rescues),
+            "mean_fallow_duration": _round4(_mean(durations)),
+            "recovery_rate": _round4(
+                self.fallow_recoveries / max(1, episodes)
+            ),
+            "rescue_rate": _round4(self.in_range_rescues / max(1, episodes)),
+        }
+
+        non_audit_spreads = [
+            distance
+            for distance, audit in zip(
+                self.mean_pair_distances, self.audit_flags
+            )
+            if not audit
+        ]
+        audit_spreads = [
+            distance
+            for distance, audit in zip(
+                self.mean_pair_distances, self.audit_flags
+            )
+            if audit
+        ]
+        non_audit_sep = [
+            distance
+            for distance, audit in zip(
+                self.seat6_centroid_distances, self.audit_flags
+            )
+            if not audit
+        ]
+        audit_sep = [
+            distance
+            for distance, audit in zip(
+                self.seat6_centroid_distances, self.audit_flags
+            )
+            if audit
+        ]
+        post_audit_deltas = [
+            self.mean_pair_distances[index + 1]
+            - self.mean_pair_distances[index]
+            for index in range(len(self.mean_pair_distances) - 1)
+            if self.audit_flags[index]
+        ]
+        total_intents = sum(self.intent_counts.values())
+        intent_shares = {
+            intent: _round4(
+                self.intent_counts.get(intent, 0) / max(1, total_intents)
+            )
+            for intent in SPATIAL_INTENTS
+        }
+        spatial_dynamics = {
+            "intent_shares": intent_shares,
+            "max_pairwise_distance": _round4(
+                max(self.mean_pair_distances)
+                if self.mean_pair_distances
+                else 0.0
+            ),
+            "mean_hearth_distance": _round4(_mean(self.hearth_distances)),
+            "mean_pairwise_distance": _round4(
+                _mean(self.mean_pair_distances)
+            ),
+            "mean_post_audit_delta_spread": _round4(
+                _mean(post_audit_deltas)
+            ),
+            "mean_seat6_separation_audit": _round4(_mean(audit_sep)),
+            "mean_seat6_separation_non_audit": _round4(_mean(non_audit_sep)),
+            "mean_spread_audit": _round4(_mean(audit_spreads)),
+            "mean_spread_non_audit": _round4(_mean(non_audit_spreads)),
+            "min_pairwise_distance": _round4(
+                min(self.mean_pair_distances)
+                if self.mean_pair_distances
+                else 0.0
+            ),
+        }
+        tick_count = max(1, self.tick_count)
+        communication_gating = {
+            "blind_peer_events": int(self.blind_peer_events),
+            "full_hearing_rate": _round4(self.full_hearing_ticks / tick_count),
+            "in_range_kula_handoffs": int(self.in_range_kula_handoffs),
+            "mean_hearing_coverage": _round4(
+                _mean(self.hearing_coverage_values)
+            ),
+            "out_of_range_kula_clamps": int(self.out_of_range_kula_clamps),
+        }
+
+        matrix = (
+            _reputation_matrix(circle)
+            if circle is not None
+            else {
+                organism_id: dict(
+                    self.last_reputation_matrix.get(organism_id) or {}
+                )
+                for organism_id in ORGANISM_ROSTER
+            }
+        )
+        stats = _reputation_stats(matrix)
+        reputation_divergence = {
+            "final_reputation_matrix": {
+                organism_id: {
+                    str(actor): _round4(value)
+                    for actor, value in sorted(
+                        (matrix.get(organism_id) or {}).items()
+                    )
+                }
+                for organism_id in ORGANISM_ROSTER
+            },
+            "mean_org_reputation_spread": stats[
+                "mean_org_reputation_spread"
+            ],
+            "pairwise_reputation_l1": stats["pairwise_reputation_l1"],
+            "reputation_by_epoch": [
+                dict(entry) for entry in (reputation_by_epoch or [])
+            ],
+        }
+        return {
+            "communication_gating": communication_gating,
+            "fallow_rescue": fallow_rescue,
+            "reputation_divergence": reputation_divergence,
+            "resource_sustainability": resource_sustainability,
+            "spatial_dynamics": spatial_dynamics,
+        }
+
+
 def _run_single(
     *,
     mode: str,
@@ -1264,6 +1998,7 @@ def _run_single(
     dream_every: int,
     archetype: str,
     seed: int,
+    spatial_mode: bool = False,
 ) -> dict[str, Any]:
     if mode not in ("analytic", "sidecar"):
         raise ValueError("single mode must be 'analytic' or 'sidecar'")
@@ -1299,6 +2034,7 @@ def _run_single(
                     if sidecar_client is not None
                     else _DISABLED_SIDECAR
                 ),
+                spatial_mode=spatial_mode,
             )
             if mode == "analytic":
                 circle.sidecar_client = None
@@ -1348,6 +2084,18 @@ def _run_single(
                 for actor, value in circle.kula_ledger.balances.items()
             }
             last_decree: dict[str, Any] | None = None
+            spatial_acc = (
+                _SpatialMetricsAccumulator(
+                    {
+                        str(node_id): _as_float(getattr(node, "energy", 0.0))
+                        for node_id, node in circle.resource_nodes.items()
+                    }
+                )
+                if spatial_mode
+                else None
+            )
+            spatial_reputation_by_epoch: list[dict[str, Any]] = []
+            last_spatial: dict[str, Any] | None = None
             for tick_index in range(ticks):
                 if (
                     archetype == "rotating_cohort"
@@ -1363,16 +2111,26 @@ def _run_single(
                 action = player.next(
                     last_decree=last_decree,
                     last_kula_balances=last_balances,
+                    last_spatial=last_spatial,
+                    spatial_mode=spatial_mode,
                 )
-                snapshot = circle.step(
-                    context=action["context"],
-                    player_action=action["player_action"],
-                    llm_worker=worker,
-                    saves_dir=saves_dir,
-                    student_id=STUDENT_ID,
-                    kula_gift_to=action["kula_gift_to"],
-                    kula_gift_amount=action["kula_gift_amount"],
-                )
+                step_kwargs: dict[str, Any] = {
+                    "context": action["context"],
+                    "player_action": action["player_action"],
+                    "llm_worker": worker,
+                    "saves_dir": saves_dir,
+                    "student_id": STUDENT_ID,
+                    "kula_gift_to": action["kula_gift_to"],
+                    "kula_gift_amount": action["kula_gift_amount"],
+                }
+                if spatial_mode:
+                    step_kwargs["spatial_mode"] = True
+                    step_kwargs["player_pos"] = action.get("player_pos")
+                snapshot = circle.step(**step_kwargs)
+                if spatial_acc is not None:
+                    spatial_acc.record(tick_index, snapshot)
+                if spatial_mode:
+                    last_spatial = _spatial_snapshot_for_player(snapshot)
                 decree = snapshot.get("decree")
                 decree = decree if isinstance(decree, Mapping) else {}
                 last_decree = dict(decree) if decree else None
@@ -1527,6 +2285,12 @@ def _run_single(
                             "probe_count": probe["probe_count"],
                         }
                     )
+                    if spatial_acc is not None:
+                        spatial_reputation_by_epoch.append(
+                            _epoch_reputation_entry(
+                                epoch_number, _reputation_matrix(circle)
+                            )
+                        )
                     epochs.append(
                         {
                             "confirmed": confirmed,
@@ -1756,7 +2520,15 @@ def _run_single(
                 "surprise_by_epoch": surprise_by_epoch,
                 "surprise_delta": surprise_delta,
             }
-            return {
+            spatial_metrics = (
+                spatial_acc.summarize(
+                    circle=circle,
+                    reputation_by_epoch=spatial_reputation_by_epoch,
+                )
+                if spatial_acc is not None
+                else None
+            )
+            summary = {
                 "archetype": archetype,
                 "audit_rate": seat6_metrics["audit_rate"],
                 "audit_ticks": seat6_metrics["audit_ticks"],
@@ -1813,6 +2585,10 @@ def _run_single(
                     "total_kula_circulated"
                 ],
             }
+            if spatial_metrics is not None:
+                summary["spatial_metrics"] = spatial_metrics
+                summary["spatial_mode"] = True
+            return summary
     finally:
         if patched_archive:
             tribal_module.SimArchive = original_archive_class
@@ -1869,7 +2645,7 @@ def _compare_summaries(
             metrics[key] = {"analytic": left, "sidecar": right}
     analytic_prior = analytic.get("prior_divergence") or {}
     sidecar_prior = sidecar.get("prior_divergence") or {}
-    return {
+    result = {
         "jepa_training": {
             "analytic": analytic.get("jepa_training_summary") or {},
             "sidecar": sidecar.get("jepa_training_summary") or {},
@@ -1880,6 +2656,16 @@ def _compare_summaries(
             "sidecar": sidecar_prior.get("uniqueness_ratio", 0.0),
         },
     }
+    analytic_spatial = analytic.get("spatial_metrics")
+    sidecar_spatial = sidecar.get("spatial_metrics")
+    if isinstance(analytic_spatial, Mapping) and isinstance(
+        sidecar_spatial, Mapping
+    ):
+        result["spatial_metrics"] = {
+            "analytic": analytic_spatial,
+            "sidecar": sidecar_spatial,
+        }
+    return result
 
 
 def _write_report_files(report: Mapping[str, Any], directory: Path) -> None:
@@ -1901,6 +2687,7 @@ def run_emergence_experiment(
     mode: str = "analytic",
     seed: int = 42,
     out_dir: Path | str | None = None,
+    spatial_mode: bool = False,
 ) -> dict[str, Any]:
     """Run a closed-loop emergence experiment and optionally write reports."""
     if mode not in MODES:
@@ -1925,6 +2712,7 @@ def run_emergence_experiment(
             dream_every=dream_every,
             archetype=archetype,
             seed=seed,
+            spatial_mode=spatial_mode,
         )
         sidecar = _run_single(
             mode="sidecar",
@@ -1932,6 +2720,7 @@ def run_emergence_experiment(
             dream_every=dream_every,
             archetype=archetype,
             seed=seed,
+            spatial_mode=spatial_mode,
         )
         combined = {
             "analytic": analytic,
@@ -1944,6 +2733,12 @@ def run_emergence_experiment(
             "sidecar": sidecar,
             "ticks": int(ticks),
         }
+        if spatial_mode:
+            combined["spatial_mode"] = True
+            combined["spatial_metrics"] = {
+                "analytic": analytic.get("spatial_metrics") or {},
+                "sidecar": sidecar.get("spatial_metrics") or {},
+            }
         if output_dir is not None:
             _write_report_files(analytic, output_dir / "analytic")
             _write_report_files(sidecar, output_dir / "sidecar")
@@ -1955,6 +2750,7 @@ def run_emergence_experiment(
         dream_every=dream_every,
         archetype=archetype,
         seed=seed,
+        spatial_mode=spatial_mode,
     )
     if output_dir is not None:
         _write_report_files(summary, output_dir)
@@ -2205,6 +3001,282 @@ def _render_mode_sections(
     return lines
 
 
+def _flatten_spatial_block(
+    block: Mapping[str, Any],
+) -> dict[str, Any]:
+    flattened: dict[str, Any] = {}
+    for key in sorted(block):
+        value = block[key]
+        if key == "reputation_by_epoch":
+            continue
+        if isinstance(value, Mapping):
+            for sub_key in sorted(value):
+                sub_value = value[sub_key]
+                if isinstance(sub_value, Mapping):
+                    for actor in sorted(sub_value):
+                        flattened["%s.%s.%s" % (key, sub_key, actor)] = (
+                            sub_value[actor]
+                        )
+                else:
+                    flattened["%s.%s" % (key, sub_key)] = sub_value
+        elif isinstance(value, bool):
+            flattened[key] = value
+        elif isinstance(value, (int, float)):
+            flattened[key] = value
+        elif isinstance(value, (list, tuple)):
+            flattened[key] = len(value)
+        else:
+            flattened[key] = value
+    return flattened
+
+
+def _spatial_section_block(
+    title: str,
+    block_names: Sequence[str],
+    metrics: Mapping[str, Any],
+    level: str,
+    other_metrics: Mapping[str, Any] | None = None,
+) -> list[str]:
+    lines = [f"{level} {title}", ""]
+    if other_metrics is not None:
+        left: dict[str, Any] = {}
+        right: dict[str, Any] = {}
+        for block_name in block_names:
+            for key, value in _flatten_spatial_block(
+                metrics.get(block_name) or {}
+            ).items():
+                left["%s.%s" % (block_name, key)] = value
+            for key, value in _flatten_spatial_block(
+                other_metrics.get(block_name) or {}
+            ).items():
+                right["%s.%s" % (block_name, key)] = value
+        rows: list[tuple[str, str, str, str]] = []
+        for key in sorted(set(left) | set(right)):
+            left_value = left.get(key)
+            right_value = right.get(key)
+            delta = "—"
+            if (
+                isinstance(left_value, (int, float))
+                and not isinstance(left_value, bool)
+                and isinstance(right_value, (int, float))
+                and not isinstance(right_value, bool)
+            ):
+                delta = _fmt(_round4(float(right_value) - float(left_value)))
+            rows.append((key, _fmt(left_value), _fmt(right_value), delta))
+        lines.extend(
+            _md_table(["metric", "analytic", "sidecar", "delta"], rows)
+        )
+    else:
+        rows = []
+        for block_name in block_names:
+            for key, value in _flatten_spatial_block(
+                metrics.get(block_name) or {}
+            ).items():
+                rows.append(("%s.%s" % (block_name, key), _fmt(value)))
+        lines.extend(_md_table(["metric", "value"], rows))
+    lines.append("")
+    return lines
+
+
+def _spatial_epoch_table(
+    left_metrics: Mapping[str, Any],
+    right_metrics: Mapping[str, Any] | None = None,
+) -> list[str]:
+    left_entries = (
+        (left_metrics.get("reputation_divergence") or {}).get(
+            "reputation_by_epoch"
+        )
+        or []
+    )
+    left_entries = [entry for entry in left_entries if isinstance(entry, Mapping)]
+    if right_metrics is not None:
+        right_entries = (
+            (right_metrics.get("reputation_divergence") or {}).get(
+                "reputation_by_epoch"
+            )
+            or []
+        )
+        right_entries = [
+            entry for entry in right_entries if isinstance(entry, Mapping)
+        ]
+        left_by_epoch = {
+            int(entry.get("epoch", 0)): entry for entry in left_entries
+        }
+        right_by_epoch = {
+            int(entry.get("epoch", 0)): entry for entry in right_entries
+        }
+        rows: list[tuple[str, str, str, str, str]] = []
+        for epoch in sorted(set(left_by_epoch) | set(right_by_epoch)):
+            left_entry = left_by_epoch.get(epoch, {})
+            right_entry = right_by_epoch.get(epoch, {})
+            for key in (
+                "pairwise_reputation_l1",
+                "mean_org_reputation_spread",
+            ):
+                left_value = left_entry.get(key, 0.0)
+                right_value = right_entry.get(key, 0.0)
+                delta = "—"
+                if isinstance(left_value, (int, float)) and isinstance(
+                    right_value, (int, float)
+                ):
+                    delta = _fmt(
+                        _round4(float(right_value) - float(left_value))
+                    )
+                rows.append(
+                    (
+                        str(epoch),
+                        key,
+                        _fmt(left_value),
+                        _fmt(right_value),
+                        delta,
+                    )
+                )
+            left_trust = left_entry.get("trust_player") or {}
+            right_trust = right_entry.get("trust_player") or {}
+            for organism_id in ORGANISM_ROSTER:
+                key = "trust_player.%s" % organism_id
+                left_value = left_trust.get(organism_id, 0.0)
+                right_value = right_trust.get(organism_id, 0.0)
+                delta = "—"
+                if isinstance(left_value, (int, float)) and isinstance(
+                    right_value, (int, float)
+                ):
+                    delta = _fmt(
+                        _round4(float(right_value) - float(left_value))
+                    )
+                rows.append(
+                    (
+                        str(epoch),
+                        key,
+                        _fmt(left_value),
+                        _fmt(right_value),
+                        delta,
+                    )
+                )
+        if not rows:
+            rows.append(("—", "—", "—", "—", "—"))
+        return _md_table(
+            ["epoch", "metric", "analytic", "sidecar", "delta"], rows
+        )
+    headers = [
+        "epoch",
+        "pairwise_reputation_l1",
+        "mean_org_reputation_spread",
+        *["trust_player[%s]" % organism_id for organism_id in ORGANISM_ROSTER],
+    ]
+    rows = []
+    for entry in left_entries:
+        trust = entry.get("trust_player") or {}
+        rows.append(
+            [
+                entry.get("epoch"),
+                _fmt(entry.get("pairwise_reputation_l1", 0.0)),
+                _fmt(entry.get("mean_org_reputation_spread", 0.0)),
+                *[
+                    _fmt(trust.get(organism_id, 0.0))
+                    for organism_id in ORGANISM_ROSTER
+                ],
+            ]
+        )
+    if not rows:
+        rows.append(["—"] * len(headers))
+    return _md_table(headers, rows)
+
+
+def _render_spatial_sections(
+    metrics: Mapping[str, Any], level: str = "##"
+) -> list[str]:
+    lines: list[str] = []
+    lines.extend(
+        _spatial_section_block(
+            "Spatial Ecology & Fallow Rescue",
+            ("resource_sustainability", "fallow_rescue"),
+            metrics,
+            level,
+        )
+    )
+    lines.extend(
+        _spatial_section_block(
+            "Spatial Clustering vs. Seat-6 Dispersion",
+            ("spatial_dynamics",),
+            metrics,
+            level,
+        )
+    )
+    lines.extend(
+        _spatial_section_block(
+            "Hearing Coverage & Distance-Gated Kula",
+            ("communication_gating",),
+            metrics,
+            level,
+        )
+    )
+    lines.extend(
+        _spatial_section_block(
+            "Peer Reputation Matrix & Epoch Divergence",
+            ("reputation_divergence",),
+            metrics,
+            level,
+        )
+    )
+    lines.extend(_spatial_epoch_table(metrics))
+    lines.append("")
+    return lines
+
+
+def _render_spatial_comparison(
+    report: Mapping[str, Any], level: str = "##"
+) -> list[str]:
+    analytic = report.get("analytic")
+    analytic = analytic if isinstance(analytic, Mapping) else {}
+    sidecar = report.get("sidecar")
+    sidecar = sidecar if isinstance(sidecar, Mapping) else {}
+    left = analytic.get("spatial_metrics")
+    right = sidecar.get("spatial_metrics")
+    if not isinstance(left, Mapping) or not isinstance(right, Mapping):
+        return []
+    lines: list[str] = []
+    lines.extend(
+        _spatial_section_block(
+            "Spatial Ecology & Fallow Rescue",
+            ("resource_sustainability", "fallow_rescue"),
+            left,
+            level,
+            other_metrics=right,
+        )
+    )
+    lines.extend(
+        _spatial_section_block(
+            "Spatial Clustering vs. Seat-6 Dispersion",
+            ("spatial_dynamics",),
+            left,
+            level,
+            other_metrics=right,
+        )
+    )
+    lines.extend(
+        _spatial_section_block(
+            "Hearing Coverage & Distance-Gated Kula",
+            ("communication_gating",),
+            left,
+            level,
+            other_metrics=right,
+        )
+    )
+    lines.extend(
+        _spatial_section_block(
+            "Peer Reputation Matrix & Epoch Divergence",
+            ("reputation_divergence",),
+            left,
+            level,
+            other_metrics=right,
+        )
+    )
+    lines.extend(_spatial_epoch_table(left, right))
+    lines.append("")
+    return lines
+
+
 def render_markdown(report: Mapping[str, Any]) -> str:
     mode = str(report.get("mode") or "unknown")
     lines = [
@@ -2244,8 +3316,12 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             summary = summary if isinstance(summary, Mapping) else {}
             lines.extend(["## Mode: %s" % label, ""])
             lines.extend(_render_mode_sections(summary, "###"))
+        lines.extend(_render_spatial_comparison(report, "##"))
         return "\n".join(lines).rstrip("\n") + "\n"
     lines.extend(_render_mode_sections(report, "##"))
+    spatial_metrics = report.get("spatial_metrics")
+    if isinstance(spatial_metrics, Mapping):
+        lines.extend(_render_spatial_sections(spatial_metrics, "##"))
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
@@ -2263,6 +3339,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--mode", choices=MODES, default="analytic")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out-dir", default=None)
+    parser.add_argument(
+        "--spatial",
+        action="store_true",
+        help="run the full 2D embodied clearing with spatial metrics",
+    )
     args = parser.parse_args(argv)
     report = run_emergence_experiment(
         ticks=args.ticks,
@@ -2271,6 +3352,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         mode=args.mode,
         seed=args.seed,
         out_dir=args.out_dir,
+        spatial_mode=bool(args.spatial),
     )
     sys.stdout.write(render_markdown(report))
     return 0

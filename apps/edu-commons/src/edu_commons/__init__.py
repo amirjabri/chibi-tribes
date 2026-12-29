@@ -42,6 +42,15 @@ from .game_gateway import (
     offline_director_action,
     parse_director_reply,
 )
+from .glyph_bus import (
+    GLYPH_OPCODES,
+    GLYPH_SCOPES,
+    GLYPH_TO_LEGACY_ACTION,
+    LEGACY_ACTION_TO_GLYPH,
+    GlyphBus,
+    GlyphDecree,
+    verify_glyph_decree,
+)
 from .hardware_probe import (
     DetectedDevice,
     HardwareLaunchPlan,
@@ -102,6 +111,14 @@ from .studio_launcher import (
     launch,
     plan_launch,
     upbge_binary,
+)
+from .tribal_circle import (
+    DEFAULT_ORGANISMS,
+    KulaLedger,
+    OrganismMind,
+    OrganismProfile,
+    TribalCircle,
+    consolidate_tribe,
 )
 
 __version__ = "0.1.0"
@@ -177,6 +194,19 @@ __all__ = [
     "reducer_from_manifest",
     "run_dream_cycle",
     "score_counterfactuals",
+    "DEFAULT_ORGANISMS",
+    "GLYPH_OPCODES",
+    "GLYPH_SCOPES",
+    "GLYPH_TO_LEGACY_ACTION",
+    "GlyphBus",
+    "GlyphDecree",
+    "KulaLedger",
+    "LEGACY_ACTION_TO_GLYPH",
+    "OrganismMind",
+    "OrganismProfile",
+    "TribalCircle",
+    "consolidate_tribe",
     "select_hardware_profile",
     "upbge_binary",
+    "verify_glyph_decree",
 ]

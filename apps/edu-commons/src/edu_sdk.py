@@ -64,6 +64,29 @@ _MOCK_EXPECTED_DELTAS: dict[str, dict[str, str]] = {
     "CHEER": {"reserves": "stable", "wobble": "down"},
 }
 
+_TRIBE_IDS = ("harbor_keeper", "tide_weaver", "seat6_trickster")
+_TRIBE_ACTORS = ("player", "harbor_keeper", "tide_weaver", "seat6_trickster", "world_commons")
+_TRIBE_ROLES = {
+    "harbor_keeper": "STEWARD",
+    "tide_weaver": "BROKER",
+    "seat6_trickster": "SEAT6_AUDIT",
+}
+_TRIBE_LEGACY = {
+    "harbor_keeper": "TAILWIND",
+    "tide_weaver": "FISH_DROP",
+    "seat6_trickster": "TRICKSTER_BUMP",
+}
+_TRIBE_GLYPH = {
+    "harbor_keeper": "FLOW_TAILWIND",
+    "tide_weaver": "KULA_CIRCULATE",
+    "seat6_trickster": "SEAT6_DAMP",
+}
+_TRIBE_SCOPE = {
+    "harbor_keeper": "world.wind",
+    "tide_weaver": "world.kula",
+    "seat6_trickster": "world.phase",
+}
+
 Transport = Callable[[str, Mapping[str, Any], float], Mapping[str, Any]]
 
 
@@ -192,6 +215,8 @@ class GameBridge:
             "npc_failed": 0,
             "last_error": "",
         }
+        self._tribe_turn = 0
+        self._tribe_state: dict[str, Any] | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         if not self.mock_mode:
@@ -275,6 +300,69 @@ class GameBridge:
     def pending(self) -> int:
         with self._lock:
             return len(self._outbox) + len(self._inbox)
+
+    def step_tribe(
+        self,
+        context: Mapping[str, Any] | None = None,
+        player_action: str = "",
+        kula_gift_to: str | None = None,
+        kula_gift_amount: float = 0.0,
+        student_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Synchronous helper for one shared 3-organism tribal tick."""
+        target_student = str(student_id or self.student_id)
+        payload = {
+            "context": dict(context or {}),
+            "kula_gift_amount": _safe_float(kula_gift_amount, 0.0),
+            "kula_gift_to": kula_gift_to,
+            "player_action": str(player_action or ""),
+            "student_id": target_student,
+        }
+        if self.mock_mode:
+            return self._mock_tribe_step(payload)
+        try:
+            reply = self.transport(
+                self.server_url + "/api/tribe/step", payload, self.timeout_s
+            )
+            if isinstance(reply, Mapping):
+                return dict(reply)
+        except Exception:
+            pass
+        return self._mock_tribe_step(payload)
+
+    def tribe_state(self, student_id: str | None = None) -> dict[str, Any]:
+        """Fetch the shared tribal state (deterministic offline mock fallback)."""
+        target_student = str(student_id or self.student_id)
+        if self.mock_mode:
+            if self._tribe_state is not None:
+                return dict(self._tribe_state)
+            return self._initial_mock_tribe_state(self.student_id)
+        try:
+            reply = self.transport(
+                self.server_url + "/api/tribe/state",
+                {"student_id": target_student},
+                self.timeout_s,
+            )
+            if isinstance(reply, Mapping):
+                return dict(reply)
+        except Exception:
+            pass
+        url = "%s/api/tribe/state?student_id=%s" % (
+            self.server_url,
+            urllib.parse.quote(target_student),
+        )
+        try:
+            request = urllib.request.Request(
+                url, headers={"Accept": "application/json"}, method="GET"
+            )
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(request, timeout=self.timeout_s) as response:
+                decoded = json.loads(response.read().decode("utf-8", "replace"))
+            if isinstance(decoded, dict):
+                return decoded
+        except Exception:
+            pass
+        return self._initial_mock_tribe_state(target_student)
 
     def close(self, timeout: float = 1.0) -> None:
         """Stop the worker thread and wait for it (idempotent)."""
@@ -389,6 +477,308 @@ class GameBridge:
             "prev_hypothesis_verdict": "NONE",
             "regime": regime,
         }
+
+    # -- deterministic mock tribal circle --------------------------------
+    def _initial_mock_tribe_state(self, student_id: str) -> dict[str, Any]:
+        balances = {
+            "player": 3.0,
+            "harbor_keeper": 3.0,
+            "tide_weaver": 3.0,
+            "seat6_trickster": 3.0,
+            "world_commons": 0.0,
+        }
+        organisms: dict[str, Any] = {}
+        for organism_id in _TRIBE_IDS:
+            node = {
+                "active_belief": "",
+                "expected_delta": {},
+                "fallow_locked": False,
+                "heat": 0.5,
+                "last_action": "",
+                "last_mood": "",
+                "last_peer_decree": None,
+                "peer_decree": None,
+                "reserves": 0.5,
+                "ticks_since_action": 0,
+            }
+            organisms[organism_id] = {
+                "active_belief": "",
+                "allowed_actions": list(DEFAULT_ALLOWED_ACTIONS),
+                "drifted_dims": [],
+                "expected_delta": {},
+                "fallow_locked": False,
+                "heat": 0.5,
+                "jepa": {
+                    "drifted_dims": [],
+                    "last_hypothesis_verdict": "NONE",
+                    "regime": "",
+                    "surprise_l2": 0.0,
+                },
+                "kipu": {
+                    "fallow_locked": False,
+                    "heat": 0.5,
+                    "posture": "NOMINAL",
+                    "reserves": 0.5,
+                    "tick": 0,
+                },
+                "learned_priors": [],
+                "organism_id": organism_id,
+                "peer_decree": None,
+                "regime": "",
+                "reserves": 0.5,
+                "role": _TRIBE_ROLES[organism_id],
+                "self_node": node,
+                "surprise_l2": 0.0,
+                "was_broker": False,
+            }
+        return {
+            "active_broker": None,
+            "kula": {
+                "balances": balances,
+                "demurrage_events": [],
+                "hoard_share": {"actor": "player", "share": 0.25},
+                "total": 12.0,
+            },
+            "ok": True,
+            "order_param_R": 0.2516,
+            "organisms": organisms,
+            "preempted_by_seat6": False,
+            "recent_decrees": [],
+            "seat6_audit_active": False,
+            "student_id": student_id,
+        }
+
+    def _mock_tribe_organisms(
+        self,
+        active: str,
+        fallow: bool,
+        wobble: float,
+        turn: int,
+        recent: list[dict[str, Any]],
+        legacy: str,
+    ) -> dict[str, Any]:
+        organisms: dict[str, Any] = {}
+        for organism_id in _TRIBE_IDS:
+            is_broker = organism_id == active
+            heat = round(
+                min(
+                    1.0,
+                    max(
+                        0.0,
+                        0.5
+                        + 0.02 * turn
+                        + (0.02 if organism_id == "seat6_trickster" else 0.0)
+                        + (0.05 if wobble >= 0.6 else 0.0),
+                    ),
+                ),
+                4,
+            )
+            reserves = round(
+                max(
+                    0.0,
+                    min(
+                        1.0,
+                        0.5
+                        - 0.01 * turn
+                        + (0.03 if organism_id == "tide_weaver" else 0.0),
+                    ),
+                ),
+                4,
+            )
+            peer = next(
+                (item for item in reversed(recent) if item["issuer"] != organism_id),
+                None,
+            )
+            surprise = round(
+                abs(heat - 0.5) + abs(reserves - 0.5) + 0.05 * turn, 4
+            )
+            regime = (
+                "FALLOW_GLIDE"
+                if fallow
+                else ("OVERPEDAL_SPIRAL" if heat >= 0.7 else "CRUISING_FLOW")
+            )
+            expected = {"heat": "down" if heat >= 0.6 else "stable"}
+            node = {
+                "active_belief": "mock %s"
+                % ("broker" if is_broker else "autonomic"),
+                "expected_delta": expected,
+                "fallow_locked": fallow,
+                "heat": heat,
+                "last_action": legacy if is_broker else "CHEER",
+                "last_mood": "calm" if fallow else "steady",
+                "last_peer_decree": peer,
+                "peer_decree": peer,
+                "reserves": reserves,
+                "ticks_since_action": 0 if is_broker else 1,
+            }
+            organisms[organism_id] = {
+                "active_belief": node["active_belief"],
+                "allowed_actions": list(DEFAULT_ALLOWED_ACTIONS),
+                "drifted_dims": ["heat"] if surprise > 0.25 else [],
+                "expected_delta": expected,
+                "fallow_locked": fallow,
+                "heat": heat,
+                "jepa": {
+                    "drifted_dims": ["heat"] if surprise > 0.25 else [],
+                    "last_hypothesis_verdict": "NONE",
+                    "regime": regime,
+                    "surprise_l2": surprise,
+                },
+                "kipu": {
+                    "fallow_locked": fallow,
+                    "heat": heat,
+                    "posture": "FALLOW_LOCK" if fallow else "NOMINAL",
+                    "reserves": reserves,
+                    "tick": turn,
+                },
+                "learned_priors": [],
+                "organism_id": organism_id,
+                "peer_decree": peer,
+                "regime": regime,
+                "reserves": reserves,
+                "role": _TRIBE_ROLES[organism_id],
+                "self_node": node,
+                "surprise_l2": surprise,
+                "was_broker": is_broker,
+            }
+        return organisms
+
+    def _mock_tribe_step(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._tribe_turn += 1
+            turn = self._tribe_turn
+            student_id = str(payload.get("student_id", self.student_id))
+            previous = (
+                self._tribe_state
+                if self._tribe_state is not None
+                else self._initial_mock_tribe_state(student_id)
+            )
+            balances = {
+                actor: float(previous["kula"]["balances"].get(actor, 0.0))
+                for actor in _TRIBE_ACTORS
+            }
+            context = dict(payload.get("context") or {})
+            wobble = _safe_float(context.get("wobble"), 0.0)
+            fallow = bool(context.get("fallow_locked"))
+            gift_to = payload.get("kula_gift_to")
+            gift_amount = _safe_float(payload.get("kula_gift_amount"), 0.0)
+            if gift_to in balances and gift_to != "player" and gift_amount > 0.0:
+                actual = min(gift_amount, balances["player"])
+                balances["player"] = round(balances["player"] - actual, 4)
+                balances[gift_to] = round(balances[gift_to] + actual, 4)
+            demurrage: list[dict[str, Any]] = []
+            for actor in _TRIBE_IDS + ("player",):
+                if balances[actor] <= 4.0:
+                    continue
+                amount = round((balances[actor] - 4.0) * 0.15, 4)
+                if amount <= 0.0:
+                    continue
+                receiver = min(
+                    (name for name in _TRIBE_ACTORS if name != actor),
+                    key=lambda name: (
+                        balances[name],
+                        0 if name == "world_commons" else 1,
+                        _TRIBE_ACTORS.index(name),
+                    ),
+                )
+                balances[actor] = round(balances[actor] - amount, 4)
+                balances[receiver] = round(balances[receiver] + amount, 4)
+                demurrage.append(
+                    {
+                        "amount": amount,
+                        "from": actor,
+                        "kind": "demurrage",
+                        "to": receiver,
+                    }
+                )
+            circulating = sum(
+                balances[actor]
+                for actor in _TRIBE_ACTORS
+                if actor != "world_commons"
+            )
+            top_actor = max(
+                ("player",) + _TRIBE_IDS,
+                key=lambda name: (balances[name], -_TRIBE_ACTORS.index(name)),
+            )
+            top_share = (
+                round(balances[top_actor] / circulating, 4)
+                if circulating > 0.0
+                else 0.0
+            )
+            seat6_audit = bool(top_share >= 0.60)
+            if seat6_audit:
+                active = "seat6_trickster"
+                preempted = True
+            else:
+                active = _TRIBE_IDS[(turn - 1) % len(_TRIBE_IDS)]
+                preempted = False
+            if fallow:
+                glyph, legacy, proof = "FALLOW_HUSH", "FALLOW_BREEZE", "CLAMPED"
+                scope, role = "world.hush", "FALLOW_GUARD"
+            else:
+                glyph = _TRIBE_GLYPH[active]
+                legacy = _TRIBE_LEGACY[active]
+                proof = "PASS"
+                scope = _TRIBE_SCOPE[active]
+                role = _TRIBE_ROLES[active]
+            coupling = (
+                0.0
+                if fallow
+                else (
+                    0.35
+                    if active == "harbor_keeper"
+                    else (-0.65 if active == "seat6_trickster" else 0.25)
+                )
+            )
+            decree = {
+                "cbf_proof": proof,
+                "cbf_reason": (
+                    "fallow_locked forces FALLOW_HUSH"
+                    if fallow
+                    else (
+                        "seat6_negative_coupling"
+                        if active == "seat6_trickster"
+                        else ""
+                    )
+                ),
+                "glyph": glyph,
+                "issuer": active,
+                "legacy_action": legacy,
+                "params": {
+                    "coupling": coupling,
+                    "intensity": 0.5,
+                    "kula_delta": 0.0,
+                },
+                "scope": scope,
+                "seq": turn,
+                "shamanic_role": role,
+                "target": "player",
+            }
+            recent = list(previous.get("recent_decrees") or [])[-7:] + [decree]
+            organisms = self._mock_tribe_organisms(
+                active, fallow, wobble, turn, recent, legacy
+            )
+            snapshot = {
+                "active_broker": active,
+                "decree": decree,
+                "kula": {
+                    "balances": {
+                        actor: round(balances[actor], 4) for actor in _TRIBE_ACTORS
+                    },
+                    "demurrage_events": demurrage,
+                    "hoard_share": {"actor": top_actor, "share": top_share},
+                    "total": round(sum(balances.values()), 4),
+                },
+                "ok": True,
+                "order_param_R": round(max(0.05, 0.72 - 0.04 * turn), 4),
+                "organisms": organisms,
+                "preempted_by_seat6": preempted,
+                "recent_decrees": recent,
+                "seat6_audit_active": seat6_audit,
+                "student_id": student_id,
+            }
+            self._tribe_state = snapshot
+            return snapshot
 
 
 __all__ = [

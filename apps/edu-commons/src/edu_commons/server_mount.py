@@ -54,6 +54,7 @@ from .sim_archive import (
     record_game_event,
     record_self_turn,
 )
+from .tribal_circle import TribalCircle, consolidate_tribe
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 DEFAULT_HOST = "127.0.0.1"
@@ -91,6 +92,7 @@ class ServerState:
         default_factory=SelfReferentialWorldModel
     )
     self_turns: dict[str, dict[str, Any]] = field(default_factory=dict)
+    tribes: dict[str, TribalCircle] = field(default_factory=dict)
     saves_dir: Path = field(default_factory=lambda: Path.home() / "edu-commons-saves")
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -128,6 +130,43 @@ class ServerState:
             self.world_model.reset(student_id)
             self.self_turns.pop(student_id, None)
             return fresh
+
+    def tribe(self, student_id: str) -> TribalCircle:
+        with self.lock:
+            existing = self.tribes.get(student_id)
+            if existing is not None:
+                return existing
+            if len(self.tribes) >= MAX_STUDENTS:
+                raise TooManyStudents(
+                    "the harness keeps at most %d tribal circles in memory"
+                    % MAX_STUDENTS
+                )
+            circle = TribalCircle(
+                student_id=student_id,
+                saves_dir=self.saves_dir,
+                manifest=self.manifest,
+            )
+            self.tribes[student_id] = circle
+            return circle
+
+    def reset_tribe(self, student_id: str) -> TribalCircle:
+        with self.lock:
+            existing = self.tribes.get(student_id)
+            if existing is not None:
+                existing.reset()
+                return existing
+            if len(self.tribes) >= MAX_STUDENTS:
+                raise TooManyStudents(
+                    "the harness keeps at most %d tribal circles in memory"
+                    % MAX_STUDENTS
+                )
+            circle = TribalCircle(
+                student_id=student_id,
+                saves_dir=self.saves_dir,
+                manifest=self.manifest,
+            )
+            self.tribes[student_id] = circle
+            return circle
 
 
 def create_app(
@@ -417,6 +456,94 @@ def create_app(
         except CharterViolation as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, "student_id": student_id, **report}
+
+    @app.post("/api/tribe/step")
+    def tribe_step(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        student_id = _student(str(payload.get("student_id", "demo")))
+        try:
+            circle = state.tribe(student_id)
+        except CharterViolation as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        context = payload.get("context")
+        if context is not None and not isinstance(context, Mapping):
+            raise HTTPException(
+                status_code=400, detail="payload.context must be an object"
+            )
+        gift_to = payload.get("kula_gift_to")
+        if gift_to is not None:
+            gift_to = str(gift_to)
+            if gift_to not in circle.kula_ledger.balances:
+                raise HTTPException(
+                    status_code=400, detail="unknown kula_gift_to"
+                )
+        gift_amount = payload.get("kula_gift_amount", 0.0)
+        try:
+            snapshot = circle.step(
+                context=dict(context or {}),
+                player_action=str(payload.get("player_action") or ""),
+                llm_worker=None,
+                saves_dir=state.saves_dir,
+                student_id=student_id,
+                kula_gift_to=gift_to,
+                kula_gift_amount=(
+                    float(gift_amount) if gift_amount is not None else 0.0
+                ),
+                transport=state.transport,
+            )
+        except (CharterViolation, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "student_id": student_id, **snapshot}
+
+    @app.get("/api/tribe/state")
+    def tribe_state(student_id: str = Query("demo")) -> dict[str, Any]:
+        student_id = _student(student_id)
+        try:
+            circle = state.tribe(student_id)
+        except CharterViolation as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "student_id": student_id,
+            **circle.state_snapshot(),
+        }
+
+    @app.post("/api/tribe/state")
+    def tribe_state_post(
+        payload: dict[str, Any] | None = Body(default=None),
+    ) -> dict[str, Any]:
+        body = payload or {}
+        return tribe_state(str(body.get("student_id", "demo")))
+
+    @app.post("/api/tribe/dream")
+    def tribe_dream(
+        payload: dict[str, Any] | None = Body(default=None),
+    ) -> dict[str, Any]:
+        body = payload or {}
+        student_id = _student(str(body.get("student_id", "demo")))
+        try:
+            report = consolidate_tribe(student_id, state.saves_dir)
+        except CharterViolation as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "student_id": student_id, **report}
+
+    @app.post("/api/tribe/reset")
+    def tribe_reset(
+        student_id: str | None = Query(default=None),
+        payload: dict[str, Any] | None = Body(default=None),
+    ) -> dict[str, Any]:
+        body = payload or {}
+        raw_id = student_id if student_id is not None else body.get("student_id", "demo")
+        student_id = _student(str(raw_id))
+        try:
+            circle = state.reset_tribe(student_id)
+        except CharterViolation as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "reset": True,
+            "student_id": student_id,
+            **circle.state_snapshot(),
+        }
 
     return app
 

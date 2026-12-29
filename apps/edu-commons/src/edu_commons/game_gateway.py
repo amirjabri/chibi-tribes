@@ -528,6 +528,40 @@ def parse_director_reply(content: str, allowed: Sequence[str]) -> tuple[str | No
     return action, clamp_line(line)
 
 
+def _sanitize_tribal_context(value: Any) -> dict[str, Any]:
+    """Bound the shared tribal brief (R, audit flag, kula, peer decree, persona)."""
+    if not isinstance(value, Mapping):
+        return {}
+    clean: dict[str, Any] = {}
+    for key in sorted(value, key=str):
+        if len(clean) >= 12:
+            break
+        name = str(key)[:40]
+        item = value[key]
+        if isinstance(item, bool) or isinstance(item, (int, float)):
+            clean[name] = item
+        elif isinstance(item, str):
+            clean[name] = item[:140]
+        elif name == "kula_balances" and isinstance(item, Mapping):
+            clean[name] = {
+                str(actor)[:32]: round(float(amount), 4)
+                for actor, amount in sorted(
+                    item.items(), key=lambda entry: str(entry[0])
+                )[:8]
+                if isinstance(amount, (int, float))
+                and not isinstance(amount, bool)
+            }
+        elif name in ("last_peer_decree", "peer_decree") and isinstance(item, Mapping):
+            clean[name] = {
+                "glyph": str(item.get("glyph", ""))[:40],
+                "issuer": str(item.get("issuer", ""))[:40],
+                "legacy_action": str(item.get("legacy_action", ""))[:40],
+                "seq": int(item.get("seq", 0) or 0),
+                "target": str(item.get("target", ""))[:40],
+            }
+    return clean
+
+
 def _sanitize_priors(value: Any) -> list[str]:
     if not isinstance(value, (list, tuple)):
         return []
@@ -573,6 +607,7 @@ def build_director_messages(
     jepa_observation: Mapping[str, Any] | None = None,
     prev_hypothesis: Mapping[str, Any] | None = None,
     learned_priors: Sequence[str] | None = None,
+    tribal_context: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """The two-message prompt for a bounded, self-referential director turn."""
     priors = _sanitize_priors(learned_priors)
@@ -620,6 +655,9 @@ def build_director_messages(
             "reason": str(prev_hypothesis.get("reason") or "")[:140],
             "verdict": str(prev_hypothesis.get("verdict") or "NONE")[:32],
         }
+    tribal = _sanitize_tribal_context(tribal_context)
+    if tribal:
+        brief["tribal_context"] = tribal
     user_parts = [
         "player_action: %s" % (player_action or "(none)"),
         "context: %s" % canonical_json(dict(context)),
@@ -774,6 +812,7 @@ def handle_npc_turn(
     observation = jepa_observation.get("observation")
     counterfactuals = jepa_observation.get("counterfactuals") or []
     learned_priors = _sanitize_priors(payload.get("learned_priors"))
+    tribal_context = _sanitize_tribal_context(payload.get("tribal_context"))
 
     if fallow and FALLOW_ACTION in allowed:
         return DirectorDecision(
@@ -803,6 +842,7 @@ def handle_npc_turn(
         jepa_observation=jepa_observation,
         prev_hypothesis=prev_hypothesis,
         learned_priors=learned_priors,
+        tribal_context=tribal_context,
     )
 
     def fallback_decision(

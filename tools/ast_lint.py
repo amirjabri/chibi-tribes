@@ -78,6 +78,7 @@ STDLIB_ONLY_MODULES = (
     "apps/edu-commons/src/edu_commons/verifiers/python_ast_gate.py",
     "apps/edu-commons/benchmarks/__init__.py",
     "apps/edu-commons/benchmarks/emergence_lab.py",
+    "apps/edu-commons/sidecars/cloud_bridge.py",
     # UPBGE studio: the sprite generator is pure stdlib. pelican_component.py is
     # deliberately *not* listed — it imports UPBGE's builtin ``bge``/``blf``.
     "apps/edu-commons/upbge_studio/pelican_sprite_gen.py",

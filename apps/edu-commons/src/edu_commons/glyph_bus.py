@@ -131,10 +131,12 @@ class GlyphDecree:
     cbf_proof: str = "PASS"
     cbf_reason: str = ""
     legacy_action: str = ""
+    issuer_pos: tuple[float, float] | None = None
+    heard_by: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         raw_params = self.params if isinstance(self.params, Mapping) else {}
-        return {
+        result: dict[str, Any] = {
             "cbf_proof": str(self.cbf_proof),
             "cbf_reason": str(self.cbf_reason),
             "glyph": str(self.glyph),
@@ -156,6 +158,15 @@ class GlyphDecree:
             "shamanic_role": str(self.shamanic_role),
             "target": str(self.target),
         }
+        if self.issuer_pos is not None:
+            result["issuer_pos"] = [
+                round(_as_float(self.issuer_pos[0], 0.0), 4),
+                round(_as_float(self.issuer_pos[1], 0.0), 4),
+            ]
+            result["heard_by"] = [str(oid) for oid in self.heard_by]
+        elif self.heard_by:
+            result["heard_by"] = [str(oid) for oid in self.heard_by]
+        return result
 
 
 def _kipu_values(kipu_state: Any) -> tuple[bool, float]:
@@ -187,6 +198,9 @@ def verify_glyph_decree(
     decree: GlyphDecree,
     kipu_state: Any,
     issuer_kula_balance: float,
+    *,
+    handoff_distance: float | None = None,
+    max_handoff_radius: float = 3.5,
 ) -> GlyphDecree:
     """Apply the deterministic Glyphlang barrier rules to one decree."""
     require(isinstance(decree, GlyphDecree), "decree must be a GlyphDecree")
@@ -203,6 +217,8 @@ def verify_glyph_decree(
             cbf_proof="CLAMPED",
             cbf_reason="fallow_locked forces FALLOW_HUSH",
             legacy_action=GLYPH_TO_LEGACY_ACTION["FALLOW_HUSH"],
+            issuer_pos=decree.issuer_pos,
+            heard_by=list(decree.heard_by),
         )
 
     raw_params = decree.params if isinstance(decree.params, Mapping) else {}
@@ -239,6 +255,18 @@ def verify_glyph_decree(
             else "kula_overdraft_prevented"
         )
 
+    if (
+        proof != "REJECTED"
+        and handoff_distance is not None
+        and str(decree.target) != "world_commons"
+        and kula > 0.0
+        and _as_float(handoff_distance, 0.0)
+        > _as_float(max_handoff_radius, 3.5)
+    ):
+        kula = 0.0
+        clamped = True
+        reason = "kula_out_of_handoff_range"
+
     if heat >= THERMAL_CBF_HEAT and glyph == "FLOW_TAILWIND":
         glyph = "CROSSWIND_GUST"
         clamped = True
@@ -261,6 +289,8 @@ def verify_glyph_decree(
         cbf_proof=proof,
         cbf_reason=reason,
         legacy_action=GLYPH_TO_LEGACY_ACTION[glyph],
+        issuer_pos=decree.issuer_pos,
+        heard_by=list(decree.heard_by),
     )
 
 

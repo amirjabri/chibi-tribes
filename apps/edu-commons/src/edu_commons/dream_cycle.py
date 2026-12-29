@@ -21,6 +21,7 @@ byte-identical files.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -442,6 +443,7 @@ def run_dream_cycle(
     *,
     surprise_threshold: float = DEFAULT_SURPRISE_THRESHOLD,
     preserve_error_traces: bool = True,
+    peer_reputation: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Replay the archive and atomically write the journal + organism priors."""
     require(
@@ -452,6 +454,26 @@ def run_dream_cycle(
         % (surprise_threshold,),
     )
     threshold = round(float(surprise_threshold), 4)
+    cleaned_reputation: dict[str, float] | None = None
+    if peer_reputation is not None:
+        require(
+            isinstance(peer_reputation, Mapping),
+            "peer_reputation must be a mapping, got %r"
+            % type(peer_reputation).__name__,
+        )
+        cleaned_reputation = {}
+        for peer_id, raw_value in sorted(
+            peer_reputation.items(), key=lambda item: str(item[0])
+        ):
+            require(
+                isinstance(raw_value, (int, float))
+                and not isinstance(raw_value, bool)
+                and math.isfinite(float(raw_value)),
+                "peer_reputation values must be finite numbers",
+            )
+            cleaned_reputation[str(peer_id)] = round(
+                max(0.0, min(1.0, float(raw_value))), 4
+            )
     slot = _student_slot(student_id, saves_dir)
     records = _read_records(student_id, saves_dir)
     views = _selected_views(
@@ -476,8 +498,10 @@ def run_dream_cycle(
         "student_id": student_id,
         "surprise_threshold": threshold,
     }
+    if cleaned_reputation is not None:
+        priors_payload["peer_reputation"] = cleaned_reputation
     atomic_write_text(priors_path, canonical_json(priors_payload) + "\n")
-    return {
+    result = {
         "action_stats": stats["action_stats"],
         "auto_merge": False,
         "confirmed_count": stats["confirmed_count"],
@@ -493,6 +517,9 @@ def run_dream_cycle(
         "surprise_threshold": threshold,
         "turns_analyzed": stats["turns_analyzed"],
     }
+    if cleaned_reputation is not None:
+        result["peer_reputation"] = cleaned_reputation
+    return result
 
 
 def load_learned_priors(student_id: str, saves_dir: Path | str) -> list[str]:

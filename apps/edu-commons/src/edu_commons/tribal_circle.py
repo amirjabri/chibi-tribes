@@ -11,11 +11,11 @@ may call the LLM (Seat-6 can preempt on rigid phase-lock or Kula hoarding).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from core.harness.canonical import canonical_json
+from core.harness.canonical import canonical_json, quantize
 from core.harness.charter import CharterViolation, require
 
 from .dream_cycle import (
@@ -75,6 +75,101 @@ SEAT6_SYMMETRY_BREAK = 0.45
 BROKER_ROTATION = ORGANISM_ROSTER
 ORGANISMS_SUBDIR = "organisms"
 TRIBAL_CHRONICLE_FILENAME = "TRIBAL_CHRONICLE.md"
+
+#: 2D tribal clearing geometry and survival parameters.
+ARENA_RADIUS = 10.0
+HEARTH_POS = (0.0, 0.0)
+HEARTH_RADIUS = 2.6
+HEARING_RADIUS = 6.5
+HANDOFF_RADIUS = 3.5
+HARVEST_RADIUS = 1.6
+PLAYER_DEFAULT_POS = (0.0, -2.2)
+DEFAULT_SPAWN_POSITIONS: dict[str, tuple[float, float]] = {
+    "player": PLAYER_DEFAULT_POS,
+    "harbor_keeper": (2.2, 0.0),
+    "tide_weaver": (-1.6, 1.6),
+    "seat6_trickster": (-1.6, -1.6),
+}
+DEFAULT_MAX_SPEEDS: dict[str, float] = {
+    "harbor_keeper": 1.10,
+    "tide_weaver": 1.35,
+    "seat6_trickster": 1.25,
+}
+DEFAULT_RESOURCE_NODE_LAYOUT: tuple[tuple[str, float, float], ...] = (
+    ("node_N", 0.0, 6.5),
+    ("node_S", 0.0, -6.5),
+    ("node_E", 6.5, 0.0),
+    ("node_W", -6.5, 0.0),
+)
+SPATIAL_BASAL_BURN = 0.015
+SPATIAL_HEARTH_BASAL_BURN = 0.005
+SPATIAL_LOCOMOTION_RESERVE_BURN = 0.025
+SPATIAL_LOCOMOTION_HEAT_GAIN = 0.020
+SPATIAL_BROADCAST_BURN = 0.015
+SPATIAL_HEARTH_RESERVE_RECOVERY = 0.04
+SPATIAL_HEARTH_HEAT_COOLING = 0.05
+SPATIAL_HARVEST_HEAT_GAIN = 0.02
+SPATIAL_ORBIT_RADIUS = 3.2
+PEER_REPUTATION_INITIAL = 0.50
+PEER_REPUTATION_DECAY = 0.005
+
+
+@dataclass
+class ResourceNode:
+    """One regenerating foraging node in the 2D clearing."""
+
+    node_id: str
+    x: float
+    y: float
+    energy: float = 0.85
+    max_energy: float = 1.0
+    regen_rate: float = 0.035
+    harvest_yield: float = 0.22
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "energy": round(_clamp01(self.energy, 0.0), 4),
+            "harvest_yield": round(_as_float(self.harvest_yield), 4),
+            "max_energy": round(_as_float(self.max_energy, 1.0), 4),
+            "node_id": str(self.node_id),
+            "regen_rate": round(_as_float(self.regen_rate), 4),
+            "x": round(_as_float(self.x), 4),
+            "y": round(_as_float(self.y), 4),
+        }
+
+
+def _distance(a: Sequence[float], b: Sequence[float]) -> float:
+    return math.hypot(float(a[0]) - float(b[0]), float(a[1]) - float(b[1]))
+
+
+def _coerce_point(value: Any, name: str) -> tuple[float, float]:
+    if (
+        isinstance(value, (str, bytes))
+        or not isinstance(value, Sequence)
+        or len(value) != 2
+    ):
+        raise ValueError("%s must be a two-element [x, y] sequence" % name)
+    coords: list[float] = []
+    for item in value:
+        try:
+            number = float(item)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("%s values must be finite numbers" % name) from exc
+        if not math.isfinite(number):
+            raise ValueError("%s values must be finite numbers" % name)
+        coords.append(number)
+    return coords[0], coords[1]
+
+
+def _clamp_to_arena(x: float, y: float) -> tuple[float, float]:
+    x = _as_float(x)
+    y = _as_float(y)
+    radius = math.hypot(x, y)
+    if radius > ARENA_RADIUS:
+        scale = ARENA_RADIUS / radius
+        x *= scale
+        y *= scale
+    return round(x, 4), round(y, 4)
 
 
 @dataclass(frozen=True)
@@ -444,11 +539,28 @@ class OrganismMind:
     last_cbf_ok: bool = True
     last_model_id: str = ""
     last_source: str = ""
+    x: float = 0.0
+    y: float = 0.0
+    vx: float = 0.0
+    vy: float = 0.0
+    max_speed: float = 1.10
+    intent: str = "SWARMALATOR_ORBIT"
+    in_hearth: bool = False
+    heard_last_decree: bool = False
+    peer_reputation: dict[str, float] = field(default_factory=dict)
 
     @classmethod
     def from_profile(
         cls, profile: OrganismProfile, *, phase: float | None = None
     ) -> "OrganismMind":
+        spawn = DEFAULT_SPAWN_POSITIONS.get(
+            profile.organism_id, (0.0, 0.0)
+        )
+        reputation = {
+            peer: PEER_REPUTATION_INITIAL
+            for peer in ("player",) + ORGANISM_ROSTER
+            if peer != profile.organism_id
+        }
         return cls(
             organism_id=profile.organism_id,
             role=profile.role,
@@ -456,11 +568,33 @@ class OrganismMind:
             phase=float(profile.init_phase if phase is None else phase),
             allowed_actions=tuple(profile.allowed_actions),
             persona_hint=profile.persona_hint,
+            x=float(spawn[0]),
+            y=float(spawn[1]),
+            max_speed=float(
+                DEFAULT_MAX_SPEEDS.get(profile.organism_id, 1.0)
+            ),
+            peer_reputation=reputation,
         )
 
     @property
     def fallow_locked(self) -> bool:
         return self.kipu_state.posture == POSTURE_FALLOW
+
+    def update_reputation(self, peer_id: str, delta: float) -> float:
+        peer = str(peer_id)
+        if peer not in self.peer_reputation:
+            return PEER_REPUTATION_INITIAL
+        value = _clamp01(
+            self.peer_reputation[peer] + _as_float(delta, 0.0)
+        )
+        self.peer_reputation[peer] = round(value, 4)
+        return self.peer_reputation[peer]
+
+    def peer_reputation_snapshot(self) -> dict[str, float]:
+        return {
+            str(peer): round(_clamp01(value, PEER_REPUTATION_INITIAL), 4)
+            for peer, value in sorted(self.peer_reputation.items())
+        }
 
     def kipu_snapshot(self) -> dict[str, Any]:
         return {
@@ -497,8 +631,11 @@ class OrganismMind:
             "drifted_dims": list(self.last_drifted_dims),
             "expected_delta": dict(self.expected_delta),
             "fallow_locked": self.fallow_locked,
+            "heard_last_decree": bool(self.heard_last_decree),
             "heat": kipu["heat"],
             "hypothesis_reason": self.hypothesis_reason,
+            "in_hearth": bool(self.in_hearth),
+            "intent": self.intent,
             "jepa": self.jepa_snapshot(),
             "kipu": kipu,
             "kipu_state": kipu,
@@ -506,6 +643,7 @@ class OrganismMind:
             "last_hypothesis_verdict": self.last_hypothesis_verdict,
             "last_mood": self.last_mood,
             "learned_priors": list(learned_priors or []),
+            "max_speed": round(self.max_speed, 4),
             "omega": self.omega,
             "organism_id": self.organism_id,
             "peer_decree": (
@@ -513,6 +651,7 @@ class OrganismMind:
                 if isinstance(self.last_peer_decree, Mapping)
                 else None
             ),
+            "peer_reputation": self.peer_reputation_snapshot(),
             "persona_hint": self.persona_hint,
             "phase": round(self.phase, 4),
             "posture": kipu["posture"],
@@ -523,7 +662,11 @@ class OrganismMind:
             "surprise_l2": round(self.last_surprise_l2, 4),
             "ticks_since_action": self.ticks_since_action,
             "turns_brokered": self.turns_brokered,
+            "vx": round(self.vx, 4),
+            "vy": round(self.vy, 4),
             "was_broker": self.last_was_broker,
+            "x": round(self.x, 4),
+            "y": round(self.y, 4),
         }
 
 
@@ -551,6 +694,7 @@ class TribalCircle:
         initial_phases: Mapping[str, float] | None = None,
         player_phase: float = 0.0,
         sidecar_client: Any = None,
+        spatial_mode: bool = False,
     ) -> None:
         validate_student_id(student_id)
         self.student_id = student_id
@@ -569,6 +713,7 @@ class TribalCircle:
         if sidecar_client is None:
             sidecar_client = _sidecar_client_from_env()
         self.sidecar_client = sidecar_client
+        self.spatial_mode = bool(spatial_mode)
         self.reset()
 
     def reset(self) -> dict[str, Any]:
@@ -584,6 +729,15 @@ class TribalCircle:
             self.organisms[profile.organism_id] = OrganismMind.from_profile(
                 profile, phase=custom_phase
             )
+        self.player_pos: list[float] = [
+            float(PLAYER_DEFAULT_POS[0]),
+            float(PLAYER_DEFAULT_POS[1]),
+        ]
+        self.resource_nodes: dict[str, ResourceNode] = {
+            node_id: ResourceNode(node_id=node_id, x=x, y=y)
+            for node_id, x, y in DEFAULT_RESOURCE_NODE_LAYOUT
+        }
+        self.last_player_gift_status = "none"
         self._broker_cursor = 0
         self.active_broker: str | None = None
         self.preempted_by_seat6 = False
@@ -605,10 +759,455 @@ class TribalCircle:
             self.organisms[organism_id].phase for organism_id in BROKER_ROTATION
         ]
 
+    def spatial_snapshot(self) -> dict[str, Any]:
+        return {
+            "active": bool(self.spatial_mode),
+            "arena_radius": ARENA_RADIUS,
+            "handoff_radius": HANDOFF_RADIUS,
+            "harvest_radius": HARVEST_RADIUS,
+            "hearing_radius": HEARING_RADIUS,
+            "hearth": {
+                "radius": HEARTH_RADIUS,
+                "x": HEARTH_POS[0],
+                "y": HEARTH_POS[1],
+            },
+            "nodes": {
+                node_id: self.resource_nodes[node_id].to_dict()
+                for node_id in sorted(self.resource_nodes)
+            },
+            "organisms": {
+                organism_id: {
+                    "heard_last_decree": bool(
+                        self.organisms[organism_id].heard_last_decree
+                    ),
+                    "in_hearth": bool(
+                        self.organisms[organism_id].in_hearth
+                    ),
+                    "intent": self.organisms[organism_id].intent,
+                    "peer_reputation": self.organisms[
+                        organism_id
+                    ].peer_reputation_snapshot(),
+                    "pos": [
+                        round(self.organisms[organism_id].x, 4),
+                        round(self.organisms[organism_id].y, 4),
+                    ],
+                }
+                for organism_id in BROKER_ROTATION
+            },
+            "player_gift_status": self.last_player_gift_status,
+            "player_pos": [
+                round(self.player_pos[0], 4),
+                round(self.player_pos[1], 4),
+            ],
+            "spatial_mode": bool(self.spatial_mode),
+        }
+
+    def _actor_position(self, actor_id: str) -> tuple[float, float] | None:
+        if actor_id == "player":
+            return (float(self.player_pos[0]), float(self.player_pos[1]))
+        organism = self.organisms.get(str(actor_id))
+        if organism is not None:
+            return (float(organism.x), float(organism.y))
+        return None
+
+    def _update_player_position(
+        self,
+        context_map: Mapping[str, Any],
+        *,
+        player_pos: Any = None,
+        player_move: Any = None,
+    ) -> None:
+        if player_pos is not None:
+            x, y = _coerce_point(player_pos, "player_pos")
+            x, y = _clamp_to_arena(x, y)
+            self.player_pos = [x, y]
+            return
+        if player_move is not None:
+            dx, dy = _coerce_point(player_move, "player_move")
+            x, y = _clamp_to_arena(
+                self.player_pos[0] + dx, self.player_pos[1] + dy
+            )
+            self.player_pos = [x, y]
+            return
+        _raw, speed, _cadence, _wobble = _context_values(context_map)
+        radius = math.hypot(self.player_pos[0], self.player_pos[1])
+        if radius < 1e-6:
+            radius = 1.5
+            angle = 0.0
+        else:
+            angle = math.atan2(self.player_pos[1], self.player_pos[0])
+        radius = _clamp(radius, 1.2, ARENA_RADIUS * 0.85)
+        angle = (angle + 0.01 * _clamp(speed, 0.0, 11.5)) % TWO_PI
+        x, y = _clamp_to_arena(
+            radius * math.cos(angle), radius * math.sin(angle)
+        )
+        self.player_pos = [x, y]
+
+    def _regenerate_nodes(self) -> None:
+        for node in self.resource_nodes.values():
+            node.energy = round(
+                min(node.max_energy, node.energy + node.regen_rate), 4
+            )
+
+    def _adjust_kipu(
+        self,
+        organism: OrganismMind,
+        *,
+        reserve_delta: float = 0.0,
+        heat_delta: float = 0.0,
+    ) -> None:
+        state = organism.kipu_state
+        if reserve_delta:
+            for name in ("solar_plant", "memory_jar"):
+                state.nodes[name] = quantize(
+                    _clamp01(state.nodes[name] + reserve_delta)
+                )
+        if heat_delta:
+            for name in ("thermal_core", "lora_radio"):
+                state.nodes[name] = quantize(
+                    _clamp01(state.nodes[name] + heat_delta)
+                )
+        if reserve_delta or heat_delta:
+            state.posture = state._evaluate_posture()
+
+    def _apply_survival_aid(
+        self, organism: OrganismMind, kula_amount: float
+    ) -> float:
+        lift = round(
+            min(0.12, 0.10 * max(0.0, _as_float(kula_amount))), 4
+        )
+        if lift > 0.0:
+            self._adjust_kipu(organism, reserve_delta=lift)
+        return lift
+
+    def _heard_by_issuer(self, issuer: OrganismMind) -> list[str]:
+        issuer_pos = (issuer.x, issuer.y)
+        return [
+            organism_id
+            for organism_id in BROKER_ROTATION
+            if organism_id != issuer.organism_id
+            and _distance(
+                issuer_pos,
+                (
+                    self.organisms[organism_id].x,
+                    self.organisms[organism_id].y,
+                ),
+            )
+            <= HEARING_RADIUS
+        ]
+
+    def _peer_decree_for(self, organism_id: str) -> GlyphDecree | None:
+        peer = self.glyph_bus.last_peer_decree(exclude_issuer=organism_id)
+        if peer is None:
+            return None
+        if self.spatial_mode:
+            heard = getattr(peer, "heard_by", ()) or ()
+            if organism_id not in heard:
+                return None
+        return peer
+
+    def _approach_peer_target(
+        self, organism: OrganismMind
+    ) -> OrganismMind | None:
+        balance = _as_float(
+            self.kula_ledger.balances.get(organism.organism_id), 0.0
+        )
+        if balance < 1.5:
+            return None
+        candidates: list[tuple[str, OrganismMind, float]] = []
+        for peer_id in BROKER_ROTATION:
+            if peer_id == organism.organism_id:
+                continue
+            peer = self.organisms[peer_id]
+            if peer.fallow_locked or peer.kipu_state.reserves < 0.45:
+                reputation = _as_float(
+                    organism.peer_reputation.get(peer_id),
+                    PEER_REPUTATION_INITIAL,
+                )
+                if reputation >= 0.45:
+                    candidates.append((peer_id, peer, reputation))
+        if not candidates:
+            return None
+        candidates.sort(
+            key=lambda item: (
+                -item[2],
+                0 if item[1].fallow_locked else 1,
+                item[0],
+            )
+        )
+        return candidates[0][1]
+
+    def _swarmalator_displacement(
+        self, organism: OrganismMind
+    ) -> tuple[float, float]:
+        x, y = organism.x, organism.y
+        radius = math.hypot(x, y)
+        if radius > 1e-6:
+            ux, uy = x / radius, y / radius
+        else:
+            ux, uy = 1.0, 0.0
+        audit_disperse = bool(
+            self.seat6_audit_active
+            and organism.organism_id == "seat6_trickster"
+        )
+        fx = 0.0
+        fy = 0.0
+        if audit_disperse:
+            fx = ux * 1.0
+            fy = uy * 1.0
+            for peer_id in ("player",) + BROKER_ROTATION:
+                if peer_id == organism.organism_id:
+                    continue
+                if peer_id == "player":
+                    peer_pos = (
+                        float(self.player_pos[0]),
+                        float(self.player_pos[1]),
+                    )
+                    peer_phase = self.player_phase
+                else:
+                    peer = self.organisms[peer_id]
+                    peer_pos = (peer.x, peer.y)
+                    peer_phase = peer.phase
+                dx = peer_pos[0] - x
+                dy = peer_pos[1] - y
+                dist = math.hypot(dx, dy)
+                if dist <= 1e-6:
+                    continue
+                similarity = math.cos(peer_phase - organism.phase)
+                repulsion = (
+                    (1.0 + max(0.0, similarity)) / (1.0 + dist)
+                )
+                fx -= (dx / dist) * repulsion * 0.8
+                fy -= (dy / dist) * repulsion * 0.8
+            norm = math.hypot(fx, fy)
+            if norm > 1e-9:
+                fx, fy = fx / norm, fy / norm
+            return (
+                fx * organism.max_speed,
+                fy * organism.max_speed,
+            )
+        radial_error = _clamp(
+            (SPATIAL_ORBIT_RADIUS - radius) / SPATIAL_ORBIT_RADIUS,
+            -1.0,
+            1.0,
+        )
+        fx = ux * radial_error * 0.35
+        fy = uy * radial_error * 0.35
+        for peer_id in ("player",) + BROKER_ROTATION:
+            if peer_id == organism.organism_id:
+                continue
+            if peer_id == "player":
+                peer_pos = (
+                    float(self.player_pos[0]),
+                    float(self.player_pos[1]),
+                )
+                peer_phase = self.player_phase
+            else:
+                peer = self.organisms[peer_id]
+                peer_pos = (peer.x, peer.y)
+                peer_phase = peer.phase
+            dx = peer_pos[0] - x
+            dy = peer_pos[1] - y
+            dist = math.hypot(dx, dy)
+            if dist <= 1e-6:
+                continue
+            similarity = math.cos(peer_phase - organism.phase)
+            weight = similarity / (1.0 + dist)
+            fx += (dx / dist) * weight * 0.45
+            fy += (dy / dist) * weight * 0.45
+        magnitude = math.hypot(fx, fy)
+        if magnitude > 1.0:
+            fx /= magnitude
+            fy /= magnitude
+        return fx * organism.max_speed, fy * organism.max_speed
+
+    def _step_spatial_survival(self) -> None:
+        for organism_id in BROKER_ROTATION:
+            organism = self.organisms[organism_id]
+            step_dist = 0.0
+            if organism.fallow_locked:
+                organism.intent = "DORMANT_FALLOW"
+                organism.vx = 0.0
+                organism.vy = 0.0
+            else:
+                available_nodes = [
+                    self.resource_nodes[node_id]
+                    for node_id in sorted(self.resource_nodes)
+                    if self.resource_nodes[node_id].energy >= 0.15
+                ]
+                reserves = organism.kipu_state.reserves
+                heat = organism.kipu_state.heat
+                target: tuple[float, float] | None = None
+                intent = "SWARMALATOR_ORBIT"
+                if reserves < 0.48 and available_nodes:
+                    intent = "SEEK_RESOURCE"
+                    nearest = min(
+                        available_nodes,
+                        key=lambda node: (
+                            _distance(
+                                (organism.x, organism.y),
+                                (node.x, node.y),
+                            ),
+                            node.node_id,
+                        ),
+                    )
+                    target = (nearest.x, nearest.y)
+                elif heat >= 0.62 or (
+                    reserves < 0.42 and not available_nodes
+                ):
+                    intent = "SEEK_HEARTH"
+                    target = HEARTH_POS
+                else:
+                    peer = self._approach_peer_target(organism)
+                    if peer is not None:
+                        intent = "APPROACH_PEER"
+                        target = (peer.x, peer.y)
+                organism.intent = intent
+                if target is not None:
+                    dx = target[0] - organism.x
+                    dy = target[1] - organism.y
+                    dist = math.hypot(dx, dy)
+                    if dist <= 1e-6:
+                        step_x = step_y = 0.0
+                    else:
+                        step_len = min(organism.max_speed, dist)
+                        step_x = dx / dist * step_len
+                        step_y = dy / dist * step_len
+                else:
+                    step_x, step_y = self._swarmalator_displacement(
+                        organism
+                    )
+                step_norm = math.hypot(step_x, step_y)
+                if step_norm > organism.max_speed and step_norm > 1e-9:
+                    scale = organism.max_speed / step_norm
+                    step_x *= scale
+                    step_y *= scale
+                new_x, new_y = _clamp_to_arena(
+                    organism.x + step_x, organism.y + step_y
+                )
+                actual_dx = new_x - organism.x
+                actual_dy = new_y - organism.y
+                step_dist = math.hypot(actual_dx, actual_dy)
+                organism.vx = round(actual_dx, 4)
+                organism.vy = round(actual_dy, 4)
+                organism.x = new_x
+                organism.y = new_y
+
+            if (
+                not organism.fallow_locked
+                and organism.kipu_state.reserves < 0.90
+            ):
+                in_range = []
+                for node_id in sorted(self.resource_nodes):
+                    node = self.resource_nodes[node_id]
+                    if node.energy <= 0.0:
+                        continue
+                    distance = _distance(
+                        (organism.x, organism.y), (node.x, node.y)
+                    )
+                    if distance <= HARVEST_RADIUS:
+                        in_range.append((distance, node_id, node))
+                if in_range:
+                    in_range.sort(key=lambda item: (item[0], item[1]))
+                    node = in_range[0][2]
+                    taken = round(
+                        min(node.energy, node.harvest_yield), 4
+                    )
+                    if taken > 0.0:
+                        node.energy = round(
+                            max(0.0, node.energy - taken), 4
+                        )
+                        self._adjust_kipu(
+                            organism,
+                            reserve_delta=taken,
+                            heat_delta=SPATIAL_HARVEST_HEAT_GAIN,
+                        )
+            organism.in_hearth = (
+                _distance((organism.x, organism.y), HEARTH_POS)
+                <= HEARTH_RADIUS
+            )
+            if organism.in_hearth:
+                self._adjust_kipu(
+                    organism,
+                    reserve_delta=SPATIAL_HEARTH_RESERVE_RECOVERY,
+                    heat_delta=-SPATIAL_HEARTH_HEAT_COOLING,
+                )
+            basal = (
+                SPATIAL_HEARTH_BASAL_BURN
+                if (organism.fallow_locked or organism.in_hearth)
+                else SPATIAL_BASAL_BURN
+            )
+            locomotion_ratio = (
+                step_dist / organism.max_speed
+                if organism.max_speed > 0.0
+                else 0.0
+            )
+            self._adjust_kipu(
+                organism,
+                reserve_delta=(
+                    -(basal + SPATIAL_LOCOMOTION_RESERVE_BURN * locomotion_ratio)
+                ),
+                heat_delta=SPATIAL_LOCOMOTION_HEAT_GAIN * locomotion_ratio,
+            )
+
+    def _apply_spatial_broadcast_burn(
+        self, active: str, context_fallow: bool
+    ) -> None:
+        if not self.spatial_mode:
+            return
+        broker = self.organisms.get(active)
+        if broker is None or context_fallow or broker.fallow_locked:
+            return
+        self._adjust_kipu(broker, reserve_delta=-SPATIAL_BROADCAST_BURN)
+
+    def _apply_hoard_reputation(self) -> None:
+        top_actor, share = self.kula_ledger.hoard_share()
+        if share < HOARD_SHARE_THRESHOLD:
+            return
+        for organism_id in BROKER_ROTATION:
+            organism = self.organisms[organism_id]
+            if (
+                top_actor != organism_id
+                and top_actor in organism.peer_reputation
+            ):
+                organism.update_reputation(top_actor, -0.06)
+
+    def _decay_reputations(self) -> None:
+        for organism_id in BROKER_ROTATION:
+            organism = self.organisms[organism_id]
+            for peer_id in sorted(organism.peer_reputation):
+                value = _as_float(
+                    organism.peer_reputation[peer_id],
+                    PEER_REPUTATION_INITIAL,
+                )
+                if value > PEER_REPUTATION_INITIAL:
+                    organism.update_reputation(
+                        peer_id,
+                        -min(
+                            PEER_REPUTATION_DECAY,
+                            value - PEER_REPUTATION_INITIAL,
+                        ),
+                    )
+                elif value < PEER_REPUTATION_INITIAL:
+                    organism.update_reputation(
+                        peer_id,
+                        min(
+                            PEER_REPUTATION_DECAY,
+                            PEER_REPUTATION_INITIAL - value,
+                        ),
+                    )
+
     def step_kuramoto(
-        self, player_cadence: float = 0.0, dt: float = 0.25
+        self,
+        player_cadence: float = 0.0,
+        dt: float = 0.25,
+        *,
+        spatial: bool | None = None,
     ) -> dict[str, Any]:
         """Advance the player anchor + 3 organisms one Kuramoto tick."""
+        use_spatial = (
+            bool(self.spatial_mode) if spatial is None else bool(spatial)
+        )
         dt = _clamp(_as_float(dt, 0.25), 0.0, 2.0)
         cadence = _clamp(_as_float(player_cadence, 0.0), 0.0, 3.0)
         self.player_phase = (
@@ -620,6 +1219,17 @@ class TribalCircle:
             pre_order >= SEAT6_AUDIT_R_THRESHOLD
             or top_share >= HOARD_SHARE_THRESHOLD
         )
+        actor_positions: dict[str, tuple[float, float]] = {
+            "player": (float(self.player_pos[0]), float(self.player_pos[1])),
+        }
+        actor_phases: dict[str, float] = {"player": self.player_phase}
+        for organism_id in BROKER_ROTATION:
+            organism = self.organisms[organism_id]
+            actor_positions[organism_id] = (
+                float(organism.x),
+                float(organism.y),
+            )
+            actor_phases[organism_id] = float(organism.phase)
         for organism_id in BROKER_ROTATION:
             organism = self.organisms[organism_id]
             theta = organism.phase
@@ -629,7 +1239,28 @@ class TribalCircle:
                 )
             else:
                 coupling = K_POSITIVE
-            sine = math.sin(psi - theta)
+            if use_spatial:
+                peers = [
+                    peer_id
+                    for peer_id in ("player",) + BROKER_ROTATION
+                    if peer_id != organism_id
+                ]
+                weighted_sine = 0.0
+                for peer_id in peers:
+                    distance = _distance(
+                        (
+                            self.organisms[organism_id].x,
+                            self.organisms[organism_id].y,
+                        ),
+                        actor_positions[peer_id],
+                    )
+                    weight = 1.0 / (1.0 + distance / 5.0)
+                    weighted_sine += weight * math.sin(
+                        actor_phases[peer_id] - theta
+                    )
+                sine = weighted_sine / max(1, len(peers))
+            else:
+                sine = math.sin(psi - theta)
             dtheta = organism.omega + coupling * pre_order * sine
             if (
                 organism_id == "seat6_trickster"
@@ -766,11 +1397,15 @@ class TribalCircle:
                 for key, value in sorted(organism.expected_delta.items())[:3]
             },
             "fallow_locked": bool(organism.fallow_locked),
+            "heard_last_decree": bool(organism.heard_last_decree),
             "heat": round(organism.kipu_state.heat, 4),
+            "in_hearth": bool(organism.in_hearth),
+            "intent": organism.intent,
             "last_action": organism.last_action,
             "last_mood": organism.last_mood,
             "last_peer_decree": peer,
             "peer_decree": peer,
+            "peer_reputation": organism.peer_reputation_snapshot(),
             "reserves": round(organism.kipu_state.reserves, 4),
             "ticks_since_action": int(organism.ticks_since_action),
         }
@@ -818,6 +1453,7 @@ class TribalCircle:
             },
             "last_peer_decree": peer,
             "order_param_R": round(self.order_param_R, 4),
+            "peer_reputation": organism.peer_reputation_snapshot(),
             "persona_hint": organism.persona_hint,
             "seat6_audit_active": bool(self.seat6_audit_active),
             "shamanic_role": organism.role,
@@ -860,11 +1496,14 @@ class TribalCircle:
                 if glyph == "KULA_CIRCULATE"
                 else (0.5 if glyph == "KULA_OFFER" else 0.0)
             )
+        target = str(getattr(decision, "target", "player") or "player")
+        if target not in KULA_ACTORS:
+            target = "player"
         return GlyphDecree(
             seq=0,
             glyph=glyph,
             issuer=organism.organism_id,
-            target="player",
+            target=target,
             scope=GLYPH_SCOPES[glyph],
             params={
                 "coupling": coupling,
@@ -885,6 +1524,12 @@ class TribalCircle:
         context_fallow: bool = False,
     ) -> tuple[GlyphDecree, dict[str, Any] | None]:
         raw = self._build_decree(organism, decision)
+        if self.spatial_mode:
+            raw = replace(
+                raw,
+                issuer_pos=(round(organism.x, 4), round(organism.y, 4)),
+                heard_by=self._heard_by_issuer(organism),
+            )
         kipu_state: Any = organism.kipu_state
         if context_fallow:
             kipu_state = {
@@ -893,15 +1538,38 @@ class TribalCircle:
                 "posture": POSTURE_FALLOW,
                 "reserves": organism.kipu_state.reserves,
             }
+        handoff_distance: float | None = None
+        if self.spatial_mode and raw.target != "world_commons":
+            issuer_pos = self._actor_position(organism.organism_id)
+            target_pos = self._actor_position(raw.target)
+            if issuer_pos is not None and target_pos is not None:
+                handoff_distance = _distance(issuer_pos, target_pos)
         verified = verify_glyph_decree(
             raw,
             kipu_state,
             self.kula_ledger.balances.get(organism.organism_id, 0.0),
+            handoff_distance=handoff_distance,
+            max_handoff_radius=HANDOFF_RADIUS,
         )
         stored = self.glyph_bus.publish(verified)
         transfer = None
+        raw_params = raw.params if isinstance(raw.params, Mapping) else {}
+        raw_kula_delta = _as_float(raw_params.get("kula_delta", 0.0), 0.0)
         params = stored.params if isinstance(stored.params, Mapping) else {}
         kula_delta = _as_float(params.get("kula_delta", 0.0), 0.0)
+        if (
+            self.spatial_mode
+            and raw_kula_delta > 0.0
+            and stored.cbf_reason == "kula_out_of_handoff_range"
+            and stored.target in self.kula_ledger.balances
+            and stored.target != stored.issuer
+        ):
+            transfer = {
+                "amount": 0.0,
+                "from": stored.issuer,
+                "status": "out_of_handoff_range",
+                "to": stored.target,
+            }
         if (
             kula_delta > 0.0
             and stored.target in self.kula_ledger.balances
@@ -923,6 +1591,19 @@ class TribalCircle:
                     )
                 except EventSchemaError:
                     pass
+                if self.spatial_mode:
+                    target_organism = self.organisms.get(stored.target)
+                    if target_organism is not None:
+                        needy = bool(
+                            target_organism.fallow_locked
+                            or target_organism.kipu_state.reserves < 0.45
+                        )
+                        self._apply_survival_aid(
+                            target_organism, amount
+                        )
+                        target_organism.update_reputation(
+                            stored.issuer, 0.18 if needy else 0.12
+                        )
         return stored, transfer
 
     def _organisms_snapshot(self, org_root: Path | None) -> dict[str, dict[str, Any]]:
@@ -934,14 +1615,16 @@ class TribalCircle:
                 if org_root is not None
                 else []
             )
-            peer = self.glyph_bus.last_peer_decree(exclude_issuer=organism_id)
+            peer = self._peer_decree_for(organism_id)
             peer_dict = peer.to_dict() if peer is not None else None
+            organism.heard_last_decree = peer is not None
             organism.last_peer_decree = peer_dict
             node = self._build_self_node(organism, peer_dict)
             entry = organism.to_snapshot(
                 learned_priors=learned, self_node=node
             )
             entry["jepa_source"] = self.jepa_source
+            entry["peer_reputation"] = organism.peer_reputation_snapshot()
             snapshot[organism_id] = entry
         return snapshot
 
@@ -964,6 +1647,8 @@ class TribalCircle:
             "preempted_by_seat6": bool(self.preempted_by_seat6),
             "recent_decrees": self.glyph_bus.recent_dicts(8),
             "seat6_audit_active": bool(self.seat6_audit_active),
+            "spatial": self.spatial_snapshot(),
+            "spatial_mode": bool(self.spatial_mode),
             "student_id": self.student_id,
         }
 
@@ -977,6 +1662,12 @@ class TribalCircle:
             self.student_id,
             self.saves_dir,
             sidecar_client=self.sidecar_client,
+            peer_reputation={
+                organism_id: self.organisms[
+                    organism_id
+                ].peer_reputation_snapshot()
+                for organism_id in BROKER_ROTATION
+            },
         )
 
     def _advance_kipu(
@@ -1078,8 +1769,9 @@ class TribalCircle:
             verdict, reason = grade_expected_delta(
                 dict(organism.expected_delta), actual_deltas
             )
-            peer = self.glyph_bus.last_peer_decree(exclude_issuer=organism_id)
+            peer = self._peer_decree_for(organism_id)
             peer_dict = peer.to_dict() if peer is not None else None
+            organism.heard_last_decree = peer is not None
             node = self._build_self_node(organism, peer_dict)
             organism.last_self_node = dict(node)
             organism.last_peer_decree = peer_dict
@@ -1223,6 +1915,28 @@ class TribalCircle:
             data["mpc_scores"] = (
                 dict(mpc_scores) if organism_id == active else {}
             )
+            if self.spatial_mode:
+                organism = self.organisms[organism_id]
+                peer_dict = data.get("peer_decree")
+                if isinstance(peer_dict, Mapping):
+                    issuer = str(peer_dict.get("issuer") or "")
+                    if (
+                        issuer
+                        and issuer != organism_id
+                        and issuer in organism.peer_reputation
+                    ):
+                        verdict = str(data.get("verdict") or "")
+                        surprise = _as_float(
+                            organism.last_surprise_l2, 0.0
+                        )
+                        if verdict == "FALSIFIED" or surprise >= 0.30:
+                            organism.update_reputation(issuer, -0.08)
+                        elif verdict == "CONFIRMED" or surprise < 0.15:
+                            organism.update_reputation(issuer, 0.04)
+                organism.last_self_node = self._build_self_node(
+                    organism, peer_dict
+                )
+                data["self_node"] = dict(organism.last_self_node)
         return step_data
 
     def _run_broker(
@@ -1410,7 +2124,12 @@ class TribalCircle:
                 "drifted_dims": list(organism.last_drifted_dims),
                 "expected_delta": dict(organism.expected_delta),
                 "gate": data["gate"],
+                "heard_last_decree": bool(
+                    organism.heard_last_decree
+                ),
                 "hypothesis_reason": organism.hypothesis_reason,
+                "in_hearth": bool(organism.in_hearth),
+                "intent": organism.intent,
                 "jepa_source": data.get("jepa_source", self.jepa_source),
                 "kind": "game.self_turn",
                 "kula_balance": round(
@@ -1423,16 +2142,20 @@ class TribalCircle:
                 "order_param_R": round(self.order_param_R, 4),
                 "organism_id": organism_id,
                 "peer_decree": data["peer_decree"],
+                "peer_reputation": organism.peer_reputation_snapshot(),
                 "prev_hypothesis_verdict": organism.last_hypothesis_verdict,
                 "regime": organism.last_regime,
                 "seat6_audit_active": bool(self.seat6_audit_active),
                 "self_node": data["self_node"],
                 "self_vec": list(data.get("self_vec") or []),
                 "source": data["source"],
+                "spatial_mode": bool(self.spatial_mode),
                 "student_id": student_id,
                 "surprise_l2": round(organism.last_surprise_l2, 4),
                 "was_broker": bool(data["was_broker"]),
                 "world_state_vec": list(data.get("world_state_vec") or []),
+                "x": round(organism.x, 4),
+                "y": round(organism.y, 4),
             }
             stored = SimArchive(org_dir / ARCHIVE_FILENAME).append(record)
             archived[organism_id] = int(stored["seq"])
@@ -1449,6 +2172,9 @@ class TribalCircle:
         kula_gift_amount: float = 0.0,
         *,
         transport: Any = None,
+        spatial_mode: bool | None = None,
+        player_pos: Any = None,
+        player_move: Any = None,
     ) -> dict[str, Any]:
         """Advance the shared world one tick with exactly one LLM broker call."""
         context_map = dict(context) if isinstance(context, Mapping) else {}
@@ -1459,23 +2185,74 @@ class TribalCircle:
         context_fallow = bool(context_map.get("fallow_locked", False))
         _raw, _speed, cadence, _wobble = _context_values(context_map)
 
+        spatial_active = bool(
+            self.spatial_mode
+            or spatial_mode
+            or player_pos is not None
+            or player_move is not None
+        )
+        if spatial_active:
+            self.spatial_mode = True
+            self._update_player_position(
+                context_map,
+                player_pos=player_pos,
+                player_move=player_move,
+            )
+            self._regenerate_nodes()
+
         gift_actual = 0.0
+        player_gift_status = "none"
         gift_to = str(kula_gift_to) if kula_gift_to else None
         if gift_to in self.kula_ledger.balances and gift_to != "player":
-            gift_actual = self.kula_ledger.transfer(
-                "player", gift_to, kula_gift_amount
-            )
+            blocked = False
+            if spatial_active and gift_to in self.organisms:
+                recipient = self.organisms[gift_to]
+                distance = _distance(
+                    (self.player_pos[0], self.player_pos[1]),
+                    (recipient.x, recipient.y),
+                )
+                if distance > HANDOFF_RADIUS:
+                    blocked = True
+                    player_gift_status = "out_of_handoff_range"
+            if not blocked:
+                needy = False
+                if spatial_active and gift_to in self.organisms:
+                    recipient = self.organisms[gift_to]
+                    needy = bool(
+                        recipient.fallow_locked
+                        or recipient.kipu_state.reserves < 0.45
+                    )
+                gift_actual = self.kula_ledger.transfer(
+                    "player", gift_to, kula_gift_amount
+                )
+                if gift_actual > 0.0:
+                    player_gift_status = "delivered"
+                    if spatial_active and gift_to in self.organisms:
+                        recipient = self.organisms[gift_to]
+                        self._apply_survival_aid(
+                            recipient, gift_actual
+                        )
+                        recipient.update_reputation(
+                            "player", 0.18 if needy else 0.12
+                        )
+        self.last_player_gift_status = player_gift_status
         demurrage_events = self.kula_ledger.apply_demurrage()
         received_kula = {
             organism_id: bool(gift_to == organism_id and gift_actual > 0.0)
             for organism_id in BROKER_ROTATION
         }
 
-        self.step_kuramoto(cadence, dt=0.25)
+        self.step_kuramoto(
+            cadence, dt=0.25, spatial=spatial_active
+        )
         self._advance_kipu(
             context_map, player_action, context_fallow, received_kula
         )
         active = self.select_active_broker(context_fallow=context_fallow)
+        if spatial_active:
+            self._apply_spatial_broadcast_burn(
+                active, context_fallow
+            )
         step_data = self._prepare_turn(
             context_map,
             player_action,
@@ -1514,6 +2291,10 @@ class TribalCircle:
             except Exception:
                 pass
         self._run_non_brokers(active, step_data, context_fallow)
+        if spatial_active:
+            self._step_spatial_survival()
+            self._apply_hoard_reputation()
+            self._decay_reputations()
         archived = self._archive_organisms(saves, student_id, step_data)
 
         snapshot = self.state_snapshot()
@@ -1525,19 +2306,47 @@ class TribalCircle:
                 "kula_gift": {
                     "amount": gift_actual,
                     "from": "player",
+                    "status": self.last_player_gift_status,
                     "to": gift_to,
                 },
                 "kula_transfer": kula_transfer,
                 "mpc_scores": dict(self.last_mpc_scores),
+                "player_gift_status": self.last_player_gift_status,
                 "settled_demurrage_events": demurrage_events,
+                "spatial": self.spatial_snapshot(),
             }
         )
         self.last_step = snapshot
         return snapshot
 
 
+def _latest_peer_reputation(
+    organism_dir: Path,
+) -> dict[str, float] | None:
+    archive_path = organism_dir / ARCHIVE_FILENAME
+    if not archive_path.is_file():
+        return None
+    try:
+        records = SimArchive(archive_path).read_all()
+    except CharterViolation:
+        return None
+    for record in reversed(records):
+        raw = record.get("peer_reputation")
+        if not isinstance(raw, Mapping):
+            continue
+        return {
+            str(peer_id): round(_clamp01(value, PEER_REPUTATION_INITIAL), 4)
+            for peer_id, value in sorted(
+                raw.items(), key=lambda item: str(item[0])
+            )
+        }
+    return None
+
+
 def _render_chronicle(
-    student_id: str, reports: Mapping[str, Mapping[str, Any]]
+    student_id: str,
+    reports: Mapping[str, Mapping[str, Any]],
+    peer_reputation: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> str:
     lines = [
         "# TRIBAL_CHRONICLE — %s" % student_id,
@@ -1583,6 +2392,51 @@ def _render_chronicle(
         else:
             lines.append("- (none yet)")
         lines.append("")
+    reputation_rows: dict[str, dict[str, float]] = {}
+    for organism_id in ORGANISM_ROSTER:
+        raw = None
+        if isinstance(peer_reputation, Mapping):
+            raw = peer_reputation.get(organism_id)
+        if not isinstance(raw, Mapping):
+            raw = (reports.get(organism_id) or {}).get(
+                "peer_reputation"
+            )
+        if isinstance(raw, Mapping):
+            reputation_rows[organism_id] = {
+                str(peer_id): round(
+                    _clamp01(value, PEER_REPUTATION_INITIAL), 4
+                )
+                for peer_id, value in sorted(
+                    raw.items(), key=lambda item: str(item[0])
+                )
+            }
+    if reputation_rows:
+        lines.extend(
+            [
+                "## Peer Reputation Matrix",
+                "",
+                "| organism | player | harbor_keeper | tide_weaver | seat6_trickster |",
+                "| --- | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for organism_id in ORGANISM_ROSTER:
+            row = reputation_rows.get(organism_id, {})
+            cells = []
+            for target in ("player",) + ORGANISM_ROSTER:
+                if target == organism_id:
+                    cells.append("—")
+                else:
+                    cells.append(
+                        "%.4f"
+                        % _clamp01(
+                            row.get(target, PEER_REPUTATION_INITIAL),
+                            PEER_REPUTATION_INITIAL,
+                        )
+                    )
+            lines.append(
+                "| %s | %s |" % (organism_id, " | ".join(cells))
+            )
+        lines.append("")
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
@@ -1590,6 +2444,7 @@ def consolidate_tribe(
     student_id: str,
     saves_dir: Path | str,
     sidecar_client: Any = None,
+    peer_reputation: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run each organism's dream cycle independently, then write chronicle.
 
@@ -1601,12 +2456,39 @@ def consolidate_tribe(
     student_id = validate_student_id(student_id)
     org_root = organism_root(saves_dir, student_id)
     reports: dict[str, dict[str, Any]] = {}
+    reputation_by_organism: dict[str, dict[str, float] | None] = {}
     for organism_id in ORGANISM_ROSTER:
         org_dir = organism_save_dir(saves_dir, student_id, organism_id)
         org_dir.mkdir(parents=True, exist_ok=True)
-        reports[organism_id] = run_dream_cycle(organism_id, org_root)
+        raw_reputation = None
+        if isinstance(peer_reputation, Mapping):
+            candidate = peer_reputation.get(organism_id)
+            if isinstance(candidate, Mapping):
+                raw_reputation = {
+                    str(peer_id): round(
+                        _clamp01(value, PEER_REPUTATION_INITIAL), 4
+                    )
+                    for peer_id, value in sorted(
+                        candidate.items(), key=lambda item: str(item[0])
+                    )
+                }
+        if raw_reputation is None:
+            raw_reputation = _latest_peer_reputation(org_dir)
+        reputation_by_organism[organism_id] = raw_reputation
+        reports[organism_id] = run_dream_cycle(
+            organism_id,
+            org_root,
+            peer_reputation=raw_reputation,
+        )
     chronicle_path = org_root / TRIBAL_CHRONICLE_FILENAME
-    atomic_write_text(chronicle_path, _render_chronicle(student_id, reports))
+    atomic_write_text(
+        chronicle_path,
+        _render_chronicle(
+            student_id,
+            reports,
+            peer_reputation=reputation_by_organism,
+        ),
+    )
 
     if sidecar_client is None:
         sidecar_client = _sidecar_client_from_env()
@@ -1654,12 +2536,21 @@ def consolidate_tribe(
 
 
 __all__ = [
+    "ARENA_RADIUS",
     "BROKER_ROTATION",
+    "DEFAULT_MAX_SPEEDS",
     "DEFAULT_ORGANISMS",
+    "DEFAULT_RESOURCE_NODE_LAYOUT",
+    "DEFAULT_SPAWN_POSITIONS",
     "DEMURRAGE_RATE",
     "GLYPH_TO_LEGACY_ACTION",
     "GlyphBus",
     "GlyphDecree",
+    "HANDOFF_RADIUS",
+    "HARVEST_RADIUS",
+    "HEARING_RADIUS",
+    "HEARTH_POS",
+    "HEARTH_RADIUS",
     "HOARD_SHARE_THRESHOLD",
     "KULA_ACTORS",
     "KULA_CIRCULATING_ACTORS",
@@ -1671,6 +2562,9 @@ __all__ = [
     "ORGANISM_ROSTER",
     "OrganismMind",
     "OrganismProfile",
+    "PLAYER_DEFAULT_POS",
+    "PEER_REPUTATION_INITIAL",
+    "ResourceNode",
     "SEAT6_AUDIT_R_THRESHOLD",
     "SOFT_CAP",
     "TOTAL_KULA",

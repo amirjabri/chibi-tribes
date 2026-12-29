@@ -506,6 +506,12 @@ def create_app(
                     status_code=400, detail="unknown kula_gift_to"
                 )
         gift_amount = payload.get("kula_gift_amount", 0.0)
+        spatial_mode = payload.get("spatial_mode")
+        if spatial_mode is not None and not isinstance(spatial_mode, bool):
+            raise HTTPException(
+                status_code=400,
+                detail="payload.spatial_mode must be a boolean",
+            )
         try:
             snapshot = circle.step(
                 context=dict(context or {}),
@@ -518,6 +524,9 @@ def create_app(
                     float(gift_amount) if gift_amount is not None else 0.0
                 ),
                 transport=state.transport,
+                spatial_mode=spatial_mode,
+                player_pos=payload.get("player_pos"),
+                player_move=payload.get("player_move"),
             )
         except (CharterViolation, TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -549,11 +558,21 @@ def create_app(
     ) -> dict[str, Any]:
         body = payload or {}
         student_id = _student(str(body.get("student_id", "demo")))
+        circle = state.tribes.get(student_id)
+        peer_reputation = None
+        if circle is not None:
+            peer_reputation = {
+                organism_id: circle.organisms[
+                    organism_id
+                ].peer_reputation_snapshot()
+                for organism_id in circle.organisms
+            }
         try:
             report = consolidate_tribe(
                 student_id,
                 state.saves_dir,
                 sidecar_client=state.jepa_client,
+                peer_reputation=peer_reputation,
             )
         except CharterViolation as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

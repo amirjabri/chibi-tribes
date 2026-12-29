@@ -18,9 +18,11 @@ runs on the same Intel laptop as the harness and produces byte-stable JSON.
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import os
+import socket
 import threading
 import urllib.parse
 import urllib.request
@@ -302,6 +304,8 @@ class JepaSidecar:
         self.trunk_bias = [0.0] * self.hidden_dim
         self.ema_trunk_weights = _copy_matrix(self.trunk_weights)
         self.ema_trunk_bias = _copy_vec(self.trunk_bias)
+        self.hidden_scale = [1.0] * self.hidden_dim
+        self.hidden_offset = [0.0] * self.hidden_dim
         self.head_weights: dict[str, list[list[float]]] = {}
         self.head_bias: dict[str, list[float]] = {}
         self.head_trained: set[str] = set()
@@ -318,19 +322,23 @@ class JepaSidecar:
         self.training_count = 0
         self.last_training: dict[str, Any] | None = None
 
-    @staticmethod
     def _trunk_forward(
+        self,
         input_vec: Sequence[float],
         weights: Sequence[Sequence[float]],
         bias: Sequence[float],
     ) -> list[float]:
         hidden: list[float] = []
-        for row, offset in zip(weights, bias):
+        for unit, (row, offset) in enumerate(zip(weights, bias)):
             total = float(offset)
             for index, weight in enumerate(row):
                 if index < len(input_vec):
                     total += float(weight) * float(input_vec[index])
-            hidden.append(math.tanh(total))
+            value = math.tanh(total)
+            hidden.append(
+                value * self.hidden_scale[unit]
+                + self.hidden_offset[unit]
+            )
         return hidden
 
     @staticmethod
@@ -371,6 +379,90 @@ class JepaSidecar:
             self.head_weights[organism] if head_w is None else head_w,
             self.head_bias[organism] if head_b is None else head_b,
         )
+
+    @staticmethod
+    def _remap_head(
+        weights: Sequence[Sequence[float]],
+        bias: Sequence[float],
+        alphas: Sequence[float],
+        betas: Sequence[float],
+    ) -> tuple[list[list[float]], list[float]]:
+        remapped_weights: list[list[float]] = []
+        remapped_bias: list[float] = []
+        for row, offset in zip(weights, bias):
+            remapped_weights.append(
+                [
+                    float(weight) * float(alphas[index])
+                    for index, weight in enumerate(row)
+                ]
+            )
+            remapped_bias.append(
+                float(offset)
+                + sum(
+                    float(weight) * float(betas[index])
+                    for index, weight in enumerate(row)
+                )
+            )
+        return remapped_weights, remapped_bias
+
+    def _normalize_hidden_geometry(
+        self,
+        pooled: Sequence[Mapping[str, Any]],
+        target_std: float = 0.25,
+    ) -> tuple[list[float], list[float]]:
+        """VICReg variance target: standardize each trunk dim to target_std.
+
+        Returns ``(alphas, betas)`` so linear heads can be remapped exactly
+        (``h_old = alpha * h_new + beta``) without changing predictions.
+        """
+        if not pooled:
+            return (
+                [1.0] * self.hidden_dim,
+                [0.0] * self.hidden_dim,
+            )
+        rows = []
+        for sample in pooled:
+            input_vec = (
+                list(sample["world"])
+                + list(sample["self"])
+                + list(sample["action"])
+            )
+            rows.append(
+                self._trunk_forward(
+                    input_vec, self.trunk_weights, self.trunk_bias
+                )
+            )
+        count = float(len(rows))
+        means = [
+            sum(row[j] for row in rows) / count
+            for j in range(self.hidden_dim)
+        ]
+        stds = [
+            math.sqrt(
+                sum((row[j] - means[j]) ** 2 for row in rows) / count
+                + 1e-8
+            )
+            for j in range(self.hidden_dim)
+        ]
+        old_scale = list(self.hidden_scale)
+        old_offset = list(self.hidden_offset)
+        new_scale: list[float] = []
+        new_offset: list[float] = []
+        alphas: list[float] = []
+        betas: list[float] = []
+        for j in range(self.hidden_dim):
+            factor = target_std / max(stds[j], 0.02)
+            scale = old_scale[j] * factor
+            offset = (old_offset[j] - means[j]) * factor
+            new_scale.append(scale)
+            new_offset.append(offset)
+            alpha = old_scale[j] / scale if scale else 1.0
+            beta = old_offset[j] - alpha * offset
+            alphas.append(alpha)
+            betas.append(beta)
+        self.hidden_scale = new_scale
+        self.hidden_offset = new_offset
+        return alphas, betas
 
     def _session(self, session_id: Any) -> dict[str, Any]:
         key = str(session_id or "default")
@@ -758,6 +850,8 @@ class JepaSidecar:
                     "ema_updated": False,
                     "epochs": 0,
                     "invariance_loss": 0.0,
+                    "mean_dim_std": 0.0,
+                    "min_dim_std": 0.0,
                     "name": "vicreg_ema_pooled_trunk",
                     "samples": 0,
                     "trunk_frozen": False,
@@ -877,6 +971,59 @@ class JepaSidecar:
                         grad_w[j][index] += (
                             hidden_error[j] * input_vec[index] / count
                         )
+            # VICReg variance term: keep hidden dimensions from collapsing.
+            batch_hiddens = []
+            for sample in pooled:
+                sample_input = (
+                    list(sample["world"])
+                    + list(sample["self"])
+                    + list(sample["action"])
+                )
+                batch_hiddens.append(
+                    self._trunk_forward(
+                        sample_input, trunk_w, trunk_b
+                    )
+                )
+            batch_count = float(len(pooled))
+            dim_means = [
+                sum(hidden[j] for hidden in batch_hiddens) / batch_count
+                for j in range(self.hidden_dim)
+            ]
+            dim_stds = [
+                math.sqrt(
+                    sum(
+                        (hidden[j] - dim_means[j]) ** 2
+                        for hidden in batch_hiddens
+                    )
+                    / batch_count
+                    + 1e-8
+                )
+                for j in range(self.hidden_dim)
+            ]
+            variance_weight = 4.0
+            for sample_index, sample in enumerate(pooled):
+                sample_input = (
+                    list(sample["world"])
+                    + list(sample["self"])
+                    + list(sample["action"])
+                )
+                hidden = batch_hiddens[sample_index]
+                for j in range(self.hidden_dim):
+                    if dim_stds[j] >= 0.5:
+                        continue
+                    grad_h = (
+                        -(1.0 / self.hidden_dim)
+                        * (hidden[j] - dim_means[j])
+                        / (batch_count * max(dim_stds[j], 1e-6))
+                    )
+                    dz = (
+                        variance_weight
+                        * grad_h
+                        * (1.0 - hidden[j] * hidden[j])
+                    )
+                    grad_b[j] += dz
+                    for index in range(self.input_dim):
+                        grad_w[j][index] += dz * sample_input[index]
             for index in range(SELF_DIM):
                 pool_b[index] = _clamp(
                     pool_b[index] - learning_rate * grad_pb[index], -2.0, 2.0
@@ -908,15 +1055,61 @@ class JepaSidecar:
         self.trunk_bias = _copy_vec(ema_b)
         self.ema_trunk_weights = _copy_matrix(ema_w)
         self.ema_trunk_bias = _copy_vec(ema_b)
+        alphas, betas = self._normalize_hidden_geometry(pooled)
+        pool_w, pool_b = self._remap_head(
+            pool_w, pool_b, alphas, betas
+        )
+        for organism in ORGANISMS:
+            remapped_w, remapped_b = self._remap_head(
+                self.head_weights[organism],
+                self.head_bias[organism],
+                alphas,
+                betas,
+            )
+            self.head_weights[organism] = remapped_w
+            self.head_bias[organism] = remapped_b
         after, invariance, variance, covariance = evaluate(
             self.trunk_weights, self.trunk_bias
         )
+        hidden_rows = []
+        for sample in pooled:
+            input_vec = (
+                list(sample["world"])
+                + list(sample["self"])
+                + list(sample["action"])
+            )
+            hidden_rows.append(
+                self._trunk_forward(
+                    input_vec, self.trunk_weights, self.trunk_bias
+                )
+            )
+        hidden_count = max(1, len(hidden_rows))
+        dim_means = [
+            sum(row[j] for row in hidden_rows) / hidden_count
+            for j in range(self.hidden_dim)
+        ]
+        dim_stds = [
+            math.sqrt(
+                sum(
+                    (row[j] - dim_means[j]) ** 2 for row in hidden_rows
+                )
+                / hidden_count
+            )
+            for j in range(self.hidden_dim)
+        ]
+        min_dim_std = round(min(dim_stds), 6) if dim_stds else 0.0
+        mean_dim_std = (
+            round(sum(dim_stds) / len(dim_stds), 6) if dim_stds else 0.0
+        )
         metrics = {
             "covariance_loss": round(covariance, 6),
+            "dim_std": _round_vec(dim_stds, 6),
             "ema_decay": self.ema_decay,
             "ema_updated": True,
             "epochs": epochs,
             "invariance_loss": round(invariance, 6),
+            "mean_dim_std": mean_dim_std,
+            "min_dim_std": min_dim_std,
             "name": "vicreg_ema_pooled_trunk",
             "samples": len(pooled),
             "trunk_frozen": True,
@@ -1119,8 +1312,22 @@ class JepaSidecar:
                 }
                 self.last_training = report
                 return report
-            phase1, pooled_w, pooled_b = self._phase1_pooled(pooled)
-            per_head = self._phase2_heads(per_org, pooled_w, pooled_b)
+            training_per_org = {
+                organism: _downsample_transitions(
+                    per_org.get(organism, []),
+                    MAX_TRANSITIONS_PER_ORGANISM,
+                )
+                for organism in ORGANISMS
+            }
+            training_pooled = _downsample_transitions(
+                pooled, MAX_POOLED_TRANSITIONS
+            )
+            phase1, pooled_w, pooled_b = self._phase1_pooled(
+                training_pooled
+            )
+            per_head = self._phase2_heads(
+                training_per_org, pooled_w, pooled_b
+            )
             promoted_heads = [
                 organism
                 for organism in ORGANISMS
@@ -1170,12 +1377,14 @@ class JepaSidecar:
                     organism: per_head[organism].get("loss", 0.0)
                     for organism in ORGANISMS
                 },
+                "min_dim_std": phase1.get("min_dim_std", 0.0),
                 "ok": True,
                 "per_head": per_head,
                 "per_head_metrics": per_head,
                 "phase1": phase1,
                 "phase1_loss": phase1.get("vicreg_loss", 0.0),
                 "phase2": phase2,
+                "pooled_samples": len(training_pooled),
                 "promoted": all_promoted,
                 "promoted_heads": promoted_heads,
                 "samples": total,
@@ -1260,6 +1469,25 @@ def _transition_sample(entry: Any) -> dict[str, Any] | None:
         "target": _pad(next_self, SELF_DIM, 0.0),
         "world": _pad(world, WORLD_DIM, 0.0),
     }
+
+
+MAX_TRANSITIONS_PER_ORGANISM = 64
+MAX_POOLED_TRANSITIONS = 192
+
+
+def _downsample_transitions(
+    transitions: Sequence[Mapping[str, Any]], limit: int
+) -> list[Mapping[str, Any]]:
+    items = list(transitions)
+    if limit <= 0 or len(items) <= limit:
+        return items
+    if limit == 1:
+        return [items[-1]]
+    last = len(items) - 1
+    return [
+        items[int(round(index * last / float(limit - 1)))]
+        for index in range(limit)
+    ]
 
 
 def _normalize_transition_groups(
@@ -1373,6 +1601,7 @@ class JepaSidecarServer(ThreadingHTTPServer):
 class _SidecarHandler(BaseHTTPRequestHandler):
     server_version = "JepaSidecar/1.0"
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
         return
@@ -1468,6 +1697,7 @@ class JepaSidecarClient:
         *,
         timeout_s: float = DEFAULT_TIMEOUT_S,
         transport: Callable[..., Mapping[str, Any]] | None = None,
+        keepalive: bool = False,
     ) -> None:
         url = str(base_url or "").rstrip("/")
         if not loopback_url_ok(url):
@@ -1477,6 +1707,21 @@ class JepaSidecarClient:
         self.base_url = url
         self.timeout_s = float(timeout_s)
         self.transport = transport
+        self.keepalive = bool(keepalive)
+        self._http_connection: http.client.HTTPConnection | None = None
+        parts = urllib.parse.urlsplit(url)
+        self._scheme = parts.scheme
+        self._host = parts.hostname or "127.0.0.1"
+        self._port = parts.port or (443 if parts.scheme == "https" else 80)
+        self._base_path = parts.path.rstrip("/")
+
+    def _close_connection(self) -> None:
+        if self._http_connection is not None:
+            try:
+                self._http_connection.close()
+            except Exception:
+                pass
+            self._http_connection = None
 
     def _request(
         self,
@@ -1494,23 +1739,76 @@ class JepaSidecarClient:
                 encoded = json.dumps(
                     body, sort_keys=True, allow_nan=False
                 ).encode("utf-8")
-                request = urllib.request.Request(
-                    url,
-                    data=encoded if method == "POST" else None,
-                    headers={
-                        "Accept": "application/json",
-                        "Content-Type": "application/json",
-                    },
-                    method=method,
-                )
-                opener = urllib.request.build_opener(
-                    urllib.request.ProxyHandler({})
-                )
-                with opener.open(request, timeout=self.timeout_s) as response:
-                    reply = json.loads(
-                        response.read().decode("utf-8", "replace")
+                full_path = (self._base_path or "") + path
+                if self.keepalive and self._scheme == "http":
+                    if self._http_connection is None:
+                        self._http_connection = http.client.HTTPConnection(
+                            self._host,
+                            self._port,
+                            timeout=self.timeout_s,
+                        )
+                    connection = self._http_connection
+                    try:
+                        if connection.sock is None:
+                            connection.connect()
+                            connection.sock.setsockopt(
+                                socket.IPPROTO_TCP, socket.TCP_NODELAY, 1
+                            )
+                        connection.request(
+                            method,
+                            full_path,
+                            body=(
+                                encoded if method == "POST" else None
+                            ),
+                            headers={
+                                "Accept": "application/json",
+                                "Connection": "keep-alive",
+                                "Content-Type": "application/json",
+                            },
+                        )
+                        response = connection.getresponse()
+                        raw = response.read()
+                        status = int(response.status)
+                        if response.will_close:
+                            self._close_connection()
+                    except Exception:
+                        self._close_connection()
+                        return None
+                    if status >= 400:
+                        self._close_connection()
+                        return None
+                else:
+                    connection_class = (
+                        http.client.HTTPSConnection
+                        if self._scheme == "https"
+                        else http.client.HTTPConnection
                     )
+                    connection = connection_class(
+                        self._host, self._port, timeout=self.timeout_s
+                    )
+                    try:
+                        connection.request(
+                            method,
+                            full_path,
+                            body=(
+                                encoded if method == "POST" else None
+                            ),
+                            headers={
+                                "Accept": "application/json",
+                                "Connection": "close",
+                                "Content-Type": "application/json",
+                            },
+                        )
+                        response = connection.getresponse()
+                        raw = response.read()
+                        status = int(response.status)
+                    finally:
+                        connection.close()
+                    if status >= 400:
+                        return None
+                reply = json.loads(raw.decode("utf-8", "replace"))
         except Exception:
+            self._close_connection()
             return None
         if isinstance(reply, Mapping):
             if reply.get("ok") is False:
@@ -1619,7 +1917,7 @@ class JepaSidecarClient:
     train = train_offline
 
     def close(self) -> None:
-        return None
+        self._close_connection()
 
     def __enter__(self) -> "JepaSidecarClient":
         return self

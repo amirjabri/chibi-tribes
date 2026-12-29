@@ -87,6 +87,29 @@ _TRIBE_SCOPE = {
     "seat6_trickster": "world.phase",
 }
 
+_SPATIAL_HEARING_RADIUS = 6.5
+_SPATIAL_HANDOFF_RADIUS = 3.5
+_SPATIAL_HEARTH_RADIUS = 2.6
+_SPATIAL_ARENA_RADIUS = 10.0
+_SPATIAL_PLAYER_DEFAULT = (0.0, -2.2)
+_SPATIAL_NODE_LAYOUT = (
+    ("node_N", 0.0, 6.5),
+    ("node_S", 0.0, -6.5),
+    ("node_E", 6.5, 0.0),
+    ("node_W", -6.5, 0.0),
+)
+_SPATIAL_ORBIT_RADII = {
+    "harbor_keeper": 2.8,
+    "tide_weaver": 3.4,
+    "seat6_trickster": 4.0,
+}
+_MOCK_CLEARING_LINES = (
+    "The clearing hums in mock orbit.",
+    "Mock lanterns turn with the wind.",
+    "Witnesses lean toward the speaker.",
+    "The ring settles into a gentle pulse.",
+)
+
 Transport = Callable[[str, Mapping[str, Any], float], Mapping[str, Any]]
 
 
@@ -140,6 +163,213 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
     if not math.isfinite(number):
         return default
     return number
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, float(value)))
+
+
+def _point2(value: Any, default: tuple[float, float]) -> list[float]:
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        x = _safe_float(value[0], default[0])
+        y = _safe_float(value[1], default[1])
+        if math.isfinite(x) and math.isfinite(y):
+            return [round(x, 4), round(y, 4)]
+    return [float(default[0]), float(default[1])]
+
+
+def _mock_organism_positions(turn: int) -> dict[str, list[float]]:
+    positions: dict[str, list[float]] = {}
+    for index, organism_id in enumerate(_TRIBE_IDS):
+        angle = 0.45 * float(turn) + index * (2.0 * math.pi / 3.0)
+        radius = _SPATIAL_ORBIT_RADII[organism_id]
+        positions[organism_id] = [
+            round(radius * math.cos(angle), 4),
+            round(radius * math.sin(angle), 4),
+        ]
+    return positions
+
+
+def _mock_node_energies(turn: int) -> dict[str, float]:
+    energies: dict[str, float] = {}
+    for index, (node_id, _x, _y) in enumerate(_SPATIAL_NODE_LAYOUT):
+        energy = 0.55 + 0.30 * math.sin(0.55 * float(turn) + index * 1.5708)
+        energies[node_id] = round(_clamp(energy, 0.15, 1.0), 4)
+    return energies
+
+
+def _normalize_tribe_reply(reply: Any) -> dict[str, Any]:
+    """Normalize one tribal reply and preserve the ff65fed decision fields."""
+    raw = dict(reply) if isinstance(reply, Mapping) else {}
+    organisms_raw = raw.get("organisms")
+    organisms: dict[str, dict[str, Any]] = {}
+    if isinstance(organisms_raw, Mapping):
+        for key, value in organisms_raw.items():
+            organisms[str(key)] = dict(value) if isinstance(value, Mapping) else {}
+    active = str(raw.get("active_broker") or "")
+    active_org = organisms.get(active, {})
+
+    def pick(name: str, default: str = "") -> str:
+        value = raw.get(name)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            value = active_org.get(name)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return default
+        return str(value)
+
+    gate = pick("gate", "OFFLINE_FALLBACK")
+    line = pick("line", "")
+    belief = pick("belief_update", "")
+    if not belief and active_org.get("active_belief") not in (None, ""):
+        belief = str(active_org.get("active_belief"))
+    source = pick("source", "")
+    model_id = pick("model_id", "")
+
+    spatial_raw = raw.get("spatial")
+    spatial = dict(spatial_raw) if isinstance(spatial_raw, Mapping) else {}
+    spatial_orgs_raw = spatial.get("organisms")
+    spatial_orgs: dict[str, dict[str, Any]] = {}
+    if isinstance(spatial_orgs_raw, Mapping):
+        for key, value in spatial_orgs_raw.items():
+            spatial_orgs[str(key)] = dict(value) if isinstance(value, Mapping) else {}
+    for organism_id in _TRIBE_IDS:
+        entry = spatial_orgs.setdefault(organism_id, {})
+        org = organisms.get(organism_id, {})
+        if not entry.get("intent") and org.get("intent"):
+            entry["intent"] = str(org["intent"])
+        entry.setdefault("intent", "SWARMALATOR_ORBIT")
+        entry["in_hearth"] = bool(entry.get("in_hearth", org.get("in_hearth", False)))
+        entry["heard_last_decree"] = bool(
+            entry.get("heard_last_decree", org.get("heard_last_decree", False))
+        )
+        if not isinstance(entry.get("peer_reputation"), Mapping):
+            raw_rep = org.get("peer_reputation")
+            entry["peer_reputation"] = (
+                dict(raw_rep) if isinstance(raw_rep, Mapping) else {}
+            )
+        if not isinstance(entry.get("pos"), (list, tuple)) or len(entry["pos"]) != 2:
+            pos = org.get("pos")
+            if not isinstance(pos, (list, tuple)) or len(pos) != 2:
+                pos = [
+                    _safe_float(org.get("x"), 0.0),
+                    _safe_float(org.get("y"), 0.0),
+                ]
+            entry["pos"] = [_safe_float(pos[0], 0.0), _safe_float(pos[1], 0.0)]
+        entry["pos"] = [
+            round(_safe_float(entry["pos"][0], 0.0), 4),
+            round(_safe_float(entry["pos"][1], 0.0), 4),
+        ]
+        org.setdefault("x", entry["pos"][0])
+        org.setdefault("y", entry["pos"][1])
+        org.setdefault("intent", entry["intent"])
+        org.setdefault("in_hearth", entry["in_hearth"])
+        org.setdefault("heard_last_decree", entry["heard_last_decree"])
+        if not isinstance(org.get("peer_reputation"), Mapping):
+            org["peer_reputation"] = dict(entry["peer_reputation"])
+
+    nodes_raw = spatial.get("nodes")
+    nodes: dict[str, dict[str, Any]] = {}
+    if isinstance(nodes_raw, Mapping):
+        for key, value in nodes_raw.items():
+            nodes[str(key)] = dict(value) if isinstance(value, Mapping) else {}
+    if not nodes:
+        for node_id, x, y in _SPATIAL_NODE_LAYOUT:
+            nodes[node_id] = {
+                "energy": 0.85,
+                "harvest_yield": 0.22,
+                "max_energy": 1.0,
+                "node_id": node_id,
+                "regen_rate": 0.035,
+                "x": x,
+                "y": y,
+            }
+    spatial.setdefault(
+        "hearth",
+        {"radius": _SPATIAL_HEARTH_RADIUS, "x": 0.0, "y": 0.0},
+    )
+    spatial["nodes"] = nodes
+    spatial["organisms"] = spatial_orgs
+    spatial["player_pos"] = _point2(
+        spatial.get("player_pos", raw.get("player_pos")), _SPATIAL_PLAYER_DEFAULT
+    )
+    spatial["player_gift_status"] = str(
+        spatial.get("player_gift_status")
+        or raw.get("player_gift_status")
+        or "none"
+    )
+    spatial["active"] = bool(
+        spatial.get("active", spatial.get("spatial_mode", raw.get("spatial_mode", False)))
+    )
+    spatial["spatial_mode"] = bool(
+        spatial.get("spatial_mode", spatial.get("active", False))
+    )
+
+    decree_raw = raw.get("decree")
+    decree = dict(decree_raw) if isinstance(decree_raw, Mapping) else {}
+    decree.setdefault("glyph", "")
+    decree.setdefault("cbf_proof", "")
+    decree.setdefault("cbf_reason", "")
+    decree.setdefault("legacy_action", "")
+    decree.setdefault("params", {})
+    heard_raw = decree.get("heard_by")
+    decree["heard_by"] = (
+        [str(item) for item in heard_raw]
+        if isinstance(heard_raw, (list, tuple))
+        else []
+    )
+    issuer_raw = decree.get("issuer_pos")
+    if isinstance(issuer_raw, (list, tuple)) and len(issuer_raw) == 2:
+        decree["issuer_pos"] = [
+            round(_safe_float(issuer_raw[0], 0.0), 4),
+            round(_safe_float(issuer_raw[1], 0.0), 4),
+        ]
+    elif active in spatial_orgs:
+        decree["issuer_pos"] = list(spatial_orgs[active]["pos"])
+    else:
+        decree.setdefault("issuer_pos", None)
+
+    kula_raw = raw.get("kula")
+    kula = dict(kula_raw) if isinstance(kula_raw, Mapping) else {}
+    if not isinstance(kula.get("balances"), Mapping):
+        kula["balances"] = {}
+    kula["balances"] = {
+        str(actor): round(_safe_float(value, 0.0), 4)
+        for actor, value in kula["balances"].items()
+    }
+    kula.setdefault(
+        "total",
+        round(sum(_safe_float(v, 0.0) for v in kula["balances"].values()), 4),
+    )
+    kula.setdefault("demurrage_events", [])
+
+    normalized = dict(raw)
+    normalized.update(
+        {
+            "active_broker": active or None,
+            "belief_update": belief,
+            "decree": decree,
+            "gate": gate,
+            "is_tribal": True,
+            "kula": kula,
+            "line": line,
+            "model_id": model_id,
+            "organisms": organisms,
+            "order_param_R": round(_safe_float(raw.get("order_param_R"), 0.0), 4),
+            "player_gift_status": str(
+                raw.get("player_gift_status")
+                or spatial.get("player_gift_status")
+                or "none"
+            ),
+            "preempted_by_seat6": bool(raw.get("preempted_by_seat6", False)),
+            "seat6_audit_active": bool(raw.get("seat6_audit_active", False)),
+            "source": source,
+            "spatial": spatial,
+            "spatial_mode": bool(
+                raw.get("spatial_mode", spatial.get("active", False))
+            ),
+        }
+    )
+    return normalized
 
 
 def loopback_url_ok(url: str) -> bool:
@@ -213,6 +443,8 @@ class GameBridge:
             "events_failed": 0,
             "npc_sent": 0,
             "npc_failed": 0,
+            "tribe_sent": 0,
+            "tribe_failed": 0,
             "last_error": "",
         }
         self._tribe_turn = 0
@@ -275,6 +507,41 @@ class GameBridge:
         with self._lock:
             if len(self._outbox) < MAX_QUEUE:
                 self._outbox.append(("npc", payload))
+
+    def ask_tribe(
+        self,
+        context: Mapping[str, Any] | None,
+        player_action: str,
+        *,
+        spatial_mode: bool = False,
+        player_pos: list[float] | tuple[float, float] | None = None,
+        kula_gift_to: str | None = None,
+        kula_gift_amount: float = 0.0,
+    ) -> None:
+        """Queue one spatial tribal step on the latest-wins bridge outbox."""
+        payload: dict[str, Any] = {
+            "context": dict(context or {}),
+            "kula_gift_amount": _safe_float(kula_gift_amount, 0.0),
+            "kula_gift_to": (
+                str(kula_gift_to) if kula_gift_to is not None else None
+            ),
+            "player_action": str(player_action or ""),
+            "spatial_mode": bool(spatial_mode),
+            "student_id": self.student_id,
+        }
+        if player_pos is not None:
+            payload["player_pos"] = _point2(player_pos, _SPATIAL_PLAYER_DEFAULT)
+        if self.mock_mode:
+            reply = self._mock_tribe_step(payload)
+            with self._lock:
+                self._inbox.append(_normalize_tribe_reply(reply))
+            return
+        with self._lock:
+            kept = [item for item in self._outbox if item[0] != "tribe"]
+            while len(kept) >= MAX_QUEUE:
+                kept.pop(0)
+            kept.append(("tribe", payload))
+            self._outbox = deque(kept)
 
     def poll(self) -> list[dict[str, Any]]:
         """Drain every reply that arrived since the last call (non-blocking)."""
@@ -387,13 +654,36 @@ class GameBridge:
                 self._stop.wait(0.03)
                 continue
             kind, payload = item
-            path = "/api/game/event" if kind == "event" else "/api/game/npc"
+            paths = {
+                "event": "/api/game/event",
+                "npc": "/api/game/npc",
+                "tribe": "/api/tribe/step",
+            }
+            path = paths.get(kind, "/api/game/npc")
             try:
                 reply = self.transport(self.server_url + path, payload, self.timeout_s)
             except Exception as exc:  # offline harness must never crash the game
                 with self._lock:
-                    self._stats["events_failed" if kind == "event" else "npc_failed"] += 1
+                    failure_key = {
+                        "event": "events_failed",
+                        "npc": "npc_failed",
+                        "tribe": "tribe_failed",
+                    }.get(kind, "npc_failed")
+                    self._stats[failure_key] += 1
                     self._stats["last_error"] = "%s: %s" % (type(exc).__name__, exc)
+                    if kind == "tribe":
+                        self._inbox.append(
+                            _normalize_tribe_reply(
+                                {
+                                    "active_broker": None,
+                                    "belief_update": "",
+                                    "gate": "OFFLINE_FALLBACK",
+                                    "line": "",
+                                    "model_id": "offline-director",
+                                    "source": "offline",
+                                }
+                            )
+                        )
                 continue
             self._absorb(kind, reply)
 
@@ -405,6 +695,10 @@ class GameBridge:
                 if isinstance(kipu, Mapping):
                     for key, value in kipu.items():
                         self._kipu[str(key)] = value
+                return
+            if kind == "tribe":
+                self._stats["tribe_sent"] += 1
+                self._inbox.append(_normalize_tribe_reply(reply))
                 return
             self._stats["npc_sent"] += 1
             if reply.get("action"):
@@ -660,12 +954,39 @@ class GameBridge:
             context = dict(payload.get("context") or {})
             wobble = _safe_float(context.get("wobble"), 0.0)
             fallow = bool(context.get("fallow_locked"))
+            spatial_active = bool(
+                payload.get("spatial_mode") or payload.get("player_pos") is not None
+            )
+            player_pos = _point2(payload.get("player_pos"), _SPATIAL_PLAYER_DEFAULT)
+            radius = math.hypot(player_pos[0], player_pos[1])
+            if radius > _SPATIAL_ARENA_RADIUS:
+                scale = _SPATIAL_ARENA_RADIUS / radius
+                player_pos = [
+                    round(player_pos[0] * scale, 4),
+                    round(player_pos[1] * scale, 4),
+                ]
+            positions = _mock_organism_positions(turn)
             gift_to = payload.get("kula_gift_to")
             gift_amount = _safe_float(payload.get("kula_gift_amount"), 0.0)
+            gift_actual = 0.0
+            player_gift_status = "none"
             if gift_to in balances and gift_to != "player" and gift_amount > 0.0:
-                actual = min(gift_amount, balances["player"])
-                balances["player"] = round(balances["player"] - actual, 4)
-                balances[gift_to] = round(balances[gift_to] + actual, 4)
+                blocked = False
+                if spatial_active and gift_to in positions:
+                    target_pos = positions[gift_to]
+                    if math.hypot(
+                        player_pos[0] - target_pos[0],
+                        player_pos[1] - target_pos[1],
+                    ) > _SPATIAL_HANDOFF_RADIUS:
+                        blocked = True
+                        player_gift_status = "out_of_handoff_range"
+                if not blocked:
+                    actual = min(gift_amount, balances["player"])
+                    if actual > 0.0:
+                        balances["player"] = round(balances["player"] - actual, 4)
+                        balances[gift_to] = round(balances[gift_to] + actual, 4)
+                        gift_actual = actual
+                        player_gift_status = "delivered"
             demurrage: list[dict[str, Any]] = []
             for actor in _TRIBE_IDS + ("player",):
                 if balances[actor] <= 4.0:
@@ -758,9 +1079,122 @@ class GameBridge:
             organisms = self._mock_tribe_organisms(
                 active, fallow, wobble, turn, recent, legacy
             )
+            previous_spatial = previous.get("spatial") if isinstance(previous, Mapping) else None
+            previous_spatial_orgs = (
+                previous_spatial.get("organisms")
+                if isinstance(previous_spatial, Mapping)
+                else None
+            ) or {}
+            peer_reps: dict[str, dict[str, float]] = {}
+            for organism_id in _TRIBE_IDS:
+                prev_spatial_org = previous_spatial_orgs.get(organism_id)
+                raw_rep = (
+                    prev_spatial_org.get("peer_reputation")
+                    if isinstance(prev_spatial_org, Mapping)
+                    else None
+                )
+                if not isinstance(raw_rep, Mapping):
+                    raw_rep = organisms.get(organism_id, {}).get("peer_reputation")
+                rep: dict[str, float] = {}
+                for peer in ("player",) + _TRIBE_IDS:
+                    if peer == organism_id:
+                        continue
+                    initial = raw_rep.get(peer) if isinstance(raw_rep, Mapping) else 0.5
+                    rep[peer] = round(_clamp(_safe_float(initial, 0.5), 0.0, 1.0), 4)
+                peer_reps[organism_id] = rep
+            if player_gift_status == "delivered" and gift_to in peer_reps:
+                peer_reps[gift_to]["player"] = round(
+                    min(1.0, peer_reps[gift_to]["player"] + 0.12), 4
+                )
+            for organism_id in _TRIBE_IDS:
+                pos = positions[organism_id]
+                organisms[organism_id]["x"] = pos[0]
+                organisms[organism_id]["y"] = pos[1]
+                organisms[organism_id]["intent"] = "SWARMALATOR_ORBIT"
+                organisms[organism_id]["peer_reputation"] = dict(peer_reps[organism_id])
+                organisms[organism_id]["heard_last_decree"] = False
+                organisms[organism_id]["in_hearth"] = bool(
+                    math.hypot(pos[0], pos[1]) <= _SPATIAL_HEARTH_RADIUS
+                )
+            issuer_pos = positions[active]
+            heard_by = [
+                organism_id
+                for organism_id in _TRIBE_IDS
+                if organism_id != active
+                and math.hypot(
+                    issuer_pos[0] - positions[organism_id][0],
+                    issuer_pos[1] - positions[organism_id][1],
+                ) <= _SPATIAL_HEARING_RADIUS
+            ]
+            for organism_id in heard_by:
+                organisms[organism_id]["heard_last_decree"] = True
+            decree["issuer_pos"] = [issuer_pos[0], issuer_pos[1]]
+            decree["heard_by"] = list(heard_by)
+            node_energies = _mock_node_energies(turn)
+            spatial_nodes: dict[str, dict[str, Any]] = {}
+            for node_id, x, y in _SPATIAL_NODE_LAYOUT:
+                spatial_nodes[node_id] = {
+                    "energy": node_energies[node_id],
+                    "harvest_yield": 0.22,
+                    "max_energy": 1.0,
+                    "node_id": node_id,
+                    "regen_rate": 0.035,
+                    "x": x,
+                    "y": y,
+                }
+            spatial_organisms = {
+                organism_id: {
+                    "heard_last_decree": organism_id in heard_by,
+                    "in_hearth": organisms[organism_id]["in_hearth"],
+                    "intent": organisms[organism_id]["intent"],
+                    "peer_reputation": dict(peer_reps[organism_id]),
+                    "pos": list(positions[organism_id]),
+                }
+                for organism_id in _TRIBE_IDS
+            }
+            spatial = {
+                "active": spatial_active,
+                "arena_radius": _SPATIAL_ARENA_RADIUS,
+                "handoff_radius": _SPATIAL_HANDOFF_RADIUS,
+                "harvest_radius": 1.6,
+                "hearing_radius": _SPATIAL_HEARING_RADIUS,
+                "hearth": {
+                    "radius": _SPATIAL_HEARTH_RADIUS,
+                    "x": 0.0,
+                    "y": 0.0,
+                },
+                "nodes": spatial_nodes,
+                "organisms": spatial_organisms,
+                "player_gift_status": player_gift_status,
+                "player_pos": list(player_pos),
+                "spatial_mode": spatial_active,
+            }
+            line = _MOCK_CLEARING_LINES[(turn - 1) % len(_MOCK_CLEARING_LINES)]
+            belief_update = "Mock turn %d: %s heard by %d." % (
+                turn,
+                glyph,
+                len(heard_by),
+            )
+            if fallow:
+                line = "The clearing rests in mock fallow."
             snapshot = {
                 "active_broker": active,
+                "belief_update": belief_update,
                 "decree": decree,
+                "gate": "MOCK",
+                "line": line,
+                "model_id": "mock-director",
+                "player_gift_status": player_gift_status,
+                "settled_demurrage_events": demurrage,
+                "source": "mock",
+                "spatial": spatial,
+                "spatial_mode": spatial_active,
+                "kula_gift": {
+                    "amount": gift_actual,
+                    "from": "player",
+                    "status": player_gift_status,
+                    "to": gift_to,
+                },
                 "kula": {
                     "balances": {
                         actor: round(balances[actor], 4) for actor in _TRIBE_ACTORS

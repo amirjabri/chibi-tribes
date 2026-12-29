@@ -299,10 +299,29 @@ class TribalGlyphBarrierTests(unittest.TestCase):
             healthy,
             3.0,
         )
-        # Spec clamp: max(0.0, min(issuer_balance, 1.5)) at balance 3.0.
-        self.assertEqual(negative.params["kula_delta"], 1.5)
+        # Negative transfers clamp to 0.0, never a payout, and conserve Kula.
+        self.assertEqual(negative.params["kula_delta"], 0.0)
         self.assertEqual(negative.cbf_proof, "CLAMPED")
-        self.assertEqual(negative.cbf_reason, "kula_overdraft_prevented")
+        self.assertEqual(negative.cbf_reason, "kula_negative_clamped")
+        tiny_negative = verify_glyph_decree(
+            make(
+                glyph="KULA_OFFER",
+                scope="world.kula",
+                params={"coupling": 0.1, "kula_delta": -0.5, "intensity": 0.5},
+            ),
+            healthy,
+            3.0,
+        )
+        self.assertEqual(tiny_negative.params["kula_delta"], 0.0)
+        self.assertEqual(tiny_negative.cbf_proof, "CLAMPED")
+        self.assertEqual(tiny_negative.cbf_reason, "kula_negative_clamped")
+        clamp_ledger = KulaLedger()
+        self.assertEqual(
+            clamp_ledger.transfer("harbor_keeper", "player", -0.5), 0.0
+        )
+        self.assertEqual(clamp_ledger.total(), TOTAL_KULA)
+        self.assertEqual(clamp_ledger.transfer("player", "player", 0.0), 0.0)
+        self.assertEqual(clamp_ledger.total(), TOTAL_KULA)
 
         hot = verify_glyph_decree(
             make(),

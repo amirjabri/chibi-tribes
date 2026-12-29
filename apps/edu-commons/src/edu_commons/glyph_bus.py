@@ -227,16 +227,17 @@ def verify_glyph_decree(
             reason = "parameter_clamped"
 
     balance = max(0.0, _as_float(issuer_kula_balance, 0.0))
-    kula = kula_raw
-    if kula < 0.0 or kula > balance:
-        kula = max(0.0, min(balance, PARAM_BOUNDS["kula_delta"][1]))
+    clamped_kula = max(
+        0.0, min(kula_raw, balance, PARAM_BOUNDS["kula_delta"][1])
+    )
+    kula = clamped_kula
+    if kula_raw != clamped_kula:
         clamped = True
-        reason = "kula_overdraft_prevented"
-    elif kula > PARAM_BOUNDS["kula_delta"][1]:
-        kula = PARAM_BOUNDS["kula_delta"][1]
-        clamped = True
-        if not reason:
-            reason = "kula_delta_clamped"
+        reason = (
+            "kula_negative_clamped"
+            if kula_raw < 0.0
+            else "kula_overdraft_prevented"
+        )
 
     if heat >= THERMAL_CBF_HEAT and glyph == "FLOW_TAILWIND":
         glyph = "CROSSWIND_GUST"

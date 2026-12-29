@@ -47,6 +47,7 @@ from .game_gateway import (
     normalize_telemetry,
 )
 from .jepa_advisory import SelfReferentialWorldModel, advisory_for
+from .jepa_sidecar import JepaSidecarClient, sidecar_client_from_env
 from .manifest_schema import EduCartridgeManifest, load_manifest
 from .sim_archive import (
     SimArchive,
@@ -86,6 +87,7 @@ class ServerState:
     manifest: EduCartridgeManifest
     archive: SimArchive
     transport: Any = None
+    jepa_client: Any = None
     reducers: dict[str, EduKipuReducer] = field(default_factory=dict)
     histories: dict[str, list[dict[str, float]]] = field(default_factory=dict)
     world_model: SelfReferentialWorldModel = field(
@@ -145,6 +147,7 @@ class ServerState:
                 student_id=student_id,
                 saves_dir=self.saves_dir,
                 manifest=self.manifest,
+                sidecar_client=self.jepa_client,
             )
             self.tribes[student_id] = circle
             return circle
@@ -153,6 +156,7 @@ class ServerState:
         with self.lock:
             existing = self.tribes.get(student_id)
             if existing is not None:
+                existing.sidecar_client = self.jepa_client
                 existing.reset()
                 return existing
             if len(self.tribes) >= MAX_STUDENTS:
@@ -164,6 +168,7 @@ class ServerState:
                 student_id=student_id,
                 saves_dir=self.saves_dir,
                 manifest=self.manifest,
+                sidecar_client=self.jepa_client,
             )
             self.tribes[student_id] = circle
             return circle
@@ -174,6 +179,11 @@ def create_app(
     archive: SimArchive | None = None,
     transport: Any = None,
     env: Mapping[str, str] | None = None,
+    *,
+    jepa_client: Any = None,
+    sidecar_client: Any = None,
+    jepa_sidecar_url: str | None = None,
+    sidecar_url: str | None = None,
 ) -> FastAPI:
     """Build the FastAPI app. ``transport`` is injectable for tests."""
     manifest = manifest or load_manifest()
@@ -185,10 +195,29 @@ def create_app(
         if saves_override
         else Path(archive.path).parent
     )
+    env_combined = {**os.environ, **env_map}
+    resolved_jepa = (
+        jepa_client if jepa_client is not None else sidecar_client
+    )
+    if resolved_jepa is None:
+        explicit_url = jepa_sidecar_url or sidecar_url
+        if explicit_url:
+            try:
+                timeout = float(
+                    env_combined.get("EDU_JEPA_TIMEOUT_S", "0.75") or 0.75
+                )
+                resolved_jepa = JepaSidecarClient(
+                    str(explicit_url), timeout_s=timeout
+                )
+            except (TypeError, ValueError):
+                resolved_jepa = None
+        else:
+            resolved_jepa = sidecar_client_from_env(env_combined)
     state = ServerState(
         manifest=manifest,
         archive=archive,
         transport=transport,
+        jepa_client=resolved_jepa,
         saves_dir=saves_dir,
     )
     app = FastAPI(
@@ -521,7 +550,11 @@ def create_app(
         body = payload or {}
         student_id = _student(str(body.get("student_id", "demo")))
         try:
-            report = consolidate_tribe(student_id, state.saves_dir)
+            report = consolidate_tribe(
+                student_id,
+                state.saves_dir,
+                sidecar_client=state.jepa_client,
+            )
         except CharterViolation as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, "student_id": student_id, **report}

@@ -542,7 +542,7 @@ def _sanitize_tribal_context(value: Any) -> dict[str, Any]:
             clean[name] = item
         elif isinstance(item, str):
             clean[name] = item[:140]
-        elif name == "kula_balances" and isinstance(item, Mapping):
+        elif name in ("kula_balances", "mpc_scores") and isinstance(item, Mapping):
             clean[name] = {
                 str(actor)[:32]: round(float(amount), 4)
                 for actor, amount in sorted(

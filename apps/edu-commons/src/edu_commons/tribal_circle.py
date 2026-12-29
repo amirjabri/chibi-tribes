@@ -18,7 +18,11 @@ from typing import Any, Mapping, Sequence
 from core.harness.canonical import canonical_json
 from core.harness.charter import CharterViolation, require
 
-from .dream_cycle import load_learned_priors, run_dream_cycle
+from .dream_cycle import (
+    extract_jepa_transitions,
+    load_learned_priors,
+    run_dream_cycle,
+)
 from .edu_kipu_reducer import (
     POSTURE_FALLOW,
     EduKipuReducer,
@@ -523,6 +527,18 @@ class OrganismMind:
         }
 
 
+def _sidecar_client_from_env() -> Any:
+    """Lazily resolve a healthy sidecar client without cyclic package imports."""
+    try:
+        from .jepa_sidecar import sidecar_client_from_env
+    except Exception:
+        return None
+    try:
+        return sidecar_client_from_env()
+    except Exception:
+        return None
+
+
 class TribalCircle:
     """Shared world coordinator for three isolated cybernetic organisms."""
 
@@ -534,6 +550,7 @@ class TribalCircle:
         manifest: EduCartridgeManifest | None = None,
         initial_phases: Mapping[str, float] | None = None,
         player_phase: float = 0.0,
+        sidecar_client: Any = None,
     ) -> None:
         validate_student_id(student_id)
         self.student_id = student_id
@@ -549,6 +566,9 @@ class TribalCircle:
             if isinstance(initial_phases, Mapping)
             else {}
         )
+        if sidecar_client is None:
+            sidecar_client = _sidecar_client_from_env()
+        self.sidecar_client = sidecar_client
         self.reset()
 
     def reset(self) -> dict[str, Any]:
@@ -571,6 +591,12 @@ class TribalCircle:
         order, psi = _order_parameter(self._phases())
         self.order_param_R = round(order, 4)
         self.mean_phase_psi = round(psi, 4)
+        self.jepa_source = "analytic_fallback"
+        self.last_mpc_scores: dict[str, float] = {}
+        self.last_world_state_vec: list[float] = [0.0] * 8
+        self.last_self_vecs: dict[str, list[float]] = {
+            organism_id: [0.0] * 6 for organism_id in BROKER_ROTATION
+        }
         self.last_step = {}
         return self.state_snapshot()
 
@@ -912,9 +938,11 @@ class TribalCircle:
             peer_dict = peer.to_dict() if peer is not None else None
             organism.last_peer_decree = peer_dict
             node = self._build_self_node(organism, peer_dict)
-            snapshot[organism_id] = organism.to_snapshot(
+            entry = organism.to_snapshot(
                 learned_priors=learned, self_node=node
             )
+            entry["jepa_source"] = self.jepa_source
+            snapshot[organism_id] = entry
         return snapshot
 
     def state_snapshot(self) -> dict[str, Any]:
@@ -922,7 +950,9 @@ class TribalCircle:
         org_root = organism_root(self.saves_dir, self.student_id)
         return {
             "active_broker": self.active_broker,
+            "jepa_source": self.jepa_source,
             "kula": self.kula_ledger.snapshot(),
+            "mpc_scores": dict(self.last_mpc_scores),
             "order_param_R": round(self.order_param_R, 4),
             "order_param_psi": round(self.mean_phase_psi, 4),
             "organisms": self._organisms_snapshot(org_root),
@@ -943,16 +973,19 @@ class TribalCircle:
 
     def consolidate(self) -> dict[str, Any]:
         """Run this student's divergent three-organism dream consolidation."""
-        return consolidate_tribe(self.student_id, self.saves_dir)
+        return consolidate_tribe(
+            self.student_id,
+            self.saves_dir,
+            sidecar_client=self.sidecar_client,
+        )
 
-    def _prepare_turn(
+    def _advance_kipu(
         self,
         context_map: Mapping[str, Any],
         player_action: str,
         context_fallow: bool,
         received_kula: Mapping[str, bool],
-    ) -> dict[str, dict[str, Any]]:
-        step_data: dict[str, dict[str, Any]] = {}
+    ) -> None:
         for organism_id in BROKER_ROTATION:
             organism = self.organisms[organism_id]
             organism.ticks_since_action = min(9999, organism.ticks_since_action + 1)
@@ -963,6 +996,79 @@ class TribalCircle:
                 bool(received_kula.get(organism_id, False)),
                 context_fallow,
             )
+
+    def _world_state_vec(self) -> list[float]:
+        heats = [
+            self.organisms[organism_id].kipu_state.heat
+            for organism_id in BROKER_ROTATION
+        ]
+        reserves = [
+            self.organisms[organism_id].kipu_state.reserves
+            for organism_id in BROKER_ROTATION
+        ]
+        _top_actor, share = self.kula_ledger.hoard_share()
+        count = max(1, len(heats))
+        return [
+            round(_as_float(self.order_param_R), 4),
+            1.0 if self.seat6_audit_active else 0.0,
+            round(share, 4),
+            round(
+                _clamp01(self.kula_ledger.balances.get("player", 0.0) / TOTAL_KULA),
+                4,
+            ),
+            round(sum(heats) / count, 4),
+            round(sum(reserves) / count, 4),
+            round(min(heats) if heats else 0.0, 4),
+            round(max(heats) if heats else 0.0, 4),
+        ]
+
+    def _self_vec(
+        self, organism: OrganismMind, context_map: Mapping[str, Any]
+    ) -> list[float]:
+        _raw, speed, cadence, wobble = _context_values(context_map)
+        balance = self.kula_ledger.balances.get(organism.organism_id, 0.0)
+        return [
+            round(_clamp01(speed / 11.5), 4),
+            round(_clamp01(cadence / 3.0), 4),
+            round(_clamp01(wobble), 4),
+            round(_as_float(organism.kipu_state.heat, 0.5), 4),
+            round(_as_float(organism.kipu_state.reserves, 0.5), 4),
+            round(_clamp01(balance / TOTAL_KULA), 4),
+        ]
+
+    def _candidate_glyphs(self, active_organism: str) -> list[str]:
+        organism = self.organisms[active_organism]
+        glyphs: list[str] = []
+        for action in organism.allowed_actions:
+            glyph = glyph_for_legacy_action(
+                action,
+                organism_id=organism.organism_id,
+                role=organism.role,
+                seat6_audit_active=bool(self.seat6_audit_active),
+            )
+            if glyph not in glyphs:
+                glyphs.append(glyph)
+        if (
+            self.seat6_audit_active
+            and active_organism == "seat6_trickster"
+            and "SEAT6_DAMP" not in glyphs
+        ):
+            glyphs.insert(0, "SEAT6_DAMP")
+        return glyphs
+
+    def _prepare_turn(
+        self,
+        context_map: Mapping[str, Any],
+        player_action: str,
+        context_fallow: bool,
+        received_kula: Mapping[str, bool],
+        *,
+        active: str | None = None,
+        student_id: str = "demo",
+    ) -> dict[str, dict[str, Any]]:
+        step_data: dict[str, dict[str, Any]] = {}
+        for organism_id in BROKER_ROTATION:
+            organism = self.organisms[organism_id]
             jepa_context = self._jepa_context(organism, context_map, context_fallow)
             observation_result = organism.world_model.observe(
                 organism_id, jepa_context, organism.kipu_state
@@ -1008,6 +1114,115 @@ class TribalCircle:
                 "verdict": verdict,
                 "was_broker": False,
             }
+
+        world_state_vec = self._world_state_vec()
+        self_vecs = {
+            organism_id: self._self_vec(
+                self.organisms[organism_id], context_map
+            )
+            for organism_id in BROKER_ROTATION
+        }
+        self.last_world_state_vec = list(world_state_vec)
+        self.last_self_vecs = {
+            organism_id: list(values)
+            for organism_id, values in self_vecs.items()
+        }
+        sidecar_used = False
+        mpc_scores: dict[str, float] = {}
+        if self.sidecar_client is not None and active is not None:
+            try:
+                response = self.sidecar_client.step_tribe(
+                    world_state_vec=list(world_state_vec),
+                    self_vecs={
+                        organism_id: list(values)
+                        for organism_id, values in self_vecs.items()
+                    },
+                    active_broker=str(active),
+                    seat6_audit_active=bool(self.seat6_audit_active),
+                    candidate_glyphs=self._candidate_glyphs(active),
+                    horizon=5,
+                    student_id=student_id,
+                )
+            except TypeError:
+                try:
+                    response = self.sidecar_client.step_tribe(
+                        world_state_vec=list(world_state_vec),
+                        self_vecs={
+                            organism_id: list(values)
+                            for organism_id, values in self_vecs.items()
+                        },
+                        active_broker=str(active),
+                        seat6_audit_active=bool(self.seat6_audit_active),
+                        candidate_glyphs=self._candidate_glyphs(active),
+                        horizon=5,
+                    )
+                except Exception:
+                    response = None
+            except Exception:
+                response = None
+            if (
+                isinstance(response, Mapping)
+                and response.get("ok", True) is not False
+            ):
+                sidecar_organisms = response.get("organisms")
+                if not isinstance(sidecar_organisms, Mapping):
+                    sidecar_organisms = {
+                        organism_id: response.get(organism_id)
+                        for organism_id in BROKER_ROTATION
+                        if isinstance(response.get(organism_id), Mapping)
+                    }
+                if (
+                    isinstance(sidecar_organisms, Mapping)
+                    and sidecar_organisms
+                ):
+                    for organism_id in BROKER_ROTATION:
+                        item = sidecar_organisms.get(organism_id)
+                        if not isinstance(item, Mapping):
+                            continue
+                        organism = self.organisms[organism_id]
+                        if "surprise_l2" in item:
+                            organism.last_surprise_l2 = round(
+                                _as_float(
+                                    item.get("surprise_l2"),
+                                    organism.last_surprise_l2,
+                                ),
+                                4,
+                            )
+                        if item.get("regime"):
+                            organism.last_regime = str(
+                                item.get("regime")
+                            )[:48]
+                        if isinstance(
+                            item.get("drifted_dims"), (list, tuple)
+                        ):
+                            organism.last_drifted_dims = [
+                                str(value)[:32]
+                                for value in list(item["drifted_dims"])[:2]
+                            ]
+                    sidecar_used = True
+                    raw_scores = response.get("mpc_scores")
+                    if isinstance(raw_scores, Mapping):
+                        mpc_scores = {
+                            str(key).upper(): round(
+                                _as_float(value, 0.0), 4
+                            )
+                            for key, value in sorted(
+                                raw_scores.items(),
+                                key=lambda entry: str(entry[0]),
+                            )
+                        }
+        self.jepa_source = (
+            "sidecar" if sidecar_used else "analytic_fallback"
+        )
+        self.last_mpc_scores = dict(mpc_scores)
+        for organism_id in BROKER_ROTATION:
+            data = step_data[organism_id]
+            data["self_vec"] = list(self_vecs[organism_id])
+            data["world_state_vec"] = list(world_state_vec)
+            data["jepa_source"] = self.jepa_source
+            data["mpc_scores"] = (
+                dict(mpc_scores) if organism_id == active else {}
+            )
         return step_data
 
     def _run_broker(
@@ -1051,6 +1266,9 @@ class TribalCircle:
             "regime_similarity": data.get("regime_similarity", 0.0),
             "surprise_l2": broker.last_surprise_l2,
         }
+        tribal_context = self._tribal_context(broker, data["peer_decree"])
+        if self.last_mpc_scores:
+            tribal_context["mpc_scores"] = dict(self.last_mpc_scores)
         payload = {
             "allowed_actions": list(broker.allowed_actions),
             "context": broker_context,
@@ -1064,7 +1282,7 @@ class TribalCircle:
             },
             "self_node": data["self_node"],
             "speaker": active,
-            "tribal_context": self._tribal_context(broker, data["peer_decree"]),
+            "tribal_context": tribal_context,
         }
         decision = handle_npc_turn(
             payload,
@@ -1193,6 +1411,7 @@ class TribalCircle:
                 "expected_delta": dict(organism.expected_delta),
                 "gate": data["gate"],
                 "hypothesis_reason": organism.hypothesis_reason,
+                "jepa_source": data.get("jepa_source", self.jepa_source),
                 "kind": "game.self_turn",
                 "kula_balance": round(
                     self.kula_ledger.balances[organism_id], 4
@@ -1200,6 +1419,7 @@ class TribalCircle:
                 "line": data["line"],
                 "model_id": data["model_id"],
                 "mood": organism.last_mood,
+                "mpc_scores": dict(data.get("mpc_scores") or {}),
                 "order_param_R": round(self.order_param_R, 4),
                 "organism_id": organism_id,
                 "peer_decree": data["peer_decree"],
@@ -1207,10 +1427,12 @@ class TribalCircle:
                 "regime": organism.last_regime,
                 "seat6_audit_active": bool(self.seat6_audit_active),
                 "self_node": data["self_node"],
+                "self_vec": list(data.get("self_vec") or []),
                 "source": data["source"],
                 "student_id": student_id,
                 "surprise_l2": round(organism.last_surprise_l2, 4),
                 "was_broker": bool(data["was_broker"]),
+                "world_state_vec": list(data.get("world_state_vec") or []),
             }
             stored = SimArchive(org_dir / ARCHIVE_FILENAME).append(record)
             archived[organism_id] = int(stored["seq"])
@@ -1250,10 +1472,18 @@ class TribalCircle:
         }
 
         self.step_kuramoto(cadence, dt=0.25)
-        step_data = self._prepare_turn(
+        self._advance_kipu(
             context_map, player_action, context_fallow, received_kula
         )
         active = self.select_active_broker(context_fallow=context_fallow)
+        step_data = self._prepare_turn(
+            context_map,
+            player_action,
+            context_fallow,
+            received_kula,
+            active=active,
+            student_id=student_id,
+        )
         stored_decree, kula_transfer = self._run_broker(
             active,
             step_data,
@@ -1264,6 +1494,25 @@ class TribalCircle:
             org_root,
             context_fallow,
         )
+        if self.jepa_source == "sidecar" and self.sidecar_client is not None:
+            try:
+                self.sidecar_client.commit_tribe(
+                    decree=stored_decree.to_dict(),
+                    world_state_vec=list(self.last_world_state_vec),
+                    self_vecs={
+                        organism_id: list(values)
+                        for organism_id, values in self.last_self_vecs.items()
+                    },
+                    active_broker=active,
+                    student_id=student_id,
+                )
+            except TypeError:
+                try:
+                    self.sidecar_client.commit_tribe(stored_decree.to_dict())
+                except Exception:
+                    pass
+            except Exception:
+                pass
         self._run_non_brokers(active, step_data, context_fallow)
         archived = self._archive_organisms(saves, student_id, step_data)
 
@@ -1272,12 +1521,14 @@ class TribalCircle:
             {
                 "archived_seq": archived,
                 "decree": stored_decree.to_dict(),
+                "jepa_source": self.jepa_source,
                 "kula_gift": {
                     "amount": gift_actual,
                     "from": "player",
                     "to": gift_to,
                 },
                 "kula_transfer": kula_transfer,
+                "mpc_scores": dict(self.last_mpc_scores),
                 "settled_demurrage_events": demurrage_events,
             }
         )
@@ -1335,8 +1586,18 @@ def _render_chronicle(
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def consolidate_tribe(student_id: str, saves_dir: Path | str) -> dict[str, Any]:
-    """Run each organism's dream cycle independently, then write the chronicle."""
+def consolidate_tribe(
+    student_id: str,
+    saves_dir: Path | str,
+    sidecar_client: Any = None,
+) -> dict[str, Any]:
+    """Run each organism's dream cycle independently, then write chronicle.
+
+    When a healthy sidecar client is available and enough transitions exist,
+    two-phase VICReg/EMA + isolated-head training runs in the sidecar and its
+    metrics are attached as ``jepa_training`` (never written into the
+    deterministic journal/priors/chronicle files).
+    """
     student_id = validate_student_id(student_id)
     org_root = organism_root(saves_dir, student_id)
     reports: dict[str, dict[str, Any]] = {}
@@ -1346,9 +1607,46 @@ def consolidate_tribe(student_id: str, saves_dir: Path | str) -> dict[str, Any]:
         reports[organism_id] = run_dream_cycle(organism_id, org_root)
     chronicle_path = org_root / TRIBAL_CHRONICLE_FILENAME
     atomic_write_text(chronicle_path, _render_chronicle(student_id, reports))
+
+    if sidecar_client is None:
+        sidecar_client = _sidecar_client_from_env()
+
+    transitions_by_organism: dict[str, list[dict[str, Any]]] = {}
+    total_transitions = 0
+    for organism_id in ORGANISM_ROSTER:
+        transitions = extract_jepa_transitions(organism_id, org_root)
+        transitions_by_organism[organism_id] = transitions
+        total_transitions += len(transitions)
+
+    jepa_training: dict[str, Any]
+    if sidecar_client is None or total_transitions < 4:
+        jepa_training = {"status": "skipped_sidecar_offline"}
+    else:
+        try:
+            response = sidecar_client.train_offline(
+                transitions_by_organism, student_id=student_id
+            )
+        except TypeError:
+            try:
+                response = sidecar_client.train_offline(
+                    transitions_by_organism
+                )
+            except Exception:
+                response = None
+        except Exception:
+            response = None
+        if (
+            isinstance(response, Mapping)
+            and response.get("ok", True) is not False
+        ):
+            jepa_training = dict(response)
+        else:
+            jepa_training = {"status": "skipped_sidecar_offline"}
+
     return {
         "auto_merge": False,
         "chronicle_path": str(chronicle_path),
+        "jepa_training": jepa_training,
         "organisms": reports,
         "reports": reports,
         "student_id": student_id,

@@ -501,6 +501,137 @@ def load_learned_priors(student_id: str, saves_dir: Path | str) -> list[str]:
     return _load_priors_file(slot)
 
 
+def _jepa_float(value: Any, default: float = 0.0) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if number != number or number in (float("inf"), float("-inf")):
+        return default
+    return number
+
+
+def _derive_self_vec(record: Mapping[str, Any]) -> list[float]:
+    raw = record.get("self_vec")
+    if isinstance(raw, (list, tuple)) and len(raw) > 0:
+        values = [_jepa_float(item, 0.0) for item in raw[:6]]
+        values.extend([0.0] * (6 - len(values)))
+        return values
+    node = record.get("self_node")
+    node = node if isinstance(node, Mapping) else {}
+    heat = _jepa_float(node.get("heat", 0.5), 0.5)
+    reserves = _jepa_float(node.get("reserves", 0.5), 0.5)
+    return [0.0, 0.0, 0.0, round(heat, 4), round(reserves, 4), 0.25]
+
+
+def _derive_world_vec(record: Mapping[str, Any]) -> list[float]:
+    raw = record.get("world_state_vec")
+    if isinstance(raw, (list, tuple)) and len(raw) > 0:
+        values = [_jepa_float(item, 0.0) for item in raw[:8]]
+        values.extend([0.0] * (8 - len(values)))
+        return values
+    node = record.get("self_node")
+    node = node if isinstance(node, Mapping) else {}
+    heat = round(_jepa_float(node.get("heat", 0.5), 0.5), 4)
+    reserves = round(_jepa_float(node.get("reserves", 0.5), 0.5), 4)
+    return [
+        round(_jepa_float(record.get("order_param_R", 0.0), 0.0), 4),
+        1.0 if record.get("seat6_audit_active") else 0.0,
+        0.25,
+        0.25,
+        heat,
+        reserves,
+        heat,
+        reserves,
+    ]
+
+
+def extract_jepa_transitions(
+    source: Any, saves_dir: Path | str | None = None
+) -> list[dict[str, Any]]:
+    """Extract per-organism ``(state -> next_state)`` transitions from archives."""
+    records: list[dict[str, Any]]
+    if isinstance(source, Mapping):
+        records = [dict(source)]
+    elif isinstance(source, (list, tuple)):
+        records = [dict(item) for item in source if isinstance(item, Mapping)]
+    elif isinstance(source, (str, Path)):
+        if saves_dir is not None:
+            try:
+                records = _read_records(str(source), saves_dir)
+            except CharterViolation:
+                records = []
+        else:
+            path = Path(source)
+            records = SimArchive(path).read_all() if path.is_file() else []
+    else:
+        records = []
+    selected = [
+        record
+        for record in records
+        if str(record.get("kind", "")) == "game.self_turn"
+        or "self_vec" in record
+        or "prev_hypothesis_verdict" in record
+        or "surprise_l2" in record
+    ]
+    selected.sort(key=lambda record: int(_jepa_float(record.get("seq", 0), 0.0)))
+    transitions: list[dict[str, Any]] = []
+    previous: dict[str, Any] | None = None
+    for record in selected:
+        current = {
+            "organism_id": str(record.get("organism_id", "") or ""),
+            "record": record,
+            "self_vec": _derive_self_vec(record),
+            "seq": int(_jepa_float(record.get("seq", 0), 0.0)),
+            "student_id": str(record.get("student_id", "") or ""),
+            "world_state_vec": _derive_world_vec(record),
+        }
+        if previous is not None:
+            previous_record = previous["record"]
+            decree = previous_record.get("decree")
+            decree = decree if isinstance(decree, Mapping) else {}
+            glyph = str(decree.get("glyph", "") or "")
+            legacy = str(
+                decree.get("legacy_action")
+                or previous_record.get("action")
+                or ""
+            )
+            params = decree.get("params")
+            transitions.append(
+                {
+                    "action": str(
+                        previous_record.get("action") or legacy or ""
+                    ),
+                    "cbf_ok": bool(previous_record.get("cbf_ok", False)),
+                    "from_seq": previous["seq"],
+                    "glyph": glyph,
+                    "legacy_action": legacy,
+                    "next_self_vec": list(current["self_vec"]),
+                    "next_state": list(current["self_vec"]),
+                    "next_world_state_vec": list(current["world_state_vec"]),
+                    "observation": list(previous["self_vec"]),
+                    "organism_id": current["organism_id"]
+                    or previous["organism_id"],
+                    "params": dict(params) if isinstance(params, Mapping) else {},
+                    "self_vec": list(previous["self_vec"]),
+                    "state": list(previous["self_vec"]),
+                    "student_id": current["student_id"]
+                    or previous["student_id"],
+                    "surprise_l2": round(
+                        _jepa_float(
+                            previous_record.get("surprise_l2", 0.0), 0.0
+                        ),
+                        4,
+                    ),
+                    "to_seq": current["seq"],
+                    "world_state_vec": list(previous["world_state_vec"]),
+                    "world_vec": list(previous["world_state_vec"]),
+                }
+            )
+        previous = current
+    return transitions
+
+
 __all__ = [
     "ARCHIVE_FILENAME",
     "DEFAULT_SURPRISE_THRESHOLD",
@@ -509,6 +640,7 @@ __all__ = [
     "MAX_LEARNED_PRIORS",
     "PRIORS_FILENAME",
     "SCHEMA_VERSION",
+    "extract_jepa_transitions",
     "load_learned_priors",
     "run_dream_cycle",
 ]

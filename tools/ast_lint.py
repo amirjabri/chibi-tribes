@@ -65,6 +65,7 @@ STDLIB_ONLY_MODULES = (
     "apps/edu-commons/src/edu_commons/shadow_mode.py",
     "apps/edu-commons/src/edu_commons/sim_archive.py",
     "apps/edu-commons/src/edu_commons/jepa_advisory.py",
+    "apps/edu-commons/src/edu_commons/jepa_sidecar.py",
     "apps/edu-commons/src/edu_commons/dream_cycle.py",
     "apps/edu-commons/src/edu_commons/glyph_bus.py",
     "apps/edu-commons/src/edu_commons/tribal_circle.py",

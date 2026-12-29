@@ -200,13 +200,37 @@ __all__ = [
     "GLYPH_TO_LEGACY_ACTION",
     "GlyphBus",
     "GlyphDecree",
+    "JepaSidecar",
+    "JepaSidecarClient",
+    "JepaSidecarServer",
     "KulaLedger",
     "LEGACY_ACTION_TO_GLYPH",
     "OrganismMind",
     "OrganismProfile",
     "TribalCircle",
     "consolidate_tribe",
+    "create_sidecar_server",
     "select_hardware_profile",
+    "sidecar_client_from_env",
     "upbge_binary",
     "verify_glyph_decree",
 ]
+
+_SIDECAR_EXPORTS = frozenset(
+    {
+        "JepaSidecar",
+        "JepaSidecarClient",
+        "JepaSidecarServer",
+        "create_sidecar_server",
+        "sidecar_client_from_env",
+    }
+)
+
+
+def __getattr__(name: str):
+    """Lazy JEPA sidecar exports keep ``python -m`` clean."""
+    if name in _SIDECAR_EXPORTS:
+        from . import jepa_sidecar
+
+        return getattr(jepa_sidecar, name)
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))

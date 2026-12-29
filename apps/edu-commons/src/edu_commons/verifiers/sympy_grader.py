@@ -14,9 +14,14 @@ compiled into SymPy objects by hand:
 * ``Call`` — only :data:`ALLOWED_FUNCTIONS`, one positional argument, no
   keywords
 
-The work happens in a ``spawn`` child with ``RLIMIT_CPU`` (2 s) and
-``RLIMIT_AS`` (256 MB, applied only if the platform supports it). The parent
-waits :data:`GRADE_TIMEOUT_S` and kills the child, reporting ``TIMEOUT``.
+The work happens in a ``spawn`` child with staggered ``RLIMIT_CPU`` limits
+(2 s soft / 3 s hard) and a best-effort ``RLIMIT_AS`` cap (256 MB, lowered only
+against the existing hard limit so ``setrlimit`` never raises). The parent
+waits :data:`GRADE_TIMEOUT_S` and kills the child, reporting ``TIMEOUT``; a
+child that dies from the kernel OOM killer (``SIGKILL``) or ``RLIMIT_CPU``
+(``SIGXCPU``) while grading is classified as the same resource verdict rather
+than ``CHILD_CRASHED``. Genuine crashes (exit 1, ``SIGSEGV``, ...) stay
+``CHILD_CRASHED``.
 
 Three grading modes: ``equivalence``, ``factored`` and ``linear_params``.
 
@@ -31,6 +36,7 @@ import ast
 import multiprocessing
 import queue
 import resource
+import signal
 import time
 from typing import Any
 
@@ -54,9 +60,17 @@ ALLOWED_FUNCTIONS = frozenset({"sin", "cos", "tan", "sqrt", "Abs", "log", "exp"}
 
 GRADING_MODES = frozenset({"equivalence", "factored", "linear_params"})
 
-#: Child CPU budget (seconds) and address-space budget (bytes).
+#: Child CPU budget (staggered soft/hard seconds) and address-space budget.
 CPU_LIMIT_S = 2
+CPU_HARD_LIMIT_S = 3
 MEMORY_LIMIT_B = 256 * 1024 * 1024
+
+#: Signals that mean "the resource limits bit", not "the grader code crashed".
+RESOURCE_EXIT_SIGNALS = frozenset(
+    signal_number
+    for signal_number in (getattr(signal, "SIGKILL", None), getattr(signal, "SIGXCPU", None))
+    if signal_number is not None
+)
 
 #: How long the parent waits for *grading* before it kills the child.
 GRADE_TIMEOUT_S = 1.5
@@ -330,27 +344,68 @@ def grade_expressions(
 def _apply_resource_limits() -> None:
     """Apply the child's CPU and address-space budgets.
 
-    ``RLIMIT_CPU`` is the hard stop; ``RLIMIT_AS`` is best-effort because some
-    kernels and containers refuse it, and a refused limit must not fail a
-    legitimate grade. It is applied *after* SymPy is imported, so the import's
-    own address space does not count against the student's budget.
+    ``RLIMIT_CPU`` uses staggered soft/hard limits (2 s / 3 s). ``RLIMIT_AS`` is
+    best-effort because some kernels and containers refuse it, and a refused
+    limit must not fail a legitimate grade: the existing hard limit is respected
+    (only the soft limit is lowered, never above the hard limit) so
+    ``setrlimit`` never raises ``ValueError``. Both are applied *after* SymPy is
+    imported, so the import's own address space does not count against the
+    student's budget.
     """
     try:
-        resource.setrlimit(resource.RLIMIT_CPU, (CPU_LIMIT_S, CPU_LIMIT_S))
+        _, hard = resource.getrlimit(resource.RLIMIT_CPU)
+        hard_cpu = CPU_HARD_LIMIT_S
+        if hard != resource.RLIM_INFINITY:
+            hard_cpu = min(hard_cpu, int(hard))
+        soft_cpu = min(CPU_LIMIT_S, hard_cpu)
+        resource.setrlimit(resource.RLIMIT_CPU, (soft_cpu, hard_cpu))
     except (ValueError, OSError, AttributeError):
         pass
     limit = getattr(resource, "RLIMIT_AS", None)
     if limit is None:
         return
     try:
-        resource.setrlimit(limit, (MEMORY_LIMIT_B, MEMORY_LIMIT_B))
-    except (ValueError, OSError):
+        _, hard = resource.getrlimit(limit)
+        soft_as = MEMORY_LIMIT_B
+        if hard != resource.RLIM_INFINITY:
+            soft_as = min(soft_as, int(hard))
+        if soft_as > 0:
+            resource.setrlimit(limit, (soft_as, hard))
+    except (ValueError, OSError, AttributeError):
         pass
 
 
-def _child_entry(payload: dict[str, Any], result_queue: Any) -> None:
+def classify_child_exit(exitcode: int | None) -> tuple[str, str]:
+    """Map a child exit status onto ``(violation_code, message)``.
+
+    A negative exit status whose signal is ``SIGKILL`` (kernel OOM killer) or
+    ``SIGXCPU`` (RLIMIT_CPU) is the same outcome as the parent's wall-clock
+    kill, so it is reported as ``TIMEOUT``. Everything else (exit 1, SIGSEGV,
+    an unknown code) stays a genuine ``CHILD_CRASHED``.
+    """
+    code = int(exitcode) if exitcode is not None else None
+    if code is not None and code < 0 and -code in RESOURCE_EXIT_SIGNALS:
+        names = {
+            getattr(signal, "SIGKILL", 9): "SIGKILL",
+            getattr(signal, "SIGXCPU", 24): "SIGXCPU",
+        }
+        return (
+            "TIMEOUT",
+            "grader child terminated by resource limit signal %d (%s)"
+            % (-code, names.get(-code, "resource signal")),
+        )
+    return (
+        "CHILD_CRASHED",
+        "grader child exited with code %s before answering" % (exitcode,),
+    )
+
+
+def _child_entry(
+    payload: dict[str, Any], result_queue: Any, *, apply_limits: bool = True
+) -> None:
     """Child process body: grade one submission, put a dict, exit."""
-    _apply_resource_limits()
+    if apply_limits:
+        _apply_resource_limits()
     try:
         # SymPy is loaded (module import) and the limits are on: the grading
         # clock starts now, not at fork time.
@@ -367,10 +422,13 @@ def _child_entry(payload: dict[str, Any], result_queue: Any) -> None:
     except ExpressionRejected as exc:
         outcome = _outcome(False, exc.code, exc.message)
     except MemoryError:
+        # A catchable MemoryError (from RLIMIT_AS) is a resource verdict; the
+        # existing verifier vocabulary reports resource exhaustion as TIMEOUT.
         outcome = _outcome(
             False,
-            "MEMORY_LIMIT",
-            "expression exceeded the %d MB grader budget" % (MEMORY_LIMIT_B // (1024 * 1024)),
+            "TIMEOUT",
+            "expression exceeded the %d MB grader memory budget"
+            % (MEMORY_LIMIT_B // (1024 * 1024)),
         )
     except RecursionError:
         outcome = _outcome(False, "RECURSION_LIMIT", "expression nested too deeply")
@@ -524,11 +582,12 @@ def grade_symbolic(
         )
 
     if not isinstance(answer, dict):
+        code, message = classify_child_exit(process.exitcode)
         return _verdict(
             False,
             concept_tag,
-            "CHILD_CRASHED",
-            "grader child exited with code %s before answering" % process.exitcode,
+            code,
+            message,
             {},
             code_diff_ratio,
             started,

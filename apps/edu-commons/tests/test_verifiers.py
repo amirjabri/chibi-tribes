@@ -14,11 +14,13 @@
 
 from __future__ import annotations
 
+import signal
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -26,6 +28,7 @@ for _path in (str(ROOT), str(SRC)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from edu_commons.verifiers import sympy_grader  # noqa: E402
 from edu_commons.verifiers.contracts import VerifierVerdict  # noqa: E402
 from edu_commons.verifiers.python_ast_gate import (  # noqa: E402
     check_python_source,
@@ -33,6 +36,7 @@ from edu_commons.verifiers.python_ast_gate import (  # noqa: E402
 )
 from edu_commons.verifiers.sympy_grader import (  # noqa: E402
     ExpressionRejected,
+    classify_child_exit,
     compile_expression,
     grade_symbolic,
 )
@@ -225,6 +229,44 @@ class SympyGraderTests(unittest.TestCase):
         self.assertIn(blowup.violation_code, {"TIMEOUT", "EXPONENT_CAP"})
         self.assertIsNotNone(blowup.counterexample_or_error)
         self.assertLess(blowup_seconds, 2.5)
+
+    def test_sympy_resource_signals_and_memory_error_are_timeouts_not_crashes(self):
+        # Resource-limit exits (kernel OOM SIGKILL / RLIMIT_CPU SIGXCPU) are
+        # deterministic TIMEOUT verdicts; genuine crashes stay CHILD_CRASHED.
+        self.assertEqual(classify_child_exit(-signal.SIGKILL)[0], "TIMEOUT")
+        self.assertEqual(classify_child_exit(-signal.SIGXCPU)[0], "TIMEOUT")
+        self.assertEqual(classify_child_exit(1)[0], "CHILD_CRASHED")
+        self.assertEqual(classify_child_exit(-signal.SIGSEGV)[0], "CHILD_CRASHED")
+        self.assertEqual(classify_child_exit(None)[0], "CHILD_CRASHED")
+
+        # A catchable MemoryError inside the worker becomes TIMEOUT, not a crash.
+        class FakeQueue:
+            def __init__(self):
+                self.items = []
+
+            def put(self, item):
+                self.items.append(item)
+
+        queue = FakeQueue()
+        payload = {
+            "expr": "x",
+            "target": "x",
+            "mode": "equivalence",
+            "variable": "x",
+        }
+        with mock.patch.object(
+            sympy_grader, "grade_expressions", side_effect=MemoryError()
+        ):
+            sympy_grader._child_entry(payload, queue, apply_limits=False)
+        answers = [
+            message
+            for message in queue.items
+            if message.get("stage") != sympy_grader._READY_STAGE
+        ]
+        self.assertEqual(len(answers), 1)
+        self.assertFalse(answers[0]["passed"])
+        self.assertEqual(answers[0]["violation_code"], "TIMEOUT")
+        self.assertIn("memory budget", answers[0]["message"])
 
     def test_sympy_equivalence_factored_and_linear(self):
         equivalent = grade_symbolic(

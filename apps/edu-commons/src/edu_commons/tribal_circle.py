@@ -2298,10 +2298,14 @@ class TribalCircle:
         archived = self._archive_organisms(saves, student_id, step_data)
 
         snapshot = self.state_snapshot()
+        broker_organism = self.organisms[active]
+        broker_data = step_data.get(active) or {}
         snapshot.update(
             {
                 "archived_seq": archived,
+                "belief_update": broker_organism.active_belief,
                 "decree": stored_decree.to_dict(),
+                "gate": broker_organism.last_gate,
                 "jepa_source": self.jepa_source,
                 "kula_gift": {
                     "amount": gift_actual,
@@ -2310,9 +2314,12 @@ class TribalCircle:
                     "to": gift_to,
                 },
                 "kula_transfer": kula_transfer,
+                "line": str(broker_data.get("line") or ""),
+                "model_id": broker_organism.last_model_id,
                 "mpc_scores": dict(self.last_mpc_scores),
                 "player_gift_status": self.last_player_gift_status,
                 "settled_demurrage_events": demurrage_events,
+                "source": broker_organism.last_source,
                 "spatial": self.spatial_snapshot(),
             }
         )

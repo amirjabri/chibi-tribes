@@ -18,6 +18,7 @@ Two jobs, both deterministic and stdlib-only:
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -26,7 +27,7 @@ from core.harness.canonical import canonical_json, canonical_sha256
 from core.harness.charter import CharterViolation, require
 
 from .edu_kipu_reducer import POSTURE_FALLOW
-from .llm_worker import LlmWorker, LlmWorkerError
+from .llm_worker import DEFAULT_TIMEOUT_S, LlmWorker, LlmWorkerError
 from .manifest_schema import EduCartridgeManifest
 
 #: The only actions a director turn may return.
@@ -766,6 +767,17 @@ def parse_director_decision(
     }
 
 
+def _director_timeout_s() -> float:
+    raw = os.environ.get("URP_LLM_TIMEOUT", "").strip()
+    if not raw:
+        return DEFAULT_TIMEOUT_S
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_TIMEOUT_S
+    return value if value > 0 else DEFAULT_TIMEOUT_S
+
+
 def handle_npc_turn(
     payload: Mapping[str, Any],
     *,
@@ -885,7 +897,11 @@ def handle_npc_turn(
         )
 
     if worker is None:
-        worker = LlmWorker(manifest, transport=transport)
+        worker = LlmWorker(
+            manifest,
+            transport=transport,
+            timeout_s=_director_timeout_s(),
+        )
     try:
         content, model_id = worker.complete(messages, max_tokens=MAX_DIRECTOR_TOKENS)
     except LlmWorkerError as exc:

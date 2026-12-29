@@ -83,13 +83,22 @@ class MockBridge:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict]] = []
         self.asks: list[tuple] = []
+        self.ask_self_nodes: list[dict | None] = []
         self.outbox: list[dict] = []
 
     def emit_event(self, kind: str, **fields) -> None:
         self.events.append((kind, fields))
 
-    def ask_npc(self, speaker="harbor_director", context=None, player_action="", allowed_actions=None):
+    def ask_npc(
+        self,
+        speaker="harbor_director",
+        context=None,
+        player_action="",
+        allowed_actions=None,
+        self_node=None,
+    ):
         self.asks.append((speaker, dict(context or {}), player_action, list(allowed_actions or [])))
+        self.ask_self_nodes.append(dict(self_node) if isinstance(self_node, dict) else self_node)
 
     def poll(self) -> list[dict]:
         items, self.outbox = self.outbox, []

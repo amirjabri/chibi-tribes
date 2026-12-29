@@ -119,6 +119,13 @@ class PelicanSimState:
     last_action: str = ""
     last_line: str = ""
     last_speaker: str = ""
+    last_mood: str = ""
+    ticks_since_action: int = 0
+    active_belief: str = ""
+    expected_delta: dict[str, str] = field(default_factory=dict)
+    last_surprise_l2: float = 0.0
+    last_regime: str = ""
+    last_hypothesis_verdict: str = ""
     tailwind_s: float = 0.0
     gust_s: float = 0.0
     trickster_s: float = 0.0
@@ -147,10 +154,63 @@ class PelicanSimState:
             "wobble": round(self.wobble, 4),
         }
 
+    def self_node_dict(self) -> dict[str, Any]:
+        """The compact second-order self-node attached to outbound traffic."""
+        return {
+            "active_belief": self.active_belief[:120],
+            "expected_delta": {
+                str(key): str(value)
+                for key, value in sorted(self.expected_delta.items())[:3]
+            },
+            "fallow_locked": bool(self.fallow_locked),
+            "heat": round(float(self.heat), 4),
+            "last_action": self.last_action,
+            "last_mood": self.last_mood,
+            "reserves": round(float(self.reserves), 4),
+            "ticks_since_action": int(self.ticks_since_action),
+        }
+
+    def _absorb_reply(self, reply: Mapping[str, Any]) -> None:
+        """Adopt the director reply's self-referential fields for the next tick."""
+        mood = reply.get("mood")
+        if isinstance(mood, str) and mood.strip():
+            self.last_mood = " ".join(mood.split())[:48]
+        belief = reply.get("belief_update")
+        if isinstance(belief, str) and belief.strip():
+            self.active_belief = " ".join(belief.split())[:120]
+        delta = reply.get("expected_delta")
+        if isinstance(delta, Mapping):
+            clean: dict[str, str] = {}
+            for key in sorted(delta, key=str):
+                if len(clean) >= 3:
+                    break
+                clean[str(key)] = str(delta[key])[:16]
+            if clean:
+                self.expected_delta = clean
+        if "surprise_l2" in reply:
+            try:
+                self.last_surprise_l2 = round(
+                    float(reply.get("surprise_l2") or 0.0), 4
+                )
+            except (TypeError, ValueError):
+                pass
+        regime = reply.get("regime")
+        if isinstance(regime, str) and regime.strip():
+            self.last_regime = regime.strip()[:48]
+        verdict = reply.get("prev_hypothesis_verdict")
+        if isinstance(verdict, str) and verdict.strip():
+            self.last_hypothesis_verdict = verdict.strip().upper()[:32]
+
     def _emit(self, kind: str, **fields: Any) -> None:
         self.events_sent += 1
         if self.bridge is not None:
-            self.bridge.emit_event(kind, **fields)
+            payload = dict(fields)
+            payload["self_node"] = self.self_node_dict()
+            try:
+                self.bridge.emit_event(kind, **payload)
+            except TypeError:
+                # Older stand-in bridges may not accept the new self_node kwarg.
+                self.bridge.emit_event(kind, **fields)
 
     def emit_telemetry(self) -> dict[str, Any]:
         """Send one ``game.telemetry`` record and ask the director for a turn."""
@@ -163,12 +223,17 @@ class PelicanSimState:
         """Queue a bounded director request (never blocks the frame)."""
         if self.bridge is None:
             return
-        self.bridge.ask_npc(
-            speaker="harbor_director",
-            context=self.telemetry_context(),
-            player_action=player_action or self.last_action,
-            allowed_actions=list(DIRECTOR_ACTIONS),
-        )
+        kwargs = {
+            "speaker": "harbor_director",
+            "context": self.telemetry_context(),
+            "player_action": player_action or self.last_action,
+            "allowed_actions": list(DIRECTOR_ACTIONS),
+        }
+        try:
+            self.bridge.ask_npc(self_node=self.self_node_dict(), **kwargs)
+        except TypeError:
+            # Older stand-in bridges may not accept the new self_node kwarg.
+            self.bridge.ask_npc(**kwargs)
         self.directors_asked += 1
 
     def _sync_kipu(self) -> None:
@@ -207,6 +272,7 @@ class PelicanSimState:
             self.hud_note = "unknown action %r" % (action,)
             return
         self.last_action = name
+        self.ticks_since_action = 0
         if line:
             self.last_line = str(line)[:140]
         if speaker:
@@ -244,6 +310,7 @@ class PelicanSimState:
         dt = max(0.0, min(0.25, float(dt)))
         inputs = inputs or PelicanInputs()
         self.time_s = round(self.time_s + dt, 6)
+        self.ticks_since_action = min(9999, self.ticks_since_action + 1)
         self._sync_kipu()
 
         for timer in ("tailwind_s", "gust_s", "trickster_s", "breeze_s"):
@@ -353,6 +420,7 @@ class PelicanSimState:
                         str(reply.get("line", "")),
                         str(reply.get("speaker", "")),
                     )
+                    self._absorb_reply(reply)
         return self.telemetry_context()
 
 
@@ -704,8 +772,15 @@ class PelicanRuntime:
                 pass
 
     # -- HUD --------------------------------------------------------------
+    @staticmethod
+    def _hud_clip(text: str, limit: int = 68) -> str:
+        """Keep every blf line inside the 800x450 lite window."""
+        if len(text) <= limit:
+            return text
+        return text[: limit - 1].rstrip() + "…"
+
     def hud_lines(self) -> list[str]:
-        """The three HUD lines: speed/distance/mode, KIPU vitals, director line."""
+        """The three HUD lines: speed/distance/mode, KIPU vitals, director/self."""
         sim = self.sim
         gliding = sim.fallow_locked or sim.breeze_s > 0.0
         mode = "FALLOW BREEZE" if gliding else (sim.mode or "ACTIVE")
@@ -715,17 +790,25 @@ class PelicanRuntime:
             "KIPU  reserves %.2f   heat %.2f%s"
             % (sim.reserves, sim.heat, "   [FALLOW LOCK]" if sim.fallow_locked else ""),
         ]
-        if sim.last_action:
-            director = "%s%s" % (
+        if (
+            sim.last_regime
+            or sim.last_hypothesis_verdict
+            or sim.last_surprise_l2 > 0.0
+        ):
+            detail = "%s | err=%.2f | %s" % (
+                sim.last_regime or "UNKNOWN",
+                sim.last_surprise_l2,
+                sim.last_hypothesis_verdict or "NONE",
+            )
+        elif sim.last_action:
+            detail = "%s%s" % (
                 sim.last_action,
                 " | " + sim.last_line if sim.last_line else "",
             )
-            if len(director) > 68:  # keep the blf line inside a small lite window
-                director = director[:67].rstrip() + "…"
-            lines.append("DIRECTOR %s" % director)
         else:
-            lines.append("DIRECTOR (waiting for a turn)")
-        return lines
+            detail = "(waiting for a turn)"
+        lines.append("DIRECTOR %s" % detail)
+        return [self._hud_clip(line) for line in lines]
 
     def draw(self) -> None:
         try:

@@ -20,6 +20,7 @@ from .cognitive_planner import (
     plan_next_turn,
     record_learning_outcome,
 )
+from .dream_cycle import load_learned_priors, run_dream_cycle
 from .edu_kipu_reducer import (
     HEARTH_NODES,
     EduEvent,
@@ -34,6 +35,7 @@ from .game_gateway import (
     FALLOW_ACTION,
     DirectorDecision,
     canned_line,
+    grade_expected_delta,
     handle_npc_turn,
     kipu_event_for,
     normalize_telemetry,
@@ -50,9 +52,13 @@ from .hardware_probe import (
 )
 from .jepa_advisory import (
     KipuAdvisory,
+    SelfReferentialWorldModel,
     advisory_for,
     advisory_from_records,
+    classify_regime,
+    encode_observation,
     predict_next,
+    score_counterfactuals,
 )
 from .llm_worker import (
     CoachReply,
@@ -88,6 +94,7 @@ from .sim_archive import (
     default_archive_path,
     record_director_turn,
     record_game_event,
+    record_self_turn,
 )
 from .studio_launcher import (
     TARGETS,
@@ -126,6 +133,7 @@ __all__ = [
     "PrimitiveState",
     "ProfileStore",
     "ReductionOutcome",
+    "SelfReferentialWorldModel",
     "SimArchive",
     "StoragePaths",
     "StorageZones",
@@ -141,12 +149,16 @@ __all__ = [
     "apply_profile_priors_to_manifest",
     "apply_session_demurrage",
     "canned_line",
+    "classify_regime",
     "default_archive_path",
     "default_profile",
+    "encode_observation",
+    "grade_expected_delta",
     "handle_npc_turn",
     "kipu_event_for",
     "launch",
     "load_cheatsheet",
+    "load_learned_priors",
     "load_manifest",
     "manifest_from_dict",
     "normalize_telemetry",
@@ -161,7 +173,10 @@ __all__ = [
     "record_director_turn",
     "record_game_event",
     "record_learning_outcome",
+    "record_self_turn",
     "reducer_from_manifest",
+    "run_dream_cycle",
+    "score_counterfactuals",
     "select_hardware_profile",
     "upbge_binary",
 ]

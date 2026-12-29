@@ -146,10 +146,23 @@ def record_director_turn(
     )
 
 
+def record_self_turn(
+    archive: SimArchive,
+    *,
+    student_id: str,
+    **fields: Any,
+) -> dict[str, Any]:
+    """Append one second-order self turn (``game.self_turn``) canonically."""
+    record: dict[str, Any] = {"kind": "game.self_turn", "student_id": student_id}
+    record.update(fields)
+    return archive.append(record)
+
+
 __all__ = [
     "ARCHIVE_FILENAME",
     "SimArchive",
     "default_archive_path",
     "record_director_turn",
     "record_game_event",
+    "record_self_turn",
 ]

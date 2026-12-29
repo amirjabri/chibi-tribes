@@ -12,6 +12,7 @@ Pyxel, UPBGE and the coach all agree on *when* to soften.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -172,4 +173,295 @@ def advisory_from_records(
     return advisory_for(manifest, current, reserves[:-1], heat[:-1])
 
 
-__all__ = ["KipuAdvisory", "advisory_for", "advisory_from_records", "predict_next"]
+# ---------------------------------------------------------------------------
+# Second-order self-referential world model
+# ---------------------------------------------------------------------------
+
+#: The five dimensions the world model predicts (all normalised into [0, 1]).
+DIMS = ("speed", "cadence", "wobble", "heat", "reserves")
+
+#: Normalisation maxima taken from ``PelicanSimState`` / the KIPU reducer.
+SPEED_MAX = 11.5  # MAX_SPEED 9.0 + TAILWIND_BOOST 2.5
+CADENCE_MAX = 3.0
+WOBBLE_MAX = 1.0
+HEAT_MAX = 1.0
+RESERVES_MAX = 1.0
+
+#: Deterministic phase-space prototype centroids for regime classification.
+REGIME_ORDER = (
+    "CRUISING_FLOW",
+    "OVERPEDAL_SPIRAL",
+    "WOBBLE_INSTABILITY",
+    "STALLED_IDLE",
+)
+REGIME_PROTOTYPES: dict[str, tuple[float, float, float, float, float]] = {
+    "CRUISING_FLOW": (0.55, 0.50, 0.10, 0.30, 0.75),
+    "OVERPEDAL_SPIRAL": (0.90, 0.90, 0.35, 0.72, 0.35),
+    "WOBBLE_INSTABILITY": (0.45, 0.50, 0.80, 0.45, 0.55),
+    "STALLED_IDLE": (0.08, 0.08, 0.05, 0.20, 0.80),
+}
+FALLOW_REGIME = "FALLOW_GLIDE"
+DRIFT_THRESHOLD = 0.08
+MAX_DRIFTED_DIMS = 2
+CBF_HEAT_LIMIT = 0.75
+CBF_RESERVES_FLOOR = 0.30
+
+#: Deterministic damped one-step transition deltas per director action.
+ACTION_DELTAS: dict[str, tuple[float, float, float, float, float]] = {
+    "TAILWIND": (0.15, 0.12, 0.05, 0.10, -0.05),
+    "GUST": (-0.15, -0.10, 0.10, -0.05, 0.02),
+    "TRICKSTER_BUMP": (-0.08, -0.05, 0.25, 0.03, -0.02),
+    "FISH_DROP": (0.05, 0.05, 0.05, -0.02, 0.15),
+    "FALLOW_BREEZE": (-0.20, -0.25, -0.20, -0.25, 0.15),
+    "CHEER": (0.0, 0.0, -0.08, -0.03, 0.03),
+    "IDLE": (-0.05, -0.08, -0.03, -0.04, 0.02),
+}
+
+
+def _as_float(value: Any, default: float = 0.0) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return number
+
+
+def _clamp_unit(value: Any, default: float = 0.0) -> float:
+    return clamp01(_as_float(value, default))
+
+
+def encode_observation(
+    telemetry: Mapping[str, Any] | None, kipu_state: Any = None
+) -> tuple[float, float, float, float, float]:
+    """Encode world + KIPU telemetry into the 5D unit cube ``DIMS``.
+
+    ``speed`` / ``cadence`` / ``wobble`` come from game telemetry (bounded by
+    ``PelicanSimState``); ``heat`` / ``reserves`` come from the KIPU reducer,
+    snapshot or mapping, falling back to telemetry when no KIPU state is given.
+    """
+    raw = telemetry if isinstance(telemetry, Mapping) else {}
+    heat: float | None = None
+    reserves: float | None = None
+    try:
+        reserves_value, heat_value, _posture = _vitals(kipu_state)
+        heat = float(heat_value)
+        reserves = float(reserves_value)
+    except Exception:
+        heat = None
+        reserves = None
+    if heat is None:
+        heat = _clamp_unit(raw.get("heat"), 0.5)
+    if reserves is None:
+        reserves = _clamp_unit(raw.get("reserves"), 0.5)
+    speed = clamp01(_as_float(raw.get("speed"), 0.0) / SPEED_MAX)
+    cadence = clamp01(_as_float(raw.get("cadence"), 0.0) / CADENCE_MAX)
+    wobble = clamp01(_as_float(raw.get("wobble"), 0.0) / WOBBLE_MAX)
+    return (
+        round(speed, 4),
+        round(cadence, 4),
+        round(wobble, 4),
+        round(clamp01(heat), 4),
+        round(clamp01(reserves), 4),
+    )
+
+
+def _fallow_flag(telemetry: Mapping[str, Any] | None, kipu_state: Any) -> bool:
+    raw = telemetry if isinstance(telemetry, Mapping) else {}
+    if bool(raw.get("fallow_locked")):
+        return True
+    try:
+        _reserves, _heat, posture = _vitals(kipu_state)
+    except Exception:
+        return False
+    return posture == POSTURE_FALLOW
+
+
+def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = sum(float(x) * float(y) for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(float(x) * float(x) for x in a))
+    norm_b = math.sqrt(sum(float(y) * float(y) for y in b))
+    if norm_a <= 0.0 or norm_b <= 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+def classify_regime(
+    x: Sequence[float], fallow_locked: bool = False
+) -> tuple[str, float]:
+    """Nearest prototype by cosine similarity; fallow always wins."""
+    if fallow_locked:
+        return FALLOW_REGIME, 1.0
+    values = list(x)[: len(DIMS)]
+    vector = tuple(_clamp_unit(value) for value in values + [0.0] * (len(DIMS) - len(values)))
+    best_label = REGIME_ORDER[0]
+    best_similarity = -2.0
+    for label in REGIME_ORDER:
+        similarity = _cosine_similarity(vector, REGIME_PROTOTYPES[label])
+        if similarity > best_similarity:
+            best_label = label
+            best_similarity = similarity
+    return best_label, round(best_similarity, 4)
+
+
+def score_counterfactuals(
+    x: Sequence[float],
+    allowed_actions: Sequence[str],
+    kipu_state: Any = None,
+) -> list[dict[str, Any]]:
+    """Score each allowed action by a damped one-step CBF-checked rollout."""
+    values = list(x)[: len(DIMS)]
+    vector = tuple(_clamp_unit(value) for value in values + [0.0] * (len(DIMS) - len(values)))
+    results: list[dict[str, Any]] = []
+    for raw_action in allowed_actions or ():
+        action = str(raw_action or "").strip().upper() or "IDLE"
+        delta = ACTION_DELTAS.get(action, ACTION_DELTAS["IDLE"])
+        predicted = [
+            round(clamp01(vector[index] + delta[index]), 4)
+            for index in range(len(DIMS))
+        ]
+        pred_heat = predicted[3]
+        pred_reserves = predicted[4]
+        results.append(
+            {
+                "action": action,
+                "pred_vector": predicted,
+                "pred_heat": pred_heat,
+                "pred_reserves": pred_reserves,
+                "pred_wobble": predicted[2],
+                "cbf_ok": bool(
+                    pred_heat < CBF_HEAT_LIMIT and pred_reserves > CBF_RESERVES_FLOOR
+                ),
+            }
+        )
+    return results
+
+
+class SelfReferentialWorldModel:
+    """Per-student in-memory predictor for the second-order self-loop."""
+
+    def __init__(self) -> None:
+        self._observations: dict[str, tuple[float, ...]] = {}
+        self._previous: dict[str, tuple[float, ...]] = {}
+        self._predictions: dict[str, tuple[float, ...]] = {}
+
+    def reset(self, student_id: str | None = None) -> None:
+        """Clear one student's state, or every student when ``None``."""
+        if student_id is None:
+            self._observations.clear()
+            self._previous.clear()
+            self._predictions.clear()
+            return
+        for store in (self._observations, self._previous, self._predictions):
+            store.pop(student_id, None)
+
+    # -- delegated helpers ------------------------------------------------
+    def encode_observation(
+        self, telemetry: Mapping[str, Any] | None, kipu_state: Any = None
+    ) -> tuple[float, float, float, float, float]:
+        return encode_observation(telemetry, kipu_state)
+
+    def classify_regime(
+        self, x: Sequence[float], fallow_locked: bool = False
+    ) -> tuple[str, float]:
+        return classify_regime(x, fallow_locked)
+
+    def score_counterfactuals(
+        self, x: Sequence[float], allowed_actions: Sequence[str], kipu_state: Any = None
+    ) -> list[dict[str, Any]]:
+        return score_counterfactuals(x, allowed_actions, kipu_state)
+
+    # -- the loop ---------------------------------------------------------
+    def observe(
+        self,
+        student_id: str,
+        telemetry: Mapping[str, Any] | None,
+        kipu_state: Any = None,
+    ) -> dict[str, Any]:
+        """Record one observation and attribute surprise against the prior ``x_hat``."""
+        x = encode_observation(telemetry, kipu_state)
+        regime, similarity = classify_regime(x, _fallow_flag(telemetry, kipu_state))
+        prediction = self._predictions.get(student_id)
+        previous = self._previous.get(student_id)
+        if prediction is not None and len(prediction) == len(DIMS):
+            surprise = math.sqrt(
+                sum((x[index] - prediction[index]) ** 2 for index in range(len(DIMS)))
+            )
+            surprise_l2 = round(surprise, 4)
+            errors = [
+                (DIMS[index], abs(x[index] - prediction[index]))
+                for index in range(len(DIMS))
+            ]
+            drifted = sorted(
+                ((name, error) for name, error in errors if error >= DRIFT_THRESHOLD),
+                key=lambda item: (-item[1], item[0]),
+            )
+            drifted_dims = [name for name, _error in drifted[:MAX_DRIFTED_DIMS]]
+            if previous is not None and len(previous) == len(DIMS):
+                actual_deltas = {
+                    DIMS[index]: round(x[index] - previous[index], 4)
+                    for index in range(len(DIMS))
+                }
+            else:
+                actual_deltas = {}
+        else:
+            surprise_l2 = 0.0
+            drifted_dims = []
+            actual_deltas = {}
+        self._observations[student_id] = x
+        return {
+            "observation": list(x),
+            "surprise_l2": surprise_l2,
+            "drifted_dims": drifted_dims,
+            "actual_deltas": actual_deltas,
+            "regime": regime,
+            "regime_similarity": similarity,
+        }
+
+    def commit_prediction(
+        self,
+        student_id: str,
+        chosen_action: str,
+        counterfactuals: Sequence[Mapping[str, Any]] | None,
+    ) -> list[float]:
+        """Store the chosen action's predicted vector as the next tick's ``x_hat``."""
+        wanted = str(chosen_action or "").strip().upper()
+        vector: tuple[float, ...] | None = None
+        for item in counterfactuals or ():
+            if not isinstance(item, Mapping):
+                continue
+            if str(item.get("action") or "").strip().upper() != wanted:
+                continue
+            raw = item.get("pred_vector")
+            if isinstance(raw, (list, tuple)) and len(raw) == len(DIMS):
+                vector = tuple(_clamp_unit(value) for value in raw)
+            break
+        if vector is None:
+            base = self._observations.get(student_id, (0.0,) * len(DIMS))
+            scored = score_counterfactuals(base, [wanted or "IDLE"], None)
+            vector = tuple(scored[0]["pred_vector"])
+        self._predictions[student_id] = tuple(round(value, 4) for value in vector)
+        current = self._observations.get(student_id)
+        if current is not None:
+            self._previous[student_id] = current
+        return list(self._predictions[student_id])
+
+
+__all__ = [
+    "ACTION_DELTAS",
+    "CBF_HEAT_LIMIT",
+    "CBF_RESERVES_FLOOR",
+    "DIMS",
+    "FALLOW_REGIME",
+    "KipuAdvisory",
+    "REGIME_ORDER",
+    "REGIME_PROTOTYPES",
+    "SelfReferentialWorldModel",
+    "advisory_for",
+    "advisory_from_records",
+    "classify_regime",
+    "encode_observation",
+    "predict_next",
+    "score_counterfactuals",
+]

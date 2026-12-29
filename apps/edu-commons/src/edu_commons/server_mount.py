@@ -25,12 +25,14 @@ from __future__ import annotations
 import os
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Mapping
 
 from fastapi import Body, FastAPI, HTTPException, Query
 
 from core.harness.charter import CharterViolation
 
+from .dream_cycle import load_learned_priors, run_dream_cycle
 from .edu_kipu_reducer import (
     POSTURE_FALLOW,
     EduKipuReducer,
@@ -39,13 +41,19 @@ from .edu_kipu_reducer import (
 )
 from .game_gateway import (
     DIRECTOR_ACTIONS,
+    grade_expected_delta,
     handle_npc_turn,
     kipu_event_for,
     normalize_telemetry,
 )
-from .jepa_advisory import advisory_for
+from .jepa_advisory import SelfReferentialWorldModel, advisory_for
 from .manifest_schema import EduCartridgeManifest, load_manifest
-from .sim_archive import SimArchive, record_director_turn, record_game_event
+from .sim_archive import (
+    SimArchive,
+    record_director_turn,
+    record_game_event,
+    record_self_turn,
+)
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 DEFAULT_HOST = "127.0.0.1"
@@ -79,6 +87,11 @@ class ServerState:
     transport: Any = None
     reducers: dict[str, EduKipuReducer] = field(default_factory=dict)
     histories: dict[str, list[dict[str, float]]] = field(default_factory=dict)
+    world_model: SelfReferentialWorldModel = field(
+        default_factory=SelfReferentialWorldModel
+    )
+    self_turns: dict[str, dict[str, Any]] = field(default_factory=dict)
+    saves_dir: Path = field(default_factory=lambda: Path.home() / "edu-commons-saves")
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def reducer(self, student_id: str) -> EduKipuReducer:
@@ -112,6 +125,8 @@ class ServerState:
             fresh = reducer_from_manifest(self.manifest)
             self.reducers[student_id] = fresh
             self.histories[student_id] = []
+            self.world_model.reset(student_id)
+            self.self_turns.pop(student_id, None)
             return fresh
 
 
@@ -124,7 +139,19 @@ def create_app(
     """Build the FastAPI app. ``transport`` is injectable for tests."""
     manifest = manifest or load_manifest()
     archive = archive or SimArchive(env=env)
-    state = ServerState(manifest=manifest, archive=archive, transport=transport)
+    env_map = dict(env or {})
+    saves_override = env_map.get("EDU_SAVES_DIR")
+    saves_dir = (
+        Path(saves_override)
+        if saves_override
+        else Path(archive.path).parent
+    )
+    state = ServerState(
+        manifest=manifest,
+        archive=archive,
+        transport=transport,
+        saves_dir=saves_dir,
+    )
     app = FastAPI(
         title="edu-commons harness",
         version="0.1.0",
@@ -230,20 +257,166 @@ def create_app(
     def game_npc(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         student_id = _student(str(payload.get("student_id", "demo")))
         reducer = state.reducer(student_id)
+        context = normalize_telemetry(payload.get("context"))
+
+        observation_result = state.world_model.observe(student_id, context, reducer)
+        observation = observation_result["observation"]
+        surprise_l2 = observation_result["surprise_l2"]
+        drifted_dims = observation_result["drifted_dims"]
+        actual_deltas = observation_result["actual_deltas"]
+        regime = observation_result["regime"]
+
+        previous = state.self_turns.get(student_id, {})
+        hypothesis_verdict, hypothesis_reason = grade_expected_delta(
+            previous.get("expected_delta", {}), actual_deltas
+        )
+        prev_hypothesis = {
+            "verdict": hypothesis_verdict,
+            "reason": hypothesis_reason,
+            "prev_belief": previous.get("active_belief", ""),
+        }
+
+        raw_allowed = payload.get("allowed_actions")
+        if isinstance(raw_allowed, (list, tuple)):
+            scoring_actions = [
+                str(name).upper()
+                for name in raw_allowed
+                if str(name).upper() in DIRECTOR_ACTIONS
+            ]
+        else:
+            scoring_actions = list(DIRECTOR_ACTIONS)
+        if not scoring_actions:
+            scoring_actions = list(DIRECTOR_ACTIONS)
+        counterfactuals = state.world_model.score_counterfactuals(
+            observation, scoring_actions, reducer
+        )
+
+        learned_priors = load_learned_priors(student_id, state.saves_dir)
+        self_node = (
+            payload.get("self_node")
+            if isinstance(payload.get("self_node"), Mapping)
+            else {}
+        )
+        jepa_observation = {
+            "observation": list(observation),
+            "surprise_l2": surprise_l2,
+            "drifted_dims": drifted_dims,
+            "regime": regime,
+            "regime_similarity": observation_result.get("regime_similarity", 0.0),
+            "counterfactuals": counterfactuals,
+        }
+        enriched = dict(payload)
+        enriched["jepa_observation"] = jepa_observation
+        enriched["prev_hypothesis"] = prev_hypothesis
+        enriched["learned_priors"] = learned_priors
         try:
             decision = handle_npc_turn(
-                payload,
+                enriched,
                 manifest=manifest,
                 transport=state.transport,
                 kipu_state=reducer,
             )
         except CharterViolation as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        decision_dict = decision.to_canonical_dict()
-        record_director_turn(
-            archive, student_id=student_id, request=payload, decision=decision_dict
+
+        chosen_cf = next(
+            (
+                item
+                for item in counterfactuals
+                if item.get("action") == decision.action
+            ),
+            None,
         )
-        return {"ok": True, "student_id": student_id, **decision_dict}
+        cbf_ok = bool(chosen_cf.get("cbf_ok")) if chosen_cf is not None else False
+        state.world_model.commit_prediction(
+            student_id, decision.action, counterfactuals
+        )
+        decision_dict = decision.to_canonical_dict()
+        turn_state = {
+            "active_belief": decision.belief_update,
+            "belief_update": decision.belief_update,
+            "cbf_ok": cbf_ok,
+            "drifted_dims": list(drifted_dims),
+            "expected_delta": dict(decision.expected_delta),
+            "hypothesis_reason": hypothesis_reason,
+            "mood": decision.mood,
+            "prev_hypothesis_verdict": hypothesis_verdict,
+            "regime": regime,
+            "surprise_l2": surprise_l2,
+        }
+        with state.lock:
+            state.self_turns[student_id] = turn_state
+
+        record_director_turn(
+            archive,
+            student_id=student_id,
+            request=dict(payload),
+            decision=decision_dict,
+        )
+        record_self_turn(
+            archive,
+            student_id=student_id,
+            action=decision.action,
+            actual_deltas=actual_deltas,
+            belief_update=decision.belief_update,
+            cbf_ok=cbf_ok,
+            drifted_dims=list(drifted_dims),
+            expected_delta=dict(decision.expected_delta),
+            gate=decision.gate_action,
+            hypothesis_reason=hypothesis_reason,
+            line=decision.line,
+            model_id=decision.model_id,
+            mood=decision.mood,
+            prev_hypothesis_verdict=hypothesis_verdict,
+            regime=regime,
+            self_node=dict(self_node),
+            source=decision.source,
+            surprise_l2=surprise_l2,
+        )
+        return {
+            "ok": True,
+            "student_id": student_id,
+            **decision_dict,
+            "belief_update": decision.belief_update,
+            "cbf_ok": cbf_ok,
+            "drifted_dims": list(drifted_dims),
+            "expected_delta": dict(decision.expected_delta),
+            "hypothesis_reason": hypothesis_reason,
+            "mood": decision.mood,
+            "prev_hypothesis_verdict": hypothesis_verdict,
+            "regime": regime,
+            "self_node": dict(self_node),
+            "surprise_l2": surprise_l2,
+        }
+
+    @app.get("/api/game/self_state")
+    def game_self_state(student_id: str = Query("demo")) -> dict[str, Any]:
+        student_id = _student(student_id)
+        turn = state.self_turns.get(student_id, {})
+        return {
+            "student_id": student_id,
+            "regime": turn.get("regime", ""),
+            "last_surprise_l2": turn.get("surprise_l2", 0.0),
+            "drifted_dims": list(turn.get("drifted_dims", [])),
+            "active_belief": turn.get("active_belief", ""),
+            "expected_delta": dict(turn.get("expected_delta", {})),
+            "last_hypothesis_verdict": turn.get(
+                "prev_hypothesis_verdict", "NONE"
+            ),
+            "learned_priors": load_learned_priors(student_id, state.saves_dir),
+        }
+
+    @app.post("/api/dream/consolidate")
+    def dream_consolidate(
+        payload: dict[str, Any] | None = Body(default=None),
+    ) -> dict[str, Any]:
+        body = payload or {}
+        student_id = _student(str(body.get("student_id", "demo")))
+        try:
+            report = run_dream_cycle(student_id, state.saves_dir)
+        except CharterViolation as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "student_id": student_id, **report}
 
     return app
 

@@ -26,6 +26,7 @@ and calls :meth:`GameBridge.poll` once per frame. Loopback only: the same
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 import urllib.parse
@@ -48,13 +49,74 @@ DEFAULT_ALLOWED_ACTIONS = (
 
 DEFAULT_TIMEOUT_S = 2.5
 MAX_QUEUE = 64
+MAX_SELF_NODE_KEYS = 10
+MAX_SELF_NODE_STRING = 120
+MAX_SELF_NODE_DELTA_KEYS = 3
 _STUDENT_ID = re.compile(r"\A[A-Za-z0-9_-]{1,48}\Z")
+
+#: Deterministic offline expected_delta defaults for mock director replies.
+_MOCK_EXPECTED_DELTAS: dict[str, dict[str, str]] = {
+    "TAILWIND": {"cadence": "up", "heat": "up", "speed": "up"},
+    "GUST": {"heat": "down", "speed": "down", "wobble": "up"},
+    "TRICKSTER_BUMP": {"speed": "down", "wobble": "up"},
+    "FISH_DROP": {"reserves": "up", "speed": "stable"},
+    "FALLOW_BREEZE": {"heat": "down", "reserves": "up", "speed": "down"},
+    "CHEER": {"reserves": "stable", "wobble": "down"},
+}
 
 Transport = Callable[[str, Mapping[str, Any], float], Mapping[str, Any]]
 
 
 class GameBridgeError(RuntimeError):
     """The bridge was configured with something it will not send."""
+
+
+def sanitize_self_node(self_node: Any) -> dict[str, Any] | None:
+    """Sanitize a ``self_node`` mapping into a flat, bounded, JSON-safe dict.
+
+    At most :data:`MAX_SELF_NODE_KEYS` keys; values are scalars (bools/numbers/
+    strings) or a mapping under ``expected_delta`` with at most
+    :data:`MAX_SELF_NODE_DELTA_KEYS` string values; strings are truncated to
+    :data:`MAX_SELF_NODE_STRING` chars. Returns ``None`` for non-mappings.
+    """
+    if not isinstance(self_node, Mapping):
+        return None
+    clean: dict[str, Any] = {}
+    for key in sorted(self_node, key=str):
+        if len(clean) >= MAX_SELF_NODE_KEYS:
+            break
+        name = str(key)
+        value = self_node[key]
+        if name == "expected_delta" and isinstance(value, Mapping):
+            delta: dict[str, str] = {}
+            for delta_key in sorted(value, key=str):
+                if len(delta) >= MAX_SELF_NODE_DELTA_KEYS:
+                    break
+                delta[str(delta_key)[:64]] = str(value[delta_key])[
+                    :MAX_SELF_NODE_STRING
+                ]
+            if delta:
+                clean[name] = delta
+            continue
+        if isinstance(value, bool):
+            clean[name] = value
+        elif isinstance(value, (int, float)):
+            if isinstance(value, float) and not math.isfinite(value):
+                continue
+            clean[name] = value
+        elif isinstance(value, str):
+            clean[name] = value[:MAX_SELF_NODE_STRING]
+    return clean
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return number
 
 
 def loopback_url_ok(url: str) -> bool:
@@ -139,16 +201,25 @@ class GameBridge:
             self._thread.start()
 
     # -- game-thread API -------------------------------------------------
-    def emit_event(self, kind: str, **fields: Any) -> None:
+    def emit_event(
+        self,
+        kind: str,
+        *,
+        self_node: Mapping[str, Any] | None = None,
+        **fields: Any,
+    ) -> None:
         """Queue one telemetry event (never blocks the caller)."""
         if not isinstance(kind, str) or not kind.strip():
             raise GameBridgeError("event kind must be a non-empty string")
         event = {"kind": kind.strip()}
         event.update(fields)
+        clean_self_node = sanitize_self_node(self_node)
         if self.mock_mode:
             self._mock_event(event)
             return
-        payload = {"student_id": self.student_id, "event": event}
+        payload: dict[str, Any] = {"student_id": self.student_id, "event": event}
+        if clean_self_node is not None:
+            payload["self_node"] = clean_self_node
         with self._lock:
             if len(self._outbox) < MAX_QUEUE:
                 self._outbox.append(("event", payload))
@@ -159,16 +230,20 @@ class GameBridge:
         context: Mapping[str, Any] | None = None,
         player_action: str = "",
         allowed_actions: Iterable[str] | None = None,
+        self_node: Mapping[str, Any] | None = None,
     ) -> None:
         """Queue a bounded director request (never blocks the caller)."""
         actions = list(allowed_actions or DEFAULT_ALLOWED_ACTIONS)
-        payload = {
+        payload: dict[str, Any] = {
             "student_id": self.student_id,
             "speaker": str(speaker),
             "context": dict(context or {}),
             "player_action": str(player_action or ""),
             "allowed_actions": actions,
         }
+        clean_self_node = sanitize_self_node(self_node)
+        if clean_self_node is not None:
+            payload["self_node"] = clean_self_node
         if self.mock_mode:
             self._inbox.append(self._mock_decision(payload))
             return
@@ -276,17 +351,43 @@ class GameBridge:
         context = dict(payload.get("context") or {})
         with self._lock:
             self._stats["npc_sent"] += 1
-        if context.get("fallow_locked") and "FALLOW_BREEZE" in allowed:
+        heat = _safe_float(context.get("heat"), 0.5)
+        reserves = _safe_float(context.get("reserves"), 0.5)
+        speed = _safe_float(context.get("speed"), 0.0)
+        wobble = _safe_float(context.get("wobble"), 0.0)
+        fallow = bool(context.get("fallow_locked"))
+        if fallow and "FALLOW_BREEZE" in allowed:
             action = "FALLOW_BREEZE"
         elif allowed:
             action = allowed[0]
         else:
             action = "CHEER"
+        if fallow or action == "FALLOW_BREEZE":
+            regime = "FALLOW_GLIDE"
+        elif heat >= 0.70 or speed >= 8.0:
+            regime = "OVERPEDAL_SPIRAL"
+        elif wobble >= 0.50:
+            regime = "WOBBLE_INSTABILITY"
+        elif speed < 1.0:
+            regime = "STALLED_IDLE"
+        else:
+            regime = "CRUISING_FLOW"
+        expected = _MOCK_EXPECTED_DELTAS.get(
+            action, {"reserves": "stable", "speed": "stable"}
+        )
         return {
             "action": action,
             "line": "offline mock director",
             "source": "offline",
             "speaker": payload.get("speaker", "harbor_director"),
+            "mood": "calm" if regime == "FALLOW_GLIDE" else "steady",
+            "belief_update": "offline mock: holding %s in %s" % (action, regime),
+            "expected_delta": {key: expected[key] for key in sorted(expected)},
+            "surprise_l2": round(
+                min(1.0, abs(heat - 0.5) + abs(reserves - 0.5)), 4
+            ),
+            "prev_hypothesis_verdict": "NONE",
+            "regime": regime,
         }
 
 
@@ -295,6 +396,7 @@ __all__ = [
     "GameBridge",
     "GameBridgeError",
     "loopback_url_ok",
+    "sanitize_self_node",
     "urllib_transport",
 ]
 

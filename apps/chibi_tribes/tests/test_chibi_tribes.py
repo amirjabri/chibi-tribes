@@ -11,7 +11,7 @@ from apps.chibi_tribes.glyph_ir import (
     render_canonical,
     unpack_utterance_binary,
 )
-from apps.chibi_tribes.sim_adapter import ChibiTribesSim
+from apps.chibi_tribes.sim_adapter import ChibiTribesSim, CoreEngineBridge
 
 
 class TestGlyphIR(unittest.TestCase):
@@ -91,6 +91,116 @@ class TestCommStoreAndSim(unittest.TestCase):
         r_tend = sim.handle_utterance("mira", ["GIVE", "SPROUT"], pin_prop="berry_bush", items_used=["biochar"])
         self.assertEqual(r_tend["outcome_tag"], "TERRA_PRETA_SUPER_BLOOM")
         self.assertTrue(sim.props["berry_bush"].enriched)
+
+
+class TestCoreEngineBridge(unittest.TestCase):
+    def test_core_bridge_fallow_vitals_kula_and_seat6_hooks(self):
+        sim = ChibiTribesSim()
+        bridge = sim.core_bridge
+        self.assertEqual(bridge.backend, "core.harness+edu_commons")
+        self.assertTrue(bridge.uses_core)
+        self.assertIn("core.harness", bridge.components)
+        self.assertIn("edu_commons", bridge.components)
+        self.assertEqual(bridge.kula_total(), 12.0)
+        self.assertEqual(
+            sum(bridge.kula_ledger.balances.values()),
+            12.0,
+        )
+        self.assertIn("core_engine", sim.snapshot())
+
+        # Core FallowThresholds hysteresis: enter -> deadband -> release.
+        self.assertTrue(
+            sim.set_actor_vitals("kael", vitality=0.20, thermal=0.20)[
+                "posture"
+            ]
+            == "FALLOW_LOCK"
+        )
+        self.assertTrue(sim.actors["kael"].fallow_locked)
+        self.assertEqual(
+            sim.set_actor_vitals("kael", vitality=0.60, thermal=0.20)[
+                "posture"
+            ],
+            "FALLOW_LOCK",
+        )
+        self.assertTrue(sim.actors["kael"].fallow_locked)
+        self.assertEqual(
+            sim.set_actor_vitals("kael", vitality=0.80, thermal=0.20)[
+                "posture"
+            ],
+            "NOMINAL",
+        )
+        self.assertFalse(sim.actors["kael"].fallow_locked)
+
+        # Kula transfer from GIVE_SHARED is conserved and reflected in actors.
+        before = {actor_id: sim.actors[actor_id].kula for actor_id in sim.actors}
+        res = sim.handle_utterance(
+            "mira", ["GIVE", "MEAL"], target_id="lina"
+        )
+        self.assertEqual(res["outcome_tag"], "GIFT_SHARED")
+        self.assertAlmostEqual(sim.actors["mira"].kula, before["mira"] - 0.5)
+        self.assertAlmostEqual(sim.actors["lina"].kula, before["lina"] + 0.5)
+        self.assertEqual(bridge.kula_total(), 12.0)
+        self.assertEqual(bridge.last_kula_transfer["amount"], 0.5)
+        self.assertEqual(bridge.last_kula_transfer["core_from"], "player")
+        self.assertEqual(bridge.last_kula_transfer["core_to"], "tide_weaver")
+
+        # Seat-6 trickster puncture publishes a verified SEAT6_DAMP decree.
+        res2 = sim.handle_utterance(
+            "mira", ["RED_FLAG", "KULA"], target_id="zor"
+        )
+        self.assertEqual(res2["outcome_tag"], "HOARD_CALLOUT")
+        self.assertEqual(bridge.seat6_punctures, 1)
+        self.assertEqual(bridge.last_seat6_decree["glyph"], "SEAT6_DAMP")
+        self.assertEqual(bridge.last_seat6_decree["cbf_proof"], "PASS")
+        self.assertEqual(
+            res2["state"]["core_engine"]["seat6_punctures"], 1
+        )
+        self.assertEqual(bridge.kula_total(), 12.0)
+
+    def test_core_bridge_standalone_fallback_when_core_disabled(self):
+        sim = ChibiTribesSim(enable_core=False)
+        bridge = sim.core_bridge
+        self.assertEqual(bridge.backend, "standalone")
+        self.assertFalse(bridge.uses_core)
+        self.assertEqual(bridge.components, [])
+        self.assertEqual(bridge.kula_total(), 12.0)
+        self.assertEqual(
+            sim.set_actor_vitals("kael", vitality=0.20, thermal=0.20)[
+                "posture"
+            ],
+            "FALLOW_LOCK",
+        )
+        self.assertEqual(
+            sim.set_actor_vitals("kael", vitality=0.60, thermal=0.20)[
+                "posture"
+            ],
+            "FALLOW_LOCK",
+        )
+        self.assertEqual(
+            sim.set_actor_vitals("kael", vitality=0.80, thermal=0.20)[
+                "posture"
+            ],
+            "NOMINAL",
+        )
+        res = sim.handle_utterance(
+            "mira",
+            ["CRAFT", "MEAL", "CLOWN"],
+            pin_prop="campfire",
+            items_used=["berry", "water"],
+            face_spec={"eye": 4, "brow": 4, "mouth": 1, "accent": 3},
+        )
+        self.assertEqual(res["outcome_tag"], "CHAOTIC_CRAFT_BURNT_STEW")
+        res2 = sim.handle_utterance(
+            "mira", ["GIVE", "MEAL"], target_id="lina"
+        )
+        self.assertEqual(res2["outcome_tag"], "GIFT_SHARED")
+        self.assertEqual(bridge.kula_total(), 12.0)
+        res3 = sim.handle_utterance(
+            "mira", ["RED_FLAG"], target_id="zor"
+        )
+        self.assertEqual(res3["outcome_tag"], "HOARD_CALLOUT")
+        self.assertEqual(bridge.seat6_punctures, 1)
+        self.assertEqual(bridge.last_seat6_decree["glyph"], "SEAT6_DAMP")
 
 
 if __name__ == "__main__":

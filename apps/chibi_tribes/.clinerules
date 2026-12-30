@@ -1,0 +1,14 @@
+# Cline Workspace Rules — apps/chibi_tribes (Tier 3 Module)
+
+## Architectural Boundaries
+1. **Strict Tier Separation**: `apps/chibi_tribes` is a Tier 3 application module. NEVER modify Tier 0/1 core `shamanic_engine` invariants directly from this module. All integration flows through `sim_adapter.py`.
+2. **Pure-Stdlib Python Core**: Keep `glyph_ir.py`, `comm_store.py`, `sim_adapter.py`, and `tests/` pure Python 3.10+ standard library (zero mandatory pip dependencies). Optional dependencies (e.g., `websockets`, `fastapi`, `uvicorn`) belong strictly behind guarded imports in `server/`.
+3. **Local-First & Transport Agnostic**: Every client action MUST go through `web_client/transport.js` (`TransportAdapter`). Never hardcode server URLs or auto-incrementing database IDs into gameplay logic. Use peer-generated causal IDs `(author_id, lamport_clock)`.
+4. **Canonical IR Single Source of Truth**: All 64 core symbols, 5 membranes, 12 face presets, and crafting recipes MUST stay synchronized with `assets/atlas_manifest.json` and `glyph_ir.py`.
+5. **Deterministic Simulation**: Every utterance, crafting result, environmental tend action, and comedy trigger must be reproducible from the event log (`comm_events` + `sim_archive.jsonl`).
+
+## Workflow Discipline (Plan Mode -> Act Mode)
+- Always inspect existing files before editing.
+- Keep edits minimal, atomic, and covered by `python3 -m unittest discover -s apps/chibi_tribes/tests`.
+- In `web_client/`, preserve crisp nearest-neighbor pixel rendering (`imageSmoothingEnabled = false`) on the clearing canvas and native-DPI touch targets (`>= 44px`) on the portrait Glyph Keyboard.
+- Never break the 1-tap `4-Panel Comic PNG` exporter or the `comm_events` JSON/SQLite logger.

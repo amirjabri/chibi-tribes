@@ -20,3 +20,5 @@ demo/smart_grid/out/
 apps/edu-commons/upbge_studio/assets/
 # Debug log written by the run_pelican_demo.sh | tee command
 apps/edu-commons/upbge_studio/upbge_debug.log
+# Chibi Tribes local relay runtime data (SQLite + JSONL cultural memory)
+apps/chibi_tribes/data/

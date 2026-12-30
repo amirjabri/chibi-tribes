@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Chibi Tribes — Glyphlang Keyboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="phone-shell">
+    <header class="topbar">
+      <div class="brand">CHIBI TRIBES</div>
+      <div class="top-actions">
+        <button class="btn-pill" id="dramaBtn">🎲 Drama</button>
+        <button class="btn-pill" id="comicBtn">📸 Comic</button>
+        <button class="btn-pill" id="logBtn">📊 Log</button>
+      </div>
+    </header>
+
+    <section class="clearing-wrap">
+      <canvas id="clearingCanvas" width="360" height="270"></canvas>
+      <div class="status-banner">
+        <span id="bannerText">Tap a prop or companion in the clearing, then weave glyphs.</span>
+      </div>
+    </section>
+
+    <section class="satchel-bar" id="satchelBar"></section>
+
+    <section class="compose-bar">
+      <button class="face-btn" id="faceBtn" title="Modular Face Mixer">
+        <canvas id="facePreviewCanvas" width="40" height="40"></canvas>
+      </button>
+      <div class="bubble-preview AURA_SKIN" id="bubblePreview">( Tap glyphs... )</div>
+      <button class="bksp-btn" id="bkspBtn">⌫</button>
+      <button class="send-btn" id="sendBtn">➤</button>
+    </section>
+
+    <section class="smart-bar" id="smartBar"></section>
+
+    <nav class="tab-row">
+      <button class="tab-btn" data-tab="recents" title="Recents & Slang">⭐</button>
+      <button class="tab-btn" data-tab="face" title="Face Mixer">😊</button>
+      <button class="tab-btn active" data-tab="world" title="World & Ecology">🔥</button>
+      <button class="tab-btn" data-tab="verbs" title="Verbs & Links">🤲</button>
+      <button class="tab-btn" data-tab="tactics" title="Tactics & Memes">⚔</button>
+      <button class="tab-btn" data-tab="pad" title="16x16 Custom Pad">🎨</button>
+    </nav>
+
+    <section class="keyboard-body" id="keyboardBody"></section>
+  </div>
+
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong id="modalTitle" style="color:var(--gold)">Preview</strong>
+        <button class="btn-pill" id="closeModalBtn">Close</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

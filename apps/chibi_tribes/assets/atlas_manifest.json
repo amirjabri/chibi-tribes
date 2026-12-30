@@ -1,0 +1,705 @@
+{
+  "schema_version": "1.0.0",
+  "atlas_grid": {
+    "cols": 8,
+    "rows": 8,
+    "tile_px": 16,
+    "user_slot_start": 64,
+    "user_slot_max": 127
+  },
+  "membranes": [
+    {
+      "id": "AURA_SKIN",
+      "open": "(",
+      "close": ")",
+      "label": "Say / Share",
+      "tone_contour": "neutral"
+    },
+    {
+      "id": "DASHED_SHELL",
+      "open": "<",
+      "close": ">",
+      "label": "Ask / Co-op",
+      "tone_contour": "rising_fifth"
+    },
+    {
+      "id": "ROOT_BARRIER",
+      "open": "[",
+      "close": "]",
+      "label": "Seal / Taboo",
+      "tone_contour": "low_thud"
+    },
+    {
+      "id": "OSMOTIC_VEIL",
+      "open": "{",
+      "close": "}",
+      "label": "Filter / Soft",
+      "tone_contour": "soft_bell"
+    },
+    {
+      "id": "SANCTUARY_SHELL",
+      "open": "(*",
+      "close": "*)",
+      "label": "Sanctuary Pact",
+      "tone_contour": "warm_triad"
+    }
+  ],
+  "glyphs": [
+    {
+      "id": 0,
+      "code": "HEARTH",
+      "emoji": "🔥",
+      "cat": "world",
+      "desc": "Campfire, cooking, warmth"
+    },
+    {
+      "id": 1,
+      "code": "FALLOW",
+      "emoji": "🌙",
+      "cat": "world",
+      "desc": "Rest, sleep, dream cycle"
+    },
+    {
+      "id": 2,
+      "code": "SPROUT",
+      "emoji": "🌱",
+      "cat": "world",
+      "desc": "Wild plants, foraging, growth"
+    },
+    {
+      "id": 3,
+      "code": "MEAL",
+      "emoji": "🥣",
+      "cat": "world",
+      "desc": "Prepared stew, food, hunger relief"
+    },
+    {
+      "id": 4,
+      "code": "FLOW",
+      "emoji": "💧",
+      "cat": "world",
+      "desc": "Clean water, stream, tending"
+    },
+    {
+      "id": 5,
+      "code": "THRESHOLD",
+      "emoji": "🚪",
+      "cat": "world",
+      "desc": "Gate, border, rite of passage"
+    },
+    {
+      "id": 6,
+      "code": "ENCLAVE",
+      "emoji": "⛺",
+      "cat": "world",
+      "desc": "Shelter, tent, home enclave"
+    },
+    {
+      "id": 7,
+      "code": "COMMONS",
+      "emoji": "🧺",
+      "cat": "world",
+      "desc": "Shared storehouse, harvest pool"
+    },
+    {
+      "id": 8,
+      "code": "TOXIN",
+      "emoji": "☠",
+      "cat": "world",
+      "desc": "Spoiled, poison, rot, danger"
+    },
+    {
+      "id": 9,
+      "code": "SELF",
+      "emoji": "🧑",
+      "cat": "world",
+      "desc": "Speaker (I/me)"
+    },
+    {
+      "id": 10,
+      "code": "OTHER",
+      "emoji": "👤",
+      "cat": "world",
+      "desc": "Target character"
+    },
+    {
+      "id": 11,
+      "code": "PARALLEL",
+      "emoji": "👥",
+      "cat": "world",
+      "desc": "Group, together, follow"
+    },
+    {
+      "id": 12,
+      "code": "THREAT",
+      "emoji": "🐺",
+      "cat": "world",
+      "desc": "Predator, ambush, danger"
+    },
+    {
+      "id": 13,
+      "code": "TRICKSTER",
+      "emoji": "🦊",
+      "cat": "world",
+      "desc": "Seat-6 auditor, prankster"
+    },
+    {
+      "id": 14,
+      "code": "KULA",
+      "emoji": "🐚",
+      "cat": "world",
+      "desc": "Sacred reciprocal Kula gift"
+    },
+    {
+      "id": 15,
+      "code": "VITALITY",
+      "emoji": "💛",
+      "cat": "world",
+      "desc": "Life force, HP, stamina"
+    },
+    {
+      "id": 16,
+      "code": "HEAT",
+      "emoji": "🌡",
+      "cat": "world",
+      "desc": "Thermal load, stress, overheat"
+    },
+    {
+      "id": 17,
+      "code": "BREATH",
+      "emoji": "💨",
+      "cat": "world",
+      "desc": "Calm breath, wind, relief"
+    },
+    {
+      "id": 18,
+      "code": "WITNESS",
+      "emoji": "👁",
+      "cat": "world",
+      "desc": "Observe, witness, memory"
+    },
+    {
+      "id": 19,
+      "code": "SOUL_BUD",
+      "emoji": "🌸",
+      "cat": "world",
+      "desc": "Hope, curiosity, thaw"
+    },
+    {
+      "id": 20,
+      "code": "ECHO_LOOP",
+      "emoji": "🌀",
+      "cat": "world",
+      "desc": "Grief loop, stuck rumination"
+    },
+    {
+      "id": 21,
+      "code": "PUNCTURE",
+      "emoji": "⚡",
+      "cat": "world",
+      "desc": "Alert, shock, loop break"
+    },
+    {
+      "id": 22,
+      "code": "TRIAD",
+      "emoji": "🔺",
+      "cat": "world",
+      "desc": "3-party council, witness bond"
+    },
+    {
+      "id": 23,
+      "code": "GIVE",
+      "emoji": "🤲",
+      "cat": "verbs",
+      "desc": "Offer, share, water, apply"
+    },
+    {
+      "id": 24,
+      "code": "TAKE",
+      "emoji": "✊",
+      "cat": "verbs",
+      "desc": "Gather, harvest, claim"
+    },
+    {
+      "id": 25,
+      "code": "CRAFT",
+      "emoji": "🔨",
+      "cat": "verbs",
+      "desc": "Cook, build, brew, craft"
+    },
+    {
+      "id": 26,
+      "code": "HIDE",
+      "emoji": "🫥",
+      "cat": "verbs",
+      "desc": "Stealth, conceal, stash"
+    },
+    {
+      "id": 27,
+      "code": "TRACK",
+      "emoji": "🐾",
+      "cat": "verbs",
+      "desc": "Scout, forage trail, search"
+    },
+    {
+      "id": 28,
+      "code": "HOLD",
+      "emoji": "✋",
+      "cat": "verbs",
+      "desc": "Wait, hold position, pause"
+    },
+    {
+      "id": 29,
+      "code": "MEND",
+      "emoji": "🩹",
+      "cat": "verbs",
+      "desc": "Heal, soothe, repair"
+    },
+    {
+      "id": 30,
+      "code": "BREAK",
+      "emoji": "🪓",
+      "cat": "verbs",
+      "desc": "Chop, clear, break barrier"
+    },
+    {
+      "id": 31,
+      "code": "SUMMON",
+      "emoji": "✨",
+      "cat": "tactics",
+      "desc": "Spirit call, ritual spark"
+    },
+    {
+      "id": 32,
+      "code": "DUAL_TECH",
+      "emoji": "⚔",
+      "cat": "tactics",
+      "desc": "Co-op combo strike"
+    },
+    {
+      "id": 33,
+      "code": "TOTEM_STANCE",
+      "emoji": "🗿",
+      "cat": "tactics",
+      "desc": "Guard posture, tank"
+    },
+    {
+      "id": 34,
+      "code": "SPIRIT_GAUGE",
+      "emoji": "🔋",
+      "cat": "tactics",
+      "desc": "Combo charge, readiness"
+    },
+    {
+      "id": 35,
+      "code": "AURA_VEIL",
+      "emoji": "🛡",
+      "cat": "tactics",
+      "desc": "Shield buff, ward"
+    },
+    {
+      "id": 36,
+      "code": "RESONANCE",
+      "emoji": "🎵",
+      "cat": "tactics",
+      "desc": "Harmony, phase-lock"
+    },
+    {
+      "id": 37,
+      "code": "OVERDRIVE",
+      "emoji": "💥",
+      "cat": "tactics",
+      "desc": "Limit break, climax"
+    },
+    {
+      "id": 38,
+      "code": "TRIBAL_PACT",
+      "emoji": "🤝",
+      "cat": "tactics",
+      "desc": "Oath, alliance, truce"
+    },
+    {
+      "id": 39,
+      "code": "MYCELIAL_WEB",
+      "emoji": "🍄",
+      "cat": "tactics",
+      "desc": "Camp-wide broadcast"
+    },
+    {
+      "id": 40,
+      "code": "FLOW_FWD",
+      "emoji": "➡",
+      "cat": "verbs",
+      "desc": "Direction toward"
+    },
+    {
+      "id": 41,
+      "code": "FLOW_BACK",
+      "emoji": "⬅",
+      "cat": "verbs",
+      "desc": "Pull / receive from"
+    },
+    {
+      "id": 42,
+      "code": "UMBILICAL",
+      "emoji": "💞",
+      "cat": "verbs",
+      "desc": "Care tether, empathy link"
+    },
+    {
+      "id": 43,
+      "code": "ROOT_TETHER",
+      "emoji": "🔗",
+      "cat": "verbs",
+      "desc": "Anchor, sworn duty"
+    },
+    {
+      "id": 44,
+      "code": "PHASE_BRAID",
+      "emoji": "🪢",
+      "cat": "verbs",
+      "desc": "Sync, turn-taking braid"
+    },
+    {
+      "id": 45,
+      "code": "CYCLE",
+      "emoji": "🔄",
+      "cat": "verbs",
+      "desc": "Habit, repeat cycle"
+    },
+    {
+      "id": 46,
+      "code": "LOW",
+      "emoji": "⬇",
+      "cat": "verbs",
+      "desc": "Depleted, need, low"
+    },
+    {
+      "id": 47,
+      "code": "HIGH",
+      "emoji": "⬆",
+      "cat": "verbs",
+      "desc": "Surplus, urgent, high"
+    },
+    {
+      "id": 48,
+      "code": "NEGATE",
+      "emoji": "❌",
+      "cat": "verbs",
+      "desc": "No, prohibit, refuse"
+    },
+    {
+      "id": 49,
+      "code": "UNKNOWN",
+      "emoji": "❓",
+      "cat": "verbs",
+      "desc": "Question, repair query"
+    },
+    {
+      "id": 50,
+      "code": "WORLD_PIN",
+      "emoji": "📍",
+      "cat": "verbs",
+      "desc": "Dynamic world prop/NPC pin"
+    },
+    {
+      "id": 51,
+      "code": "SIDE_EYE",
+      "emoji": "👀",
+      "cat": "tactics",
+      "desc": "Side-eye witness"
+    },
+    {
+      "id": 52,
+      "code": "SUS",
+      "emoji": "🤨",
+      "cat": "tactics",
+      "desc": "Suspicious eyebrow"
+    },
+    {
+      "id": 53,
+      "code": "CLOWN",
+      "emoji": "🤡",
+      "cat": "tactics",
+      "desc": "Goofy blunder / tease"
+    },
+    {
+      "id": 54,
+      "code": "WRECKED",
+      "emoji": "💀",
+      "cat": "tactics",
+      "desc": "KO / totally wrecked"
+    },
+    {
+      "id": 55,
+      "code": "MELTING",
+      "emoji": "🫠",
+      "cat": "tactics",
+      "desc": "Overheated / spent"
+    },
+    {
+      "id": 56,
+      "code": "SALUTE",
+      "emoji": "🫡",
+      "cat": "tactics",
+      "desc": "On it / respect"
+    },
+    {
+      "id": 57,
+      "code": "SPECTATE",
+      "emoji": "🍿",
+      "cat": "tactics",
+      "desc": "Watching drama unfold"
+    },
+    {
+      "id": 58,
+      "code": "RED_FLAG",
+      "emoji": "🚩",
+      "cat": "tactics",
+      "desc": "Taboo / hoarding alert"
+    },
+    {
+      "id": 59,
+      "code": "LET_COOK",
+      "emoji": "🍳",
+      "cat": "tactics",
+      "desc": "Let them cook / hype"
+    },
+    {
+      "id": 60,
+      "code": "MIND_BLOWN",
+      "emoji": "🤯",
+      "cat": "tactics",
+      "desc": "JEPA surprise spike"
+    },
+    {
+      "id": 61,
+      "code": "PLEA",
+      "emoji": "🙏",
+      "cat": "tactics",
+      "desc": "Please / humble ask"
+    },
+    {
+      "id": 62,
+      "code": "HUFF",
+      "emoji": "😤",
+      "cat": "tactics",
+      "desc": "Puffed cheek grudge"
+    },
+    {
+      "id": 63,
+      "code": "THIS_IS_FINE",
+      "emoji": "🙂🔥",
+      "cat": "tactics",
+      "desc": "Stubbornly fine while burning"
+    }
+  ],
+  "face_layers": {
+    "eyes": [
+      "NORMAL",
+      "HAPPY",
+      "TEARY",
+      "SLEEP",
+      "TIRED",
+      "SHOCK"
+    ],
+    "brows": [
+      "CALM",
+      "WORRIED",
+      "ANGRY",
+      "SKEPTICAL",
+      "SMUG",
+      "FIERCE"
+    ],
+    "mouths": [
+      "SMILE",
+      "GRIN",
+      "FROWN",
+      "WEARY",
+      "PUFFED",
+      "GRIT"
+    ],
+    "accents": [
+      "NONE",
+      "SWEAT",
+      "BLUSH",
+      "SPARKLE",
+      "VEIN",
+      "DIZZY",
+      "ZZZ"
+    ]
+  },
+  "face_presets": [
+    {
+      "id": 0,
+      "name": "Neutral",
+      "eye": 0,
+      "brow": 0,
+      "mouth": 0,
+      "accent": 0
+    },
+    {
+      "id": 1,
+      "name": "Warm",
+      "eye": 1,
+      "brow": 0,
+      "mouth": 1,
+      "accent": 2
+    },
+    {
+      "id": 2,
+      "name": "Plea",
+      "eye": 2,
+      "brow": 1,
+      "mouth": 2,
+      "accent": 1
+    },
+    {
+      "id": 3,
+      "name": "Fallow",
+      "eye": 3,
+      "brow": 0,
+      "mouth": 0,
+      "accent": 6
+    },
+    {
+      "id": 4,
+      "name": "Melting",
+      "eye": 4,
+      "brow": 1,
+      "mouth": 3,
+      "accent": 1
+    },
+    {
+      "id": 5,
+      "name": "Side-Eye",
+      "eye": 4,
+      "brow": 3,
+      "mouth": 2,
+      "accent": 0
+    },
+    {
+      "id": 6,
+      "name": "Huff",
+      "eye": 0,
+      "brow": 2,
+      "mouth": 4,
+      "accent": 4
+    },
+    {
+      "id": 7,
+      "name": "Shock",
+      "eye": 5,
+      "brow": 1,
+      "mouth": 1,
+      "accent": 1
+    },
+    {
+      "id": 8,
+      "name": "Smug",
+      "eye": 0,
+      "brow": 4,
+      "mouth": 1,
+      "accent": 3
+    },
+    {
+      "id": 9,
+      "name": "Fierce",
+      "eye": 0,
+      "brow": 5,
+      "mouth": 5,
+      "accent": 4
+    },
+    {
+      "id": 10,
+      "name": "Fine",
+      "eye": 5,
+      "brow": 0,
+      "mouth": 5,
+      "accent": 1
+    },
+    {
+      "id": 11,
+      "name": "Wrecked",
+      "eye": 4,
+      "brow": 1,
+      "mouth": 3,
+      "accent": 5
+    }
+  ],
+  "recipes": [
+    {
+      "id": "berry_stew",
+      "name": "Berry Stew",
+      "emoji": "🥣",
+      "inputs": [
+        "berry",
+        "water"
+      ],
+      "station": "campfire",
+      "chaos_result": "burnt_stew",
+      "effect": {
+        "vitality": 0.35,
+        "thermal": 0.1
+      }
+    },
+    {
+      "id": "herbal_salve",
+      "name": "Herbal Salve",
+      "emoji": "🩹",
+      "inputs": [
+        "herb",
+        "water"
+      ],
+      "station": null,
+      "chaos_result": null,
+      "effect": {
+        "vitality": 0.25,
+        "thermal": -0.35
+      }
+    },
+    {
+      "id": "calm_tea",
+      "name": "Calm Tea",
+      "emoji": "🍵",
+      "inputs": [
+        "herb",
+        "water"
+      ],
+      "station": "campfire",
+      "chaos_result": null,
+      "effect": {
+        "vitality": 0.2,
+        "thermal": -0.45
+      }
+    },
+    {
+      "id": "biochar",
+      "name": "Biochar",
+      "emoji": "🪨",
+      "inputs": [
+        "wood"
+      ],
+      "station": "campfire",
+      "chaos_result": null,
+      "effect": {
+        "soil_boost": 3
+      }
+    },
+    {
+      "id": "kula_vessel",
+      "name": "Kula Vessel",
+      "emoji": "⚱️",
+      "inputs": [
+        "clay",
+        "wood"
+      ],
+      "station": "campfire",
+      "chaos_result": null,
+      "effect": {
+        "kula_gift": 1,
+        "trust_boost": 0.25
+      }
+    }
+  ]
+}

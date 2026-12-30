@@ -82,6 +82,12 @@ STDLIB_ONLY_MODULES = (
     # UPBGE studio: the sprite generator is pure stdlib. pelican_component.py is
     # deliberately *not* listed — it imports UPBGE's builtin ``bge``/``blf``.
     "apps/edu-commons/upbge_studio/pelican_sprite_gen.py",
+    # Chibi Tribes: Tier 3 pure-stdlib core. The HTTP relay is intentionally
+    # excluded because optional transport dependencies are allowed there.
+    "apps/chibi_tribes/__init__.py",
+    "apps/chibi_tribes/comm_store.py",
+    "apps/chibi_tribes/glyph_ir.py",
+    "apps/chibi_tribes/sim_adapter.py",
 )
 
 

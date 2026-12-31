@@ -37,10 +37,11 @@ function getNoiseBuffer(c) {
   return buf;
 }
 
-export function playInstrument(instrumentId, degree = 0, whenOffset = 0, faceSpec = null, gainScale = 1.0) {
+export function playInstrument(instrumentId, degree = 0, whenOffset = 0, faceSpec = null, gainScale = 1.0, decayScale = 1.0) {
   const c = ctx();
   if (!c) return;
   const t = Math.max(c.currentTime, c.currentTime + whenOffset);
+  const ds = Math.max(0.1, Number(decayScale) || 1.0);
 
   if (instrumentId === "hand_drum") {
     // Deep frame drum skin thump (pitch envelope 135Hz -> 54Hz)
@@ -49,12 +50,12 @@ export function playInstrument(instrumentId, degree = 0, whenOffset = 0, faceSpe
     osc.type = "sine";
     const startHz = degree % 2 === 0 ? 132 : 195; // bass thump vs rim tone
     osc.frequency.setValueAtTime(startHz, t);
-    osc.frequency.exponentialRampToValueAtTime(degree % 2 === 0 ? 52 : 98, t + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(degree % 2 === 0 ? 52 : 98, t + 0.14 * ds);
     g.gain.setValueAtTime(0.22 * gainScale, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22 * ds);
     osc.connect(g).connect(c.destination);
     osc.start(t);
-    osc.stop(t + 0.24);
+    osc.stop(t + 0.24 * ds);
     return;
   }
 
@@ -67,10 +68,10 @@ export function playInstrument(instrumentId, degree = 0, whenOffset = 0, faceSpe
     bp.Q.setValueAtTime(2.5, t);
     const g = c.createGain();
     g.gain.setValueAtTime(0.11 * gainScale, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.075 * ds);
     src.connect(bp).connect(g).connect(c.destination);
     src.start(t);
-    src.stop(t + 0.09);
+    src.stop(t + 0.09 * ds);
     return;
   }
 
@@ -88,10 +89,10 @@ export function playInstrument(instrumentId, degree = 0, whenOffset = 0, faceSpe
     lfoGain.gain.setValueAtTime(110, t);
     lfo.connect(lfoGain).connect(lp.frequency);
     g.gain.setValueAtTime(0.09 * gainScale, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.42 * ds);
     osc.connect(lp).connect(g).connect(c.destination);
     lfo.start(t); osc.start(t);
-    lfo.stop(t + 0.45); osc.stop(t + 0.45);
+    lfo.stop(t + 0.45 * ds); osc.stop(t + 0.45 * ds);
     return;
   }
 
@@ -108,10 +109,10 @@ export function playInstrument(instrumentId, degree = 0, whenOffset = 0, faceSpe
     vib.connect(vibG).connect(osc.frequency);
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.11 * gainScale, t + 0.04);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.36 * ds);
     osc.connect(g).connect(c.destination);
     vib.start(t); osc.start(t);
-    vib.stop(t + 0.38); osc.stop(t + 0.38);
+    vib.stop(t + 0.38 * ds); osc.stop(t + 0.38 * ds);
     return;
   }
 
@@ -123,9 +124,9 @@ export function playInstrument(instrumentId, degree = 0, whenOffset = 0, faceSpe
       osc.type = "sine";
       osc.frequency.setValueAtTime(freq * mult, t);
       g.gain.setValueAtTime((idx === 0 ? 0.09 : 0.035) * gainScale, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.48 * ds);
       osc.connect(g).connect(c.destination);
-      osc.start(t); osc.stop(t + 0.50);
+      osc.start(t); osc.stop(t + 0.50 * ds);
     });
     return;
   }
@@ -141,9 +142,9 @@ export function playInstrument(instrumentId, degree = 0, whenOffset = 0, faceSpe
   filt.frequency.setValueAtTime(faceSpec && faceSpec.mouth === 1 ? 1100 : 720, t);
   filt.Q.setValueAtTime(2.0, t);
   g.gain.setValueAtTime(0.11 * gainScale, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.28 * ds);
   osc.connect(filt).connect(g).connect(c.destination);
-  osc.start(t); osc.stop(t + 0.30);
+  osc.start(t); osc.stop(t + 0.30 * ds);
 }
 
 export function playSpiritSightDrone() {
@@ -239,6 +240,98 @@ export function stopBonfireCircleLoop() {
     clearInterval(circleTimer);
     circleTimer = null;
   }
+}
+
+const SIGNAL_ROUTES = {
+  ALARM: "ALARM",
+  PLEA: "PLEA",
+  DISCOVERY: "DISCOVERY",
+  BLUFF: "BLUFF",
+  HUSH: "HUSH",
+  RALLY: "RALLY",
+};
+
+const FACE_NAME_PRESETS = {
+  neutral: { eye: 0, brow: 0, mouth: 0, accent: 0 },
+  warm: { eye: 1, brow: 0, mouth: 1, accent: 2 },
+  plea: { eye: 2, brow: 1, mouth: 2, accent: 1 },
+  fallow: { eye: 3, brow: 0, mouth: 0, accent: 6 },
+  melting: { eye: 4, brow: 1, mouth: 3, accent: 1 },
+  "side-eye": { eye: 4, brow: 3, mouth: 2, accent: 0 },
+  shock: { eye: 5, brow: 1, mouth: 1, accent: 1 },
+  smug: { eye: 0, brow: 4, mouth: 1, accent: 3 },
+  nervous: { eye: 4, brow: 1, mouth: 3, accent: 1 },
+  fierce: { eye: 0, brow: 5, mouth: 5, accent: 4 },
+  wrecked: { eye: 4, brow: 1, mouth: 3, accent: 5 },
+};
+
+/**
+ * Map posture + inner face tone to one of the 6 embodied musical signals
+ * (Alarm, Plea, Discovery, Bluff/Irony, Hush/Taboo, Rally).
+ */
+export function classifyMusicalSignal(poseId, facePreset = null) {
+  if (typeof facePreset === "string" && SIGNAL_ROUTES[facePreset.toUpperCase()]) {
+    return facePreset.toUpperCase();
+  }
+  let face = facePreset;
+  if (typeof face === "string") face = FACE_NAME_PRESETS[face.toLowerCase()] || {};
+  face = face && typeof face === "object" ? face : {};
+  const pose = String(poseId || "").toUpperCase();
+  const eye = Number(face.eye || 0);
+  const brow = Number(face.brow || 0);
+  const mouth = Number(face.mouth || 0);
+  const shock = eye === 5 && brow === 1 && (mouth === 1 || mouth === 5);
+  const smug = brow === 4;
+  const plea = eye === 2;
+  const nervous = (eye === 4 || eye === 5) && (mouth === 3 || mouth === 4);
+  if (pose === "BLOCK" && shock) return "ALARM";
+  if (pose === "BLOCK" && nervous) return "HUSH";
+  if (pose === "BLOCK") return "HUSH";
+  if (pose === "OPEN" && smug) return "BLUFF";
+  if (pose === "TRANCE") return "DISCOVERY";
+  if (pose === "SOFTEN" || plea) return "PLEA";
+  if (pose === "TOGETHER" || pose === "OPEN") return "RALLY";
+  return "RALLY";
+}
+
+/**
+ * Play an embodied musical signal with the six existing bonfire synthesizers.
+ * Flares boost gain 1.35x and stretch decay 1.5x.
+ */
+export function playMusicalSignal(poseId, facePreset = null, isFlare = false) {
+  const c = ctx();
+  if (!c) return null;
+  const signal = classifyMusicalSignal(poseId, facePreset);
+  const gain = isFlare ? 1.35 : 1.0;
+  const decay = isFlare ? 1.5 : 1.0;
+  let face = facePreset;
+  if (typeof face === "string") face = FACE_NAME_PRESETS[face.toLowerCase()] || null;
+  face = face && typeof face === "object" ? face : null;
+
+  if (signal === "ALARM") {
+    playInstrument("hand_drum", 0, 0, face, 0.92 * gain, decay);
+    playInstrument("hand_drum", 1, 0.11, face, 0.85 * gain, decay);
+    playInstrument("gourd_rattle", 1, 0.22, face, 0.8 * gain, decay);
+  } else if (signal === "PLEA") {
+    playInstrument("bamboo_flute", 2, 0, face, 0.78 * gain, decay);
+    playInstrument("bamboo_flute", 3, 0.16, face, 0.62 * gain, decay);
+    playInstrument("throat_voice", 1, 0.3, face, 0.45 * gain, decay);
+  } else if (signal === "DISCOVERY") {
+    playInstrument("bone_chimes", 0, 0, face, 0.7 * gain, decay);
+    playInstrument("bone_chimes", 2, 0.12, face, 0.62 * gain, decay);
+    playInstrument("bone_chimes", 4, 0.24, face, 0.55 * gain, decay);
+  } else if (signal === "BLUFF") {
+    playInstrument("throat_voice", -1, 0, face, 0.72 * gain, decay);
+    playInstrument("gourd_rattle", 1, 0.12, face, 0.7 * gain, decay);
+  } else if (signal === "HUSH") {
+    playInstrument("didgeridoo", 0, 0, face, 0.62 * gain, decay);
+    playInstrument("hand_drum", 0, 0.16, face, 0.34 * gain, decay);
+  } else {
+    playInstrument("hand_drum", 0, 0, face, 0.72 * gain, decay);
+    playInstrument("bamboo_flute", 4, 0.08, face, 0.62 * gain, decay);
+    playInstrument("bone_chimes", 3, 0.18, face, 0.56 * gain, decay);
+  }
+  return signal;
 }
 
 export function playMembraneProsody(membraneKind, faceSpec = null, glyphSeq = [], activeInstrument = "throat_voice") {

@@ -440,6 +440,45 @@ class CommStore:
             out.append(d)
         return out
 
+    @staticmethod
+    def _decode_custom_glyph_row(row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        d["base_anchors"] = json.loads(d["base_anchors"])
+        d["pixels"] = json.loads(d.pop("pixels_json"))
+        return d
+
+    def list_top_memes(
+        self,
+        limit: int = 4,
+        kinds: Optional[tuple[str, ...]] = None,
+    ) -> list[dict[str, Any]]:
+        """Return the most-adopted 16x16 meme stickers (hot-swappable slots 64..127)."""
+        safe_limit = max(0, int(limit))
+        if safe_limit == 0:
+            return []
+        if kinds:
+            placeholders = ", ".join("?" for _ in kinds)
+            cur = self.conn.execute(
+                f"SELECT * FROM custom_glyphs WHERE kind IN ({placeholders}) "
+                "ORDER BY adopt_count DESC, created_tick DESC, custom_id ASC LIMIT ?",
+                (*[str(k) for k in kinds], safe_limit),
+            )
+        else:
+            cur = self.conn.execute(
+                "SELECT * FROM custom_glyphs "
+                "ORDER BY adopt_count DESC, created_tick DESC, custom_id ASC LIMIT ?",
+                (safe_limit,),
+            )
+        return [self._decode_custom_glyph_row(r) for r in cur.fetchall()]
+
+    def latest_event_tick(self, pose_id: str) -> int:
+        """Return the highest tick recorded for a given pose_id (e.g. ``PET_CUE``)."""
+        row = self.conn.execute(
+            "SELECT COALESCE(MAX(tick), 0) AS max_tick FROM comm_events WHERE pose_id = ?",
+            (str(pose_id),),
+        ).fetchone()
+        return int(row["max_tick"] or 0) if row else 0
+
     def record_crafted_good(
         self,
         recipe_id: str,

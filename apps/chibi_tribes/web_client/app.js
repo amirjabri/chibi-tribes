@@ -5,6 +5,7 @@ import { HttpSyncTransport } from "./transport.js";
 import { loadOptionalAtlases } from "./atlas_loader.js";
 import {
   playMembraneProsody,
+  playMusicalSignal,
   playKeyTap,
   playInstrument,
   playSpiritSightDrone,
@@ -12,19 +13,32 @@ import {
   startBonfireCircleLoop,
   stopBonfireCircleLoop,
 } from "./synth.js";
-import { drawChibiHead, drawChibiSprite, drawPixelProp, PAD_PALETTE } from "./face_renderer.js";
+import {
+  drawChibiHead,
+  drawChibiSprite,
+  drawPixelProp,
+  drawSpeechVessel,
+  drawCustomMeme,
+  drawCampPet,
+  getChibiHitAnchors,
+  PAD_PALETTE,
+} from "./face_renderer.js";
 import { renderFourPanelComic, shareOrDownloadComic } from "./comic_exporter.js";
 
 const transport = new HttpSyncTransport("");
 
-const MEMBRANES = ["AURA_SKIN", "DASHED_SHELL", "ROOT_BARRIER", "OSMOTIC_VEIL", "SANCTUARY_SHELL"];
-const MEM_WRAP = {
-  AURA_SKIN: ["(", ")"],
-  DASHED_SHELL: ["<", ">"],
-  ROOT_BARRIER: ["[", "]"],
-  OSMOTIC_VEIL: ["{", "}"],
-  SANCTUARY_SHELL: ["(*", "*)"],
-};
+const POSTURES = [
+  { id: "OPEN", label: "Open", membrane: "AURA_SKIN", glyph: "🌤️", vessel: "Parchment Cloud" },
+  { id: "TOGETHER", label: "Together", membrane: "DASHED_SHELL", glyph: "🤝", vessel: "Braided Teal Capsule" },
+  { id: "BLOCK", label: "Block", membrane: "ROOT_BARRIER", glyph: "🪨", vessel: "Carved Stone Tablet" },
+  { id: "SOFTEN", label: "Soften", membrane: "OSMOTIC_VEIL", glyph: "🌫️", vessel: "Frosted Lavender Veil" },
+  { id: "TRANCE", label: "Trance", membrane: "SANCTUARY_SHELL", glyph: "✨", vessel: "Starry Gold Frame" },
+];
+const POSTURE_BY_ID = Object.fromEntries(POSTURES.map((p) => [p.id, p]));
+const POSE_TO_MEMBRANE = Object.fromEntries(POSTURES.map((p) => [p.id, p.membrane]));
+const GLYPH_ROLE_COLORS = { world: "#57e2c2", verbs: "#d9b25f", tactics: "#e4665c" };
+const FLARE_HOLD_MS = 400;
+const PET_POS = [0.40, 0.68];
 const SATCHEL_ICONS = {
   berry: "🍓", herb: "🌿", water: "💧", wood: "🪵", clay: "🧱",
   fish: "🐟", hide: "🦌", pelt: "🦊", meat: "🍖",
@@ -69,7 +83,9 @@ let simState = null;
 let commEvents = [];
 let mySeatId = localStorage.getItem("chibi_seat") || "mira";
 let activeTab = "world";
+let selectedPose = "OPEN";
 let selectedMembrane = "AURA_SKIN";
+let selectedFacePresetName = "Neutral";
 let selectedTarget = null;
 let selectedPin = null;
 let selectedWorldItemId = null;
@@ -89,6 +105,11 @@ let ambientEnabled = true;
 const renderPos = {}; // actor_id -> { x, y }
 const particles = []; // { x, y, vx, vy, color, size, life, maxLife }
 let fishingMini = null; // { phase: 'waiting'|'bite', x, y, startedAt, biteAt, expiresAt }
+let holdCharge = null; // { pointerId, startedAt, kind, x, y, timer }
+let flareRipples = []; // { x, y, startedAt, membrane }
+let radialPicker = null; // { kind, el }
+let bubbleChips = {}; // actor_id -> { echo: {x,y,r}, remix: {x,y,r}, until }
+let petHit = null; // { x, y, r } canvas-space hit circle for camp pet
 
 const clearingCanvas = document.getElementById("clearingCanvas");
 const clearingCtx = clearingCanvas.getContext("2d");
@@ -109,6 +130,195 @@ function spawnParticles(nx, ny, color, count = 8, spread = 0.015) {
       maxLife: 42,
     });
   }
+}
+
+function setPosture(poseId, silent = false) {
+  const posture = POSTURE_BY_ID[String(poseId || "").toUpperCase()];
+  if (!posture) return;
+  selectedPose = posture.id;
+  selectedMembrane = posture.membrane;
+  if (!silent) playMusicalSignal(selectedPose, currentFace, false);
+}
+
+function spawnFlareRipple(nx, ny, poseId) {
+  const membrane = POSE_TO_MEMBRANE[poseId] || "AURA_SKIN";
+  flareRipples.push({ x: nx, y: ny, startedAt: performance.now(), membrane });
+  if (flareRipples.length > 6) flareRipples.shift();
+  spawnParticles(nx, ny, membrane === "ROOT_BARRIER" ? "#e4665c" : "#ffe985", 12, 0.02);
+}
+
+function cancelHoldCharge() {
+  if (!holdCharge) return;
+  if (holdCharge.timer) window.clearTimeout(holdCharge.timer);
+  if (holdCharge.el) holdCharge.el.classList.remove("charging");
+  holdCharge = null;
+}
+
+function attachHoldToFlare(el, onTap, onFlare, tag = "key") {
+  if (!el) return;
+  el.addEventListener("contextmenu", (ev) => ev.preventDefault());
+  el.addEventListener("pointerdown", (ev) => {
+    if (ev.button && ev.button !== 0) return;
+    ev.preventDefault();
+    cancelHoldCharge();
+    const charge = {
+      pointerId: ev.pointerId,
+      startedAt: performance.now(),
+      kind: tag,
+      x: ev.clientX,
+      y: ev.clientY,
+      el,
+      fired: false,
+      timer: null,
+    };
+    el.classList.add("charging");
+    charge.timer = window.setTimeout(() => {
+      if (holdCharge !== charge) return;
+      charge.fired = true;
+      el.classList.remove("charging");
+      onFlare();
+    }, FLARE_HOLD_MS);
+    holdCharge = charge;
+  });
+  el.addEventListener("pointerup", (ev) => {
+    if (!holdCharge || holdCharge.pointerId !== ev.pointerId) return;
+    const charge = holdCharge;
+    if (charge.timer) window.clearTimeout(charge.timer);
+    charge.el?.classList.remove("charging");
+    holdCharge = null;
+    if (!charge.fired) onTap();
+  });
+  el.addEventListener("pointercancel", cancelHoldCharge);
+  el.addEventListener("pointerleave", cancelHoldCharge);
+}
+
+function closeRadialPicker() {
+  const host = document.getElementById("radialPicker");
+  if (host) {
+    host.innerHTML = "";
+    host.style.display = "none";
+  }
+  radialPicker = null;
+}
+
+function openRadialPicker(kind, clientX, clientY) {
+  const host = document.getElementById("radialPicker");
+  if (!host) return;
+  closeRadialPicker();
+  const opts = kind === "face"
+    ? manifest.face_presets.slice(0, 6).map((p) => ({
+        label: p.name.slice(0, 6),
+        title: p.name,
+        active: p.name === selectedFacePresetName,
+        run: () => {
+          currentFace = { eye: p.eye, brow: p.brow, mouth: p.mouth, accent: p.accent };
+          selectedFacePresetName = p.name;
+          playMusicalSignal(selectedPose, currentFace, false);
+          renderFaceBadge();
+          renderKeyboardBody();
+          setBanner(`Face tone: ${p.name}`);
+        },
+      }))
+    : POSTURES.map((p) => ({
+        label: p.glyph,
+        title: `${p.label} (${p.vessel})`,
+        active: p.id === selectedPose,
+        run: () => {
+          setPosture(p.id);
+          setBanner(`${p.glyph} ${p.label} — ${p.vessel}`);
+        },
+      }));
+  host.style.left = `${Math.round(clientX)}px`;
+  host.style.top = `${Math.round(clientY)}px`;
+  host.style.display = "block";
+  const radius = 62;
+  opts.forEach((opt, idx) => {
+    const ang = -Math.PI / 2 + (idx * Math.PI * 2) / opts.length;
+    const btn = document.createElement("button");
+    btn.className = "radial-btn" + (opt.active ? " active" : "");
+    btn.textContent = opt.label;
+    if (opt.title) btn.title = opt.title;
+    btn.style.left = `${Math.round(Math.cos(ang) * radius)}px`;
+    btn.style.top = `${Math.round(Math.sin(ang) * radius)}px`;
+    btn.addEventListener("pointerenter", () => btn.classList.add("hot"));
+    btn.addEventListener("pointerleave", () => btn.classList.remove("hot"));
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      opt.run();
+      closeRadialPicker();
+      renderAll();
+    });
+    host.appendChild(btn);
+  });
+  host.onpointercancel = closeRadialPicker;
+  host.oncontextmenu = (ev) => ev.preventDefault();
+  radialPicker = { kind, el: host };
+  window.setTimeout(() => {
+    if (radialPicker && radialPicker.el === host) closeRadialPicker();
+  }, 5000);
+}
+
+function echoBubble(actorId) {
+  const b = liveBubbles[actorId];
+  if (!b) return;
+  composeGlyphs = [...(b.glyphSeq || [])];
+  if (b.face) currentFace = { ...b.face };
+  setPosture(b.pose || "OPEN", true);
+  selectedTarget = actorId === mySeatId ? null : actorId;
+  sendCurrentUtterance(true, Boolean(b.isFlare));
+}
+
+function remixBubble(actorId) {
+  const b = liveBubbles[actorId];
+  if (!b) return;
+  composeGlyphs = [...(b.glyphSeq || [])];
+  if (b.face) currentFace = { ...b.face };
+  setPosture(b.pose || "OPEN", true);
+  activeTab = "world";
+  closeRadialPicker();
+  renderAll();
+  setBanner("Remix loaded into your speech vessel — tweak glyphs, face, or posture.");
+}
+
+async function tapCampPetCue() {
+  try {
+    const res = await transport.emitPetCue({ actor_id: mySeatId });
+    simState = res.state;
+    if (res.suggested_root) composeGlyphs = [res.suggested_root];
+    if (res.suggested_pose) setPosture(res.suggested_pose, true);
+    const me = renderPos[mySeatId] || simState.actors[mySeatId];
+    spawnParticles(me.x, me.y, "#b78cff", 7);
+    setBanner(`🐾 Camp pet points to ${res.pet_state.gaze_target} — pulled ${res.suggested_root} + ${res.suggested_pose}!`);
+    renderAll();
+  } catch {
+    setBanner("🐾 The camp pet tilts its ears, listening.");
+  }
+}
+
+function drawBubbleChip(ctx, x, y, glyph, color) {
+  ctx.save();
+  ctx.fillStyle = "rgba(15, 32, 24, 0.92)";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.font = "bold 11px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(glyph, x, y + 1);
+  ctx.textBaseline = "alphabetic";
+  ctx.restore();
+}
+
+function pushMeme(customId) {
+  if (!composeStartMs) composeStartMs = performance.now();
+  if (composeGlyphs.length >= 4) composeGlyphs.shift();
+  composeGlyphs.push(customId);
+  playMusicalSignal(selectedPose, currentFace, false);
+  renderComposeBar();
 }
 
 function indexCustomPixels(state) {
@@ -180,13 +390,32 @@ function connectLiveRoomSync() {
         liveBubbles[msg.actor_id] = {
           emojis: `${instEmojiLookup[msg.instrument] || "🎵"} ${msg.is_trickster_clunker ? "🤡" : "🎵"}`,
           membrane: "SANCTUARY_SHELL",
+          pose: "TRANCE",
+          glyphSeq: [],
+          isFlare: false,
           until: performance.now() + 2600,
         };
         spawnParticles(0.50, 0.54, "#ffe066", 7);
       } else if (msg.kind === "utterance" && msg.speaker_id && msg.speaker_id !== mySeatId) {
         const em = (msg.glyph_seq || []).map((c) => glyphLookup[c] || c).join(" ");
-        liveBubbles[msg.speaker_id] = { emojis: em || "✨", membrane: msg.membrane_kind || "AURA_SKIN", until: performance.now() + 4200 };
-        playMembraneProsody(msg.membrane_kind || "AURA_SKIN", null, msg.glyph_seq || []);
+        const pose = msg.pose_id || "OPEN";
+        const membrane = msg.membrane_kind || POSE_TO_MEMBRANE[pose] || "AURA_SKIN";
+        liveBubbles[msg.speaker_id] = {
+          emojis: em || "✨",
+          membrane,
+          pose,
+          glyphSeq: msg.glyph_seq || [],
+          face: msg.face_spec || null,
+          isFlare: Boolean(msg.is_flare),
+          until: performance.now() + 4200,
+        };
+        playMusicalSignal(pose, msg.face_spec || null, Boolean(msg.is_flare));
+        if (msg.is_flare) {
+          const act = simState.actors?.[msg.speaker_id];
+          spawnFlareRipple(act?.x ?? 0.5, act?.y ?? 0.5, pose);
+        }
+      } else if (msg.kind === "pet_cue") {
+        setBanner(`🐾 Camp pet suggests ${msg.suggested_root || "MEAL"} (${msg.suggested_pose || "OPEN"})`);
       } else if (msg.kind === "move" && msg.actor_id && msg.actor_id !== mySeatId) {
         spawnParticles(msg.x, msg.y, "#c9b38c", 4, 0.008);
       }
@@ -212,10 +441,10 @@ function bindUI() {
   });
 
   document.getElementById("bubblePreview").addEventListener("click", () => {
-    const idx = (MEMBRANES.indexOf(selectedMembrane) + 1) % MEMBRANES.length;
-    selectedMembrane = MEMBRANES[idx];
-    playMembraneProsody(selectedMembrane, currentFace, composeGlyphs, simState?.actors?.[mySeatId]?.instrument);
-    renderComposeBar();
+    activeTab = "world";
+    renderTabs();
+    renderKeyboardBody();
+    setBanner("Speech vessel: pick a glyph, 16×16 meme, or tap your chibi's torso for posture.");
   });
 
   document.getElementById("bkspBtn").addEventListener("click", () => {
@@ -227,7 +456,17 @@ function bindUI() {
     }
   });
 
-  document.getElementById("sendBtn").addEventListener("click", () => sendCurrentUtterance(false));
+  attachHoldToFlare(
+    document.getElementById("sendBtn"),
+    () => sendCurrentUtterance(false, false),
+    () => sendCurrentUtterance(true, true),
+    "send",
+  );
+  window.addEventListener("pointercancel", () => {
+    cancelHoldCharge();
+    closeRadialPicker();
+  });
+  document.getElementById("keyboardBody").addEventListener("contextmenu", (ev) => ev.preventDefault());
   document.getElementById("faceBtn").addEventListener("click", () => {
     activeTab = "face"; renderTabs(); renderKeyboardBody();
   });
@@ -239,6 +478,7 @@ function bindUI() {
     });
   });
 
+  clearingCanvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
   clearingCanvas.addEventListener("pointerdown", async (ev) => {
     if (!simState) return;
     const rect = clearingCanvas.getBoundingClientRect();
@@ -257,6 +497,51 @@ function bindUI() {
       playInstrument(isGolden ? "bone_chimes" : "bamboo_flute", isGolden ? 4 : 2, 0, currentFace, 0.9);
       setBanner(isGolden ? `⚡ GOLDEN RIPPLE CATCH! +${res.qty} Fresh Fish!` : `🐟 Caught +${res.qty} Fresh Fish!`);
       renderAll();
+      return;
+    }
+
+    // 0b. Direct-touch hitboxes on my own chibi + camp pet + bubble chips (>= 44px padded)
+    const canvasX = nx * clearingCanvas.width;
+    const canvasY = ny * clearingCanvas.height;
+    const cssToCanvas = clearingCanvas.width / Math.max(1, rect.width);
+    const minTouchR = 22 * cssToCanvas;
+
+    const chipNow = performance.now();
+    for (const [bid, chips] of Object.entries(bubbleChips)) {
+      if (!chips || chips.until < chipNow) continue;
+      if (Math.hypot(canvasX - chips.echo.x, canvasY - chips.echo.y) <= Math.max(chips.echo.r, 14 * cssToCanvas)) {
+        echoBubble(bid);
+        return;
+      }
+      if (Math.hypot(canvasX - chips.remix.x, canvasY - chips.remix.y) <= Math.max(chips.remix.r, 14 * cssToCanvas)) {
+        remixBubble(bid);
+        return;
+      }
+    }
+
+    const myAct = simState.actors[mySeatId];
+    const myPos = renderPos[mySeatId] || { x: myAct.x, y: myAct.y };
+    const anchors = getChibiHitAnchors(myPos.x * clearingCanvas.width, myPos.y * clearingCanvas.height, 1.35);
+    const within = (pt, r) => Math.hypot(canvasX - pt.x, canvasY - pt.y) <= Math.max(r, minTouchR);
+    if (within(anchors.head, anchors.head.r)) {
+      openRadialPicker("face", ev.clientX, ev.clientY);
+      playKeyTap();
+      return;
+    }
+    if (within(anchors.torso, anchors.torso.r)) {
+      openRadialPicker("posture", ev.clientX, ev.clientY);
+      playKeyTap();
+      return;
+    }
+    if (within(anchors.vessel, anchors.vessel.r)) {
+      activeTab = "world";
+      renderTabs();
+      renderKeyboardBody();
+      setBanner("Speech vessel open — add glyphs or 16×16 memes.");
+      return;
+    }
+    if (petHit && Math.hypot(canvasX - petHit.x, canvasY - petHit.y) <= Math.max(petHit.r, minTouchR)) {
+      await tapCampPetCue();
       return;
     }
 
@@ -388,33 +673,55 @@ async function toggleTrance() {
 
 function pushNpcBubble(rep) {
   const repEmojis = (rep.glyph_seq || []).map((c) => glyphLookup[c] || c).join(" ");
-  liveBubbles[rep.speaker_id] = { emojis: repEmojis, membrane: rep.membrane_kind, until: performance.now() + 4800 };
+  liveBubbles[rep.speaker_id] = {
+    emojis: repEmojis,
+    membrane: rep.membrane_kind || "AURA_SKIN",
+    pose: "OPEN",
+    glyphSeq: rep.glyph_seq || [],
+    face: rep.face_spec || null,
+    isFlare: false,
+    until: performance.now() + 4800,
+  };
   commEvents.push(rep);
 }
 
-async function sendCurrentUtterance(predictiveHit = false) {
+async function sendCurrentUtterance(predictiveHit = false, isFlare = false) {
   if (!composeGlyphs.length && !selectedPin) return;
   const elapsed = composeStartMs ? Math.round(performance.now() - composeStartMs) : 0;
-  playMembraneProsody(selectedMembrane, currentFace, composeGlyphs, simState.actors[mySeatId].instrument);
+  const glyphsToSend = composeGlyphs.length ? [...composeGlyphs] : ["WORLD_PIN"];
+  playMusicalSignal(selectedPose, currentFace, isFlare);
+  const meBefore = renderPos[mySeatId] || simState.actors[mySeatId];
+  if (isFlare) spawnFlareRipple(meBefore.x, meBefore.y, selectedPose);
 
   const res = await transport.sendUtterance({
     speaker_id: mySeatId,
-    glyph_seq: composeGlyphs.length ? composeGlyphs : ["WORLD_PIN"],
-    membrane_kind: selectedMembrane,
+    glyph_seq: glyphsToSend,
+    membrane_kind: "AUTO",
     face_spec: currentFace,
-    pose_id: "GESTURE",
+    pose_id: selectedPose,
     target_id: selectedTarget,
     pin_prop: selectedPin,
     items_used: selectedSatchelItems,
     compose_ms: elapsed,
     predictive_hit: predictiveHit,
     backspace_count: backspaceCount,
+    is_flare: Boolean(isFlare),
   });
 
   simState = res.state;
   indexCustomPixels(simState);
-  const emojis = (composeGlyphs.length ? composeGlyphs : ["WORLD_PIN"]).map((c) => glyphLookup[c] || c).join(" ");
-  liveBubbles[mySeatId] = { emojis, membrane: selectedMembrane, until: performance.now() + 4200 };
+  const resolvedMembrane = res.membrane_kind || selectedMembrane;
+  const resolvedPose = res.pose_id || selectedPose;
+  const emojis = glyphsToSend.map((c) => glyphLookup[c] || c).join(" ");
+  liveBubbles[mySeatId] = {
+    emojis,
+    membrane: resolvedMembrane,
+    pose: resolvedPose,
+    glyphSeq: glyphsToSend,
+    face: { ...currentFace },
+    isFlare: Boolean(res.is_flare ?? isFlare),
+    until: performance.now() + 4200,
+  };
 
   // Tactile particle burst based on outcome!
   const me = simState.actors[mySeatId];
@@ -424,12 +731,15 @@ async function sendCurrentUtterance(predictiveHit = false) {
   else if (res.outcome_tag.includes("SHARE") || res.outcome_tag.includes("GIFT")) spawnParticles(me.x, me.y, "#ff99a8", 10);
 
   commEvents.push({
-    tick: res.tick, speaker_id: mySeatId, glyph_seq: [...composeGlyphs],
-    membrane_kind: selectedMembrane, face_spec: { ...currentFace }, outcome_tag: res.outcome_tag,
+    tick: res.tick, speaker_id: mySeatId, glyph_seq: glyphsToSend,
+    membrane_kind: resolvedMembrane, face_spec: { ...currentFace }, outcome_tag: res.outcome_tag,
   });
   (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
 
-  setBanner(`${res.outcome_tag}`);
+  const toneLabel = res.embodied_tone?.tone && res.embodied_tone.tone !== "NEUTRAL"
+    ? ` • ${res.embodied_tone.tone}` : "";
+  const flareLabel = res.is_flare ? " ✦ FLARE" : "";
+  setBanner(`${res.outcome_tag}${toneLabel}${flareLabel}`);
   document.getElementById("comicBtn").classList.toggle("highlight", Boolean(res.comedy_highlight));
   if (simState.full_moon_active) {
     startBonfireCircleLoop(() => simState, (step) => { beatPulseStep = step; });
@@ -571,10 +881,41 @@ function renderSatchel() {
 function renderComposeBar() {
   const box = document.getElementById("bubblePreview");
   box.className = `bubble-preview ${selectedMembrane}`;
-  const [l, r] = MEM_WRAP[selectedMembrane];
-  const parts = composeGlyphs.map((c) => glyphLookup[c] || c);
-  if (selectedPin && simState.props[selectedPin]) parts.push(`📍${simState.props[selectedPin].emoji}`);
-  box.textContent = parts.length ? `${l} ${parts.join(" ")} ${r}` : `${l} Tap glyphs or clearing... ${r}`;
+  box.innerHTML = "";
+  const posture = POSTURE_BY_ID[selectedPose] || POSTURES[0];
+  const vesselTag = document.createElement("span");
+  vesselTag.className = "vessel-tag";
+  vesselTag.textContent = `${posture.glyph} ${posture.label}`;
+  box.appendChild(vesselTag);
+  if (!composeGlyphs.length && !selectedPin) {
+    const hint = document.createElement("span");
+    hint.className = "vessel-hint";
+    hint.textContent = "Tap glyphs, memes, or clearing…";
+    box.appendChild(hint);
+    return;
+  }
+  composeGlyphs.forEach((code) => {
+    const pixels = customPixelLookup[code];
+    if (pixels) {
+      const cv = document.createElement("canvas");
+      cv.width = 16;
+      cv.height = 16;
+      cv.className = "meme-inline";
+      drawCustomMeme(cv.getContext("2d"), 0, 0, 16, pixels);
+      box.appendChild(cv);
+    } else {
+      const sp = document.createElement("span");
+      sp.className = "vessel-glyph";
+      sp.textContent = glyphLookup[code] || code;
+      box.appendChild(sp);
+    }
+  });
+  if (selectedPin && simState.props[selectedPin]) {
+    const pin = document.createElement("span");
+    pin.className = "vessel-pin";
+    pin.textContent = `📍${simState.props[selectedPin].emoji}`;
+    box.appendChild(pin);
+  }
 }
 
 function renderSmartBar() {
@@ -704,7 +1045,10 @@ function renderSmartBar() {
     addActionChip(s.label, async () => {
       composeGlyphs = [...s.glyphs];
       selectedSatchelItems = [...s.items];
-      if (s.membrane) selectedMembrane = s.membrane;
+      if (s.membrane) {
+        const matched = POSTURES.find((p) => p.membrane === s.membrane);
+        if (matched) setPosture(matched.id, true);
+      }
       await sendCurrentUtterance(true);
     });
   });
@@ -722,13 +1066,18 @@ function renderKeyboardBody() {
 
   if (activeTab === "face") {
     const presetRow = document.createElement("div");
-    presetRow.className = "mixer-row";
+    presetRow.className = "face-chip-row";
     manifest.face_presets.slice(0, 6).forEach((p) => {
       const b = document.createElement("button");
-      b.className = "mixer-btn"; b.textContent = p.name;
+      b.className = "face-chip" + (p.name === selectedFacePresetName ? " active" : "");
+      b.textContent = p.name;
+      b.title = `1-tap face preset: ${p.name}`;
       b.addEventListener("click", () => {
         currentFace = { eye: p.eye, brow: p.brow, mouth: p.mouth, accent: p.accent };
-        playKeyTap(); renderFaceBadge(); renderKeyboardBody();
+        selectedFacePresetName = p.name;
+        playMusicalSignal(selectedPose, currentFace, false);
+        renderFaceBadge();
+        renderKeyboardBody();
       });
       presetRow.appendChild(b);
     });
@@ -745,7 +1094,9 @@ function renderKeyboardBody() {
         b.className = "mixer-btn" + (currentFace[key] === idx ? " active" : "");
         b.textContent = name.slice(0, 5);
         b.addEventListener("click", () => {
-          currentFace[key] = idx; playKeyTap(); renderFaceBadge(); renderKeyboardBody();
+          currentFace[key] = idx;
+          selectedFacePresetName = null;
+          playKeyTap(); renderFaceBadge(); renderKeyboardBody();
         });
         row.appendChild(b);
       });
@@ -829,6 +1180,40 @@ function renderKeyboardBody() {
     return;
   }
 
+  const memes = (simState?.custom_glyphs || []).slice(0, 8);
+  if (memes.length) {
+    const strip = document.createElement("div");
+    strip.className = "meme-strip";
+    const stripLabel = document.createElement("span");
+    stripLabel.className = "meme-strip-label";
+    stripLabel.textContent = "16×16 Memes";
+    strip.appendChild(stripLabel);
+    memes.forEach((m) => {
+      const chip = document.createElement("button");
+      chip.className = "meme-chip";
+      chip.title = `${m.label} (adopted ${m.adopt_count}×) — tap to add, hold 400ms to FLARE`;
+      const cv = document.createElement("canvas");
+      cv.width = 16;
+      cv.height = 16;
+      drawCustomMeme(cv.getContext("2d"), 0, 0, 16, m.pixels);
+      const lbl = document.createElement("span");
+      lbl.textContent = m.label.slice(0, 7);
+      chip.appendChild(cv);
+      chip.appendChild(lbl);
+      attachHoldToFlare(
+        chip,
+        () => pushMeme(m.custom_id),
+        () => {
+          composeGlyphs = [m.custom_id];
+          sendCurrentUtterance(true, true);
+        },
+        "meme",
+      );
+      strip.appendChild(chip);
+    });
+    body.appendChild(strip);
+  }
+
   const grid = document.createElement("div");
   grid.className = "key-grid";
   const items = activeTab === "recents"
@@ -837,9 +1222,19 @@ function renderKeyboardBody() {
 
   items.forEach((g) => {
     const k = document.createElement("button");
-    k.className = "glyph-key";
+    k.className = `glyph-key role-${g.cat || "world"}`;
+    k.style.borderColor = GLYPH_ROLE_COLORS[g.cat] || "";
+    k.title = `${g.code} — tap to add, hold 400ms to FLARE`;
     k.innerHTML = `${g.emoji}<span class="sub">${g.code.slice(0, 6)}</span>`;
-    k.addEventListener("click", () => pushGlyph(g.code));
+    attachHoldToFlare(
+      k,
+      () => pushGlyph(g.code),
+      () => {
+        composeGlyphs = [g.code];
+        sendCurrentUtterance(true, true);
+      },
+      "key",
+    );
     grid.appendChild(k);
   });
   body.appendChild(grid);
@@ -949,7 +1344,46 @@ function drawLoop(ts) {
         clearingCtx.strokeRect(cx - 17, cy - 17, 34, 34);
       }
       drawPixelProp(clearingCtx, pid, prop, cx, cy, ts, simState.full_moon_active, simState.cold_hearth_stage === 1 && pid === "campfire");
+      if (pid === "petroglyph_stone") {
+        // Top 4 adopted 16x16 memes rendered on the Petroglyph Stone
+        (simState.top_memes || []).slice(0, 4).forEach((m, i) => {
+          const mx = cx + 14 + i * 19;
+          const my = cy - 16;
+          clearingCtx.fillStyle = "rgba(15, 32, 24, 0.72)";
+          clearingCtx.fillRect(mx - 1, my - 1, 18, 18);
+          clearingCtx.strokeStyle = "rgba(217, 178, 95, 0.65)";
+          clearingCtx.lineWidth = 1;
+          clearingCtx.strokeRect(mx - 1, my - 1, 18, 18);
+          drawCustomMeme(clearingCtx, mx, my, 16, m.pixels);
+        });
+      }
     });
+
+    // 4b. Camp Pet / Guide sprite with stance, gaze pointer & omen cue ring
+    const petState = simState.pet_state || { gaze_target: "campfire", stance: "CALM", arousal: 0.25 };
+    if (simState.cold_hearth_stage === 0) {
+      const petX = PET_POS[0] * w;
+      const petY = PET_POS[1] * h;
+      petHit = { x: petX, y: petY, r: 15 };
+      const gazeAct = simState.actors?.[petState.gaze_target];
+      const gazeProp = PROP_POS[petState.gaze_target];
+      const petGazePos = gazeAct
+        ? {
+            x: (renderPos[petState.gaze_target]?.x ?? gazeAct.x) * w,
+            y: (renderPos[petState.gaze_target]?.y ?? gazeAct.y) * h,
+          }
+        : (gazeProp ? { x: gazeProp[0] * w, y: gazeProp[1] * h } : null);
+      if (petState.last_cue_tick && simState.tick - petState.last_cue_tick <= 2) {
+        clearingCtx.strokeStyle = "rgba(183, 140, 255, 0.7)";
+        clearingCtx.lineWidth = 1.5;
+        clearingCtx.beginPath();
+        clearingCtx.arc(petX, petY, 18 + Math.sin(ts / 140) * 2, 0, Math.PI * 2);
+        clearingCtx.stroke();
+      }
+      drawCampPet(clearingCtx, petX, petY, ts, petState, petGazePos, Boolean(simState.spirit_sight_active));
+    } else {
+      petHit = null;
+    }
 
     // 5. Tactile Fishing Ripple Bobber
     if (fishingMini) {
@@ -1050,16 +1484,50 @@ function drawLoop(ts) {
 
       const b = liveBubbles[id];
       if (b && b.until > ts) {
-        const bw = Math.max(54, b.emojis.length * 14);
-        clearingCtx.fillStyle = "#f4efe1";
-        clearingCtx.fillRect(ax - bw / 2, ay - 54, bw, 24);
-        clearingCtx.strokeStyle = b.membrane === "ROOT_BARRIER" ? "#e4665c" : "#173024";
-        clearingCtx.lineWidth = 2;
-        clearingCtx.strokeRect(ax - bw / 2, ay - 54, bw, 24);
-        clearingCtx.fillStyle = "#111"; clearingCtx.font = "14px sans-serif";
-        clearingCtx.fillText(b.emojis, ax, ay - 37);
+        const bw = Math.max(74, Math.min(160, (b.emojis || "").length * 14 + 30));
+        const bh = 30;
+        const bx = ax;
+        const by = ay - 52;
+        const memePixels = (b.glyphSeq || []).map((g) => customPixelLookup[g]).filter(Boolean);
+        drawSpeechVessel(clearingCtx, bx, by, bw, bh, b.membrane, b.emojis, memePixels, ts);
+        const echoPos = { x: bx - 18, y: by + bh / 2 + 18, r: 10 };
+        const remixPos = { x: bx + 18, y: by + bh / 2 + 18, r: 10 };
+        bubbleChips[id] = { echo: echoPos, remix: remixPos, until: b.until };
+        drawBubbleChip(clearingCtx, echoPos.x, echoPos.y, "↺", "#57e2c2");
+        drawBubbleChip(clearingCtx, remixPos.x, remixPos.y, "✎", "#ffe985");
+      } else if (bubbleChips[id]) {
+        delete bubbleChips[id];
       }
     });
+
+    // 7b. Hold-to-Flare concentric ripple rings + live charge ring
+    for (let i = flareRipples.length - 1; i >= 0; i--) {
+      const fr = flareRipples[i];
+      const age = ts - fr.startedAt;
+      if (age > 900) { flareRipples.splice(i, 1); continue; }
+      const t = Math.max(0, age / 900);
+      const baseCol = fr.membrane === "ROOT_BARRIER"
+        ? "228, 102, 92"
+        : (fr.membrane === "SANCTUARY_SHELL" ? "255, 233, 133" : "87, 226, 194");
+      for (let ring = 0; ring < 3; ring++) {
+        const ringT = t - ring * 0.18;
+        if (ringT <= 0 || ringT > 1) continue;
+        clearingCtx.strokeStyle = `rgba(${baseCol}, ${0.75 * (1 - ringT)})`;
+        clearingCtx.lineWidth = 2.5 - ring * 0.5;
+        clearingCtx.beginPath();
+        clearingCtx.arc(fr.x * w, fr.y * h, 14 + ringT * 62, 0, Math.PI * 2);
+        clearingCtx.stroke();
+      }
+    }
+    if (holdCharge && holdCharge.kind !== "send") {
+      const mePos = renderPos[mySeatId] || simState.actors[mySeatId];
+      const prog = Math.min(1, (ts - holdCharge.startedAt) / FLARE_HOLD_MS);
+      clearingCtx.strokeStyle = `rgba(255, 233, 133, ${0.35 + 0.55 * prog})`;
+      clearingCtx.lineWidth = 2;
+      clearingCtx.beginPath();
+      clearingCtx.arc(mePos.x * w, mePos.y * h, 24 + prog * 12, 0, Math.PI * 2);
+      clearingCtx.stroke();
+    }
 
     // 8. Rain streaks during Cold Hearth + Tactile Particle FX
     if (simState.cold_hearth_stage > 0) {

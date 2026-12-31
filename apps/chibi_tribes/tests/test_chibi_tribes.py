@@ -11,7 +11,11 @@ from apps.chibi_tribes.glyph_ir import (
     render_canonical,
     unpack_utterance_binary,
 )
-from apps.chibi_tribes.sim_adapter import ChibiTribesSim
+from apps.chibi_tribes.sim_adapter import (
+    ChibiTribesSim,
+    _classify_embodied_tone,
+    _derive_membrane_kind,
+)
 
 
 class TestGlyphIRv5(unittest.TestCase):
@@ -337,6 +341,195 @@ class TestCoreEngineBridgeV9(unittest.TestCase):
             "crafted_goods",
         ):
             self.assertIn(required, tables)
+
+
+class TestEmbodiedUXMilestone15(unittest.TestCase):
+    SHOCK_FACE = {"eye": 5, "brow": 1, "mouth": 1, "accent": 1}
+    SMUG_FACE = {"eye": 0, "brow": 4, "mouth": 1, "accent": 3}
+    NERVOUS_FACE = {"eye": 4, "brow": 1, "mouth": 3, "accent": 1}
+    PLEA_FACE = {"eye": 2, "brow": 1, "mouth": 2, "accent": 1}
+
+    def test_pose_auto_membrane_derivation_and_explicit_override(self):
+        sim = ChibiTribesSim()
+        expected = {
+            "OPEN": "AURA_SKIN",
+            "TOGETHER": "DASHED_SHELL",
+            "BLOCK": "ROOT_BARRIER",
+            "SOFTEN": "OSMOTIC_VEIL",
+            "TRANCE": "SANCTUARY_SHELL",
+        }
+        for pose, membrane in expected.items():
+            self.assertEqual(_derive_membrane_kind(pose, None), membrane)
+            res = sim.handle_utterance("mira", ["WITNESS"], pose_id=pose)
+            self.assertEqual(res["membrane_kind"], membrane)
+            res_auto = sim.handle_utterance("mira", ["WITNESS"], pose_id=pose, membrane_kind="AUTO")
+            self.assertEqual(res_auto["membrane_kind"], membrane)
+        # Explicit overrides stay intact (protects the existing 14 tests)
+        override = sim.handle_utterance("mira", ["WITNESS"], pose_id="BLOCK", membrane_kind="AURA_SKIN")
+        self.assertEqual(override["membrane_kind"], "AURA_SKIN")
+        # Legacy default pose still resolves to AURA_SKIN
+        legacy = sim.handle_utterance("mira", ["WITNESS"])
+        self.assertEqual(legacy["membrane_kind"], "AURA_SKIN")
+
+    def test_embodied_tone_classification_and_bluff_surprise(self):
+        reluctant = _classify_embodied_tone("BLOCK", self.NERVOUS_FACE)
+        self.assertEqual(reluctant["tone"], "RELUCTANT_WARNING")
+        self.assertTrue(reluctant["reluctant_warning"])
+        bluff = _classify_embodied_tone("OPEN", self.SMUG_FACE)
+        self.assertEqual(bluff["tone"], "TRICKSTER_BLUFF")
+        self.assertTrue(bluff["trickster_bluff"])
+        alarm = _classify_embodied_tone("BLOCK", self.SHOCK_FACE)
+        self.assertEqual(alarm["tone"], "ALARM")
+        self.assertTrue(alarm["alarm"])
+        soft_plea = _classify_embodied_tone("SOFTEN", self.PLEA_FACE)
+        self.assertEqual(soft_plea["tone"], "SOFT_PLEA")
+        self.assertTrue(soft_plea["plea"])
+        self.assertEqual(
+            _classify_embodied_tone("OPEN", {"eye": 0, "brow": 0, "mouth": 0, "accent": 0})["tone"],
+            "NEUTRAL",
+        )
+
+        sim = ChibiTribesSim()
+        baseline = sim.handle_utterance("mira", ["WITNESS"], pose_id="OPEN")
+        bluff_res = sim.handle_utterance(
+            "mira", ["WITNESS"], pose_id="OPEN", face_spec=self.SMUG_FACE
+        )
+        self.assertEqual(bluff_res["embodied_tone"]["tone"], "TRICKSTER_BLUFF")
+        self.assertGreater(bluff_res["jepa_surprise"], baseline["jepa_surprise"])
+
+    def test_flare_expands_witnesses_spooks_wildlife_and_nudges_reciprocity(self):
+        sim = ChibiTribesSim()
+        baseline = sim.handle_utterance("mira", ["WITNESS"], pose_id="OPEN")
+        self.assertEqual(sorted(baseline["witness_ids"]), sorted(["mira", "kael", "zor", "lina"]))
+
+        # Seed high reciprocity: Mira shares fresh fish with Kael (credit 2.0)
+        sim._add_item("fish", 1)
+        share = sim.handle_utterance(
+            "mira", ["GIVE", "FISH"], target_id="kael", items_used=["fish"]
+        )
+        self.assertEqual(share["outcome_tag"], "SHARED_FRESH_SURPLUS_SOCIAL_STORAGE")
+
+        alarm_res = sim.handle_utterance(
+            "mira", ["WITNESS"], pose_id="BLOCK", membrane_kind="AUTO",
+            face_spec=self.SHOCK_FACE, is_flare=True,
+        )
+        self.assertTrue(alarm_res["is_flare"])
+        self.assertEqual(alarm_res["embodied_tone"]["tone"], "ALARM")
+        self.assertTrue(
+            {"mira", "kael", "zor", "lina", "crow", "otter"}.issubset(set(alarm_res["witness_ids"]))
+        )
+        home_wildlife = [w for w in sim.wildlife if w["biome"] == "HOME_HEARTH"]
+        self.assertEqual({w["id"] for w in home_wildlife}, {"crow", "otter"})
+        self.assertTrue(all(w["mood"] == "SPOOKED" for w in home_wildlife))
+        recent = sim.store.query_recent(limit=3)[-1]
+        self.assertEqual(recent["pose_id"], "BLOCK")
+        self.assertIn("crow", recent["witness_ids"])
+        self.assertIn("spooked_wildlife", recent["speaker_state"])
+
+        plea_res = sim.handle_utterance(
+            "mira", ["PLEA", "HEARTH"], pose_id="SOFTEN", membrane_kind="AUTO",
+            face_spec=self.PLEA_FACE, is_flare=True,
+        )
+        plea_replies = [
+            r for r in plea_res["npc_replies"] if r.get("outcome_tag") == "FLARE_PLEA_ANSWERED"
+        ]
+        self.assertEqual(len(plea_replies), 1)
+        self.assertEqual(plea_replies[0]["speaker_id"], "kael")
+        # Idempotency guard: same-tick repeat does not spam duplicate plea replies
+        self.assertTrue(sim._plea_nudge_already_emitted("mira", "kael"))
+        self.assertEqual(sim.core_bridge.total_kula(), 12.0)
+
+    def test_list_top_memes_orders_by_adopt_count_and_snapshot(self):
+        sim = ChibiTribesSim()
+        glyph_a = sim.store.register_custom_glyph(
+            label="Meme A", author_id="mira", created_tick=2, base_anchors=["MEAL"],
+            pixels=[3 if i % 3 == 0 else 0 for i in range(256)], kind="SLANG",
+        )
+        sim.store.register_custom_glyph(
+            label="Meme B", author_id="mira", created_tick=3, base_anchors=["MEAL"],
+            pixels=[5 if i % 4 == 0 else 0 for i in range(256)], kind="SLANG",
+        )
+        glyph_c = sim.store.register_custom_glyph(
+            label="Meme C", author_id="mira", created_tick=4, base_anchors=["MEAL"],
+            pixels=[6 if i % 5 == 0 else 0 for i in range(256)], kind="SLANG",
+        )
+        sim.store.adopt_custom_glyph(glyph_a["custom_id"])
+        sim.store.adopt_custom_glyph(glyph_a["custom_id"])
+        sim.store.adopt_custom_glyph(glyph_c["custom_id"])
+        top = sim.store.list_top_memes(2)
+        self.assertEqual([m["label"] for m in top], ["Meme A", "Meme C"])
+        self.assertEqual(top[0]["adopt_count"], 3)
+        self.assertEqual(len(top[0]["pixels"]), 256)
+        self.assertTrue(all(64 <= m["atlas_slot"] <= 127 for m in top))
+        self.assertEqual(sim.store.list_top_memes(0), [])
+        snap = sim.snapshot()
+        self.assertLessEqual(len(snap["top_memes"]), 4)
+        self.assertEqual(snap["top_memes"][0]["label"], "Meme A")
+
+    def test_pet_state_derived_and_pet_cue_persisted_in_comm_events(self):
+        sim = ChibiTribesSim()
+        snap = sim.snapshot()
+        pet_state = snap["pet_state"]
+        for key in ("gaze_target", "stance", "arousal", "last_cue_tick"):
+            self.assertIn(key, pet_state)
+        self.assertEqual(pet_state["gaze_target"], "kael")  # unresolved HUBRIS_BURNOUT knot
+        self.assertEqual(pet_state["stance"], "ALERT")
+        self.assertEqual(pet_state["last_cue_tick"], 0)
+        self.assertIsNone(snap["pet_cue"])
+
+        cue = sim.emit_pet_cue("mira")
+        self.assertEqual(cue["outcome_tag"], "PET_CUE_SUGGESTED")
+        self.assertEqual(cue["suggested_root"], "MEND")
+        self.assertEqual(cue["suggested_pose"], "BLOCK")
+        self.assertEqual(cue["pet_state"]["last_cue_tick"], cue["tick"])
+        self.assertEqual(cue["state"]["pet_state"]["last_cue_tick"], cue["tick"])
+        self.assertEqual(cue["state"]["pet_cue"]["pose_id"], "PET_CUE")
+        self.assertEqual(cue["state"]["pet_cue"]["outcome_tag"], "PET_CUE_SUGGESTED")
+        # Derived from persistent comm_events rows -> survives snapshot recomputation/restarts
+        self.assertEqual(sim.snapshot()["pet_state"]["last_cue_tick"], cue["tick"])
+
+    def test_milestone15_standalone_parity(self):
+        runs = []
+        for prefer_core in (True, False):
+            sim = ChibiTribesSim(prefer_core=prefer_core)
+            self.assertEqual(sim.core_bridge.total_kula(), 12.0)
+            auto = sim.handle_utterance("mira", ["WITNESS"], pose_id="TOGETHER")
+            bluff = sim.handle_utterance(
+                "mira", ["WITNESS"], pose_id="OPEN", face_spec=self.SMUG_FACE
+            )
+            sim._add_item("fish", 1)
+            sim.handle_utterance(
+                "mira", ["GIVE", "FISH"], target_id="kael", items_used=["fish"]
+            )
+            flare = sim.handle_utterance(
+                "mira", ["PLEA"], pose_id="SOFTEN", face_spec=self.PLEA_FACE, is_flare=True
+            )
+            cue = sim.emit_pet_cue("mira")
+            sim.store.register_custom_glyph(
+                label="Parity Meme", author_id="mira", created_tick=5,
+                base_anchors=["MEAL"],
+                pixels=[3 if i % 7 == 0 else 0 for i in range(256)], kind="SLANG",
+            )
+            runs.append({
+                "auto": (auto["membrane_kind"], auto["embodied_tone"], auto["outcome_tag"]),
+                "bluff": (bluff["jepa_surprise"], bluff["embodied_tone"]["tone"], bluff["outcome_tag"]),
+                "flare": (flare["embodied_tone"]["tone"], flare["is_flare"], len(flare["npc_replies"])),
+                "cue": (
+                    cue["suggested_root"], cue["suggested_pose"], cue["pet_state"],
+                    cue["pet_cue"]["outcome_tag"], cue["pet_cue"]["glyph_seq"],
+                ),
+                "memes": [(m["label"], m["adopt_count"]) for m in sim.store.list_top_memes(4)],
+                "kula": sim.core_bridge.total_kula(),
+                "uses_core": sim.core_bridge.snapshot()["uses_core"],
+            })
+        self.assertEqual(runs[0]["auto"], runs[1]["auto"])
+        self.assertEqual(runs[0]["bluff"], runs[1]["bluff"])
+        self.assertEqual(runs[0]["flare"], runs[1]["flare"])
+        self.assertEqual(runs[0]["cue"], runs[1]["cue"])
+        self.assertEqual(runs[0]["memes"], runs[1]["memes"])
+        self.assertEqual(runs[0]["kula"], 12.0)
+        self.assertEqual(runs[1]["kula"], 12.0)
+        self.assertFalse(runs[1]["uses_core"])
 
 
 if __name__ == "__main__":

@@ -174,7 +174,7 @@ def make_handler(sim: ChibiTribesSim, hub: RoomBroadcaster | None = None):
                         result = sim.handle_utterance(
                             speaker_id=body.get("speaker_id", "mira"),
                             glyph_seq=body.get("glyph_seq", []),
-                            membrane_kind=body.get("membrane_kind", "AURA_SKIN"),
+                            membrane_kind=body.get("membrane_kind"),
                             face_spec=body.get("face_spec"),
                             pose_id=body.get("pose_id", "GESTURE"),
                             target_id=body.get("target_id"),
@@ -183,15 +183,37 @@ def make_handler(sim: ChibiTribesSim, hub: RoomBroadcaster | None = None):
                             compose_ms=int(body.get("compose_ms", 0)),
                             predictive_hit=bool(body.get("predictive_hit", False)),
                             backspace_count=int(body.get("backspace_count", 0)),
+                            is_flare=bool(body.get("is_flare", False)),
                         )
                         self._push_sync("utterance", {
                             "speaker_id": body.get("speaker_id", "mira"),
                             "glyph_seq": body.get("glyph_seq", []),
-                            "membrane_kind": body.get("membrane_kind", "AURA_SKIN"),
+                            "membrane_kind": result.get("membrane_kind"),
+                            "pose_id": result.get("pose_id", body.get("pose_id", "GESTURE")),
+                            "face_spec": body.get("face_spec"),
+                            "is_flare": bool(result.get("is_flare", body.get("is_flare", False))),
+                            "embodied_tone": result.get("embodied_tone"),
+                            "witness_ids": result.get("witness_ids", []),
                             "outcome_tag": result["outcome_tag"],
                             "npc_replies": result.get("npc_replies", []),
                         })
                         self._send_json(result)
+                        return
+
+                    if parsed.path == "/api/pet_cue":
+                        res = sim.emit_pet_cue(
+                            actor_id=body.get("actor_id", "mira"),
+                            root=body.get("root"),
+                            stance=body.get("stance"),
+                        )
+                        self._push_sync("pet_cue", {
+                            "actor_id": body.get("actor_id", "mira"),
+                            "suggested_root": res["suggested_root"],
+                            "suggested_pose": res["suggested_pose"],
+                            "pet_state": res["pet_state"],
+                            "pet_cue": res["pet_cue"],
+                        })
+                        self._send_json(res)
                         return
 
 

@@ -38,6 +38,22 @@ CHIBI_TO_CORE_KULA = {
 }
 CORE_TO_CHIBI_KULA = {value: key for key, value in CHIBI_TO_CORE_KULA.items()}
 FALLOW_NODE_KEYS = ("solar_plant", "memory_jar", "thermal_core", "lora_radio")
+POSE_TO_MEMBRANE = {
+    "OPEN": "AURA_SKIN",
+    "TOGETHER": "DASHED_SHELL",
+    "BLOCK": "ROOT_BARRIER",
+    "SOFTEN": "OSMOTIC_VEIL",
+    "TRANCE": "SANCTUARY_SHELL",
+}
+ECOLOGY_TO_PROP = {
+    "hearth": "campfire",
+    "river": "stream",
+    "soil": "berry_bush",
+    "woods": "forest_trail",
+}
+PET_CUE_POSE_ID = "PET_CUE"
+FLARE_PLEA_NUDGE_CREDIT = 1.0
+FLARE_PLEA_NUDGE_TRUST = 0.75
 
 
 def _clamp01(value: Any, default: float = 0.0) -> float:
@@ -48,6 +64,77 @@ def _clamp01(value: Any, default: float = 0.0) -> float:
     if not math.isfinite(number):
         number = float(default)
     return max(0.0, min(1.0, number))
+
+
+def _flatten_face_spec(face_spec: Optional[Mapping[str, Any]]) -> dict[str, int]:
+    face = face_spec or {}
+    return {
+        "eye": int(face.get("eye", 0) or 0),
+        "brow": int(face.get("brow", 0) or 0),
+        "mouth": int(face.get("mouth", 0) or 0),
+        "accent": int(face.get("accent", 0) or 0),
+    }
+
+
+def _derive_membrane_kind(
+    pose_id: Optional[str], membrane_kind: Optional[str]
+) -> str:
+    """Auto-derive outer membrane from posture unless explicitly overridden."""
+    raw = str(membrane_kind or "").strip().upper()
+    if raw and raw != "AUTO":
+        return raw
+    pose = str(pose_id or "").strip().upper()
+    return POSE_TO_MEMBRANE.get(pose, "AURA_SKIN")
+
+
+def _classify_face_tone(face_spec: Optional[Mapping[str, Any]]) -> str:
+    face = _flatten_face_spec(face_spec)
+    eye, brow, mouth = face["eye"], face["brow"], face["mouth"]
+    if brow == 4:
+        return "SMUG"
+    if eye == 5 and brow == 1 and mouth in (1, 5):
+        return "SHOCK"
+    if eye in (4, 5) and mouth in (3, 4):
+        return "NERVOUS"
+    if eye == 2:
+        return "PLEA"
+    if eye == 1 and mouth == 1:
+        return "WARM"
+    if brow in (2, 5) or eye == 5:
+        return "FIERCE"
+    return "NEUTRAL"
+
+
+def _classify_embodied_tone(
+    pose_id: Optional[str], face_spec: Optional[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """Detect embodied irony/warnings from posture + inner face tone."""
+    pose = str(pose_id or "").strip().upper() or "IDLE"
+    face_tone = _classify_face_tone(face_spec)
+    tone = face_tone
+    reluctant_warning = False
+    trickster_bluff = False
+    alarm = False
+    plea = face_tone == "PLEA"
+    bonus = 0.0
+    if pose == "BLOCK" and face_tone == "NERVOUS":
+        tone, reluctant_warning, bonus = "RELUCTANT_WARNING", True, 0.12
+    elif pose == "OPEN" and face_tone == "SMUG":
+        tone, trickster_bluff, bonus = "TRICKSTER_BLUFF", True, 0.22
+    elif pose == "BLOCK" and face_tone == "SHOCK":
+        tone, alarm, bonus = "ALARM", True, 0.30
+    elif pose in ("SOFTEN", "TOGETHER") and face_tone == "PLEA":
+        tone, plea, bonus = "SOFT_PLEA", True, 0.08
+    return {
+        "pose_id": pose,
+        "face_tone": face_tone,
+        "tone": tone,
+        "reluctant_warning": reluctant_warning,
+        "trickster_bluff": trickster_bluff,
+        "alarm": alarm,
+        "plea": plea,
+        "jepa_surprise_bonus": bonus,
+    }
 
 
 def _ensure_core_paths() -> None:
@@ -787,11 +874,169 @@ class ChibiTribesSim:
             "trade_offers": self.store.list_trade_offers(),
             "motifs": self.store.list_motifs(),
             "custom_glyphs": self.store.list_custom_glyphs(),
+            "top_memes": self.store.list_top_memes(4),
+            "pet_state": self._derive_pet_state(),
+            "pet_cue": self._latest_pet_cue(),
             "crafted_goods": self.store.list_crafted_goods(),
         }
 
-    def _witnesses_all(self, stealth: bool = False) -> list[str]:
-        return ["mira"] if stealth else list(self.actors.keys())
+    def _latest_pet_cue(self) -> Optional[dict[str, Any]]:
+        if self.store.latest_event_tick(PET_CUE_POSE_ID) <= 0:
+            return None
+        for ev in reversed(self.store.query_recent(limit=24)):
+            if ev.get("pose_id") == PET_CUE_POSE_ID:
+                return dict(ev)
+        return None
+
+    def _derive_pet_state(self) -> dict[str, Any]:
+        """Derive the camp pet's lightweight omen state from persistent camp facts."""
+        knots = [k for k in self.store.list_disharmony_knots() if not k.get("resolved")]
+        ecology = self.store.list_ecology_relations()
+        gaze_target = "campfire"
+        suggested_root = (self.dream_omen or ["RESONANCE"])[0]
+        if knots:
+            knot = sorted(knots, key=lambda k: str(k.get("actor_id", "")))[0]
+            gaze_target = str(knot["actor_id"])
+            suggested_root = "MEND"
+        else:
+            weak_domains = ("SILENT", "COLLAPSED", "WARY")
+            weak = [
+                dom
+                for dom in ("woods", "river", "soil", "hearth")
+                if (ecology.get(dom) or {}).get("mood") in weak_domains
+            ]
+            if weak:
+                worst = max(
+                    weak,
+                    key=lambda dom: (
+                        weak_domains.index((ecology.get(dom) or {}).get("mood", "WARY")),
+                        float((ecology.get(dom) or {}).get("herd_stock", 1.0)),
+                    ),
+                )
+                gaze_target = ECOLOGY_TO_PROP.get(worst, "campfire")
+                suggested_root = "FALLOW" if worst == "woods" else "GIVE"
+            elif self.full_moon_active:
+                gaze_target = "campfire"
+                suggested_root = "RESONANCE"
+            elif self.active_roaming_event == "STORYTELLER_CANOE":
+                gaze_target = "canoe_dock"
+                suggested_root = "WITNESS"
+        woods = ecology.get("woods") or {}
+        if self.spirit_sight_active:
+            stance = "TRANCE"
+        elif (
+            knots
+            or woods.get("mood") in ("SILENT", "COLLAPSED")
+            or float(woods.get("herd_stock", 0.75)) < 0.25
+        ):
+            stance = "ALERT"
+        elif self.full_moon_active:
+            stance = "PLAYFUL"
+        elif self.active_roaming_event:
+            stance = "CURIOUS"
+        else:
+            stance = "CALM"
+        arousal = _clamp01(
+            0.25
+            + 0.5 * float(self.kuramoto_r)
+            + (0.20 if self.full_moon_active else 0.0)
+            + (0.15 if self.spirit_sight_active else 0.0)
+        )
+        suggested_pose = {
+            "TRANCE": "TRANCE",
+            "ALERT": "BLOCK",
+            "PLAYFUL": "TOGETHER",
+            "CURIOUS": "OPEN",
+            "CALM": "SOFTEN",
+        }.get(stance, "OPEN")
+        return {
+            "gaze_target": gaze_target,
+            "stance": stance,
+            "arousal": round(arousal, 3),
+            "last_cue_tick": self.store.latest_event_tick(PET_CUE_POSE_ID),
+            "suggested_root": suggested_root,
+            "suggested_pose": suggested_pose,
+        }
+
+    def emit_pet_cue(
+        self,
+        actor_id: str = "mira",
+        root: Optional[str] = None,
+        stance: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Record a non-verbal camp-pet omen cue as a normal PET_CUE comm_event."""
+        self.tick += 1
+        pet_state = self._derive_pet_state()
+        cue_root = str(root or pet_state["suggested_root"])
+        cue_pose = str(stance or pet_state["suggested_pose"])
+        cue_membrane = _derive_membrane_kind(cue_pose, "AUTO")
+        cue: dict[str, Any] = {
+            "tick": self.tick,
+            "speaker_id": "camp_pet",
+            "target_id": actor_id,
+            "location_tag": f"{self.biome}:CLEARING",
+            "speaker_state": {
+                "gaze_target": pet_state["gaze_target"],
+                "pet_stance": pet_state["stance"],
+                "suggested_root": cue_root,
+                "suggested_pose": cue_pose,
+            },
+            "witness_ids": self._witnesses_all(),
+            "pose_id": PET_CUE_POSE_ID,
+            "face_spec": {"eye": 0, "brow": 0, "mouth": 1, "accent": 3},
+            "membrane_kind": cue_membrane,
+            "glyph_seq": [cue_root],
+            "outcome_tag": "PET_CUE_SUGGESTED",
+            "jepa_surprise": 0.28,
+        }
+        cue["event_id"] = self.store.record_event(cue)
+        self.bump_rev()
+        return {
+            "tick": self.tick,
+            "outcome_tag": "PET_CUE_SUGGESTED",
+            "pet_cue": cue,
+            "pet_state": {**pet_state, "last_cue_tick": self.tick},
+            "suggested_root": cue_root,
+            "suggested_pose": cue_pose,
+            "suggested_membrane": cue_membrane,
+            "state": self.snapshot(),
+        }
+
+    def _flare_wildlife_witnesses(self) -> list[str]:
+        if self.store.ensure_ecology_domain("woods").get("mood") == "COLLAPSED":
+            return []
+        return [
+            str(w["id"])
+            for w in self.wildlife
+            if w.get("biome") == self.biome and w.get("id")
+        ]
+
+    def _witnesses_all(self, stealth: bool = False, flare: bool = False) -> list[str]:
+        if stealth and not flare:
+            return ["mira"]
+        witnesses = list(self.actors.keys())
+        if flare:
+            for wid in self._flare_wildlife_witnesses():
+                if wid not in witnesses:
+                    witnesses.append(wid)
+        return witnesses
+
+    @staticmethod
+    def _classify_embodied_tone(
+        pose_id: str, face_spec: Optional[Mapping[str, Any]]
+    ) -> dict[str, Any]:
+        return _classify_embodied_tone(pose_id, face_spec)
+
+    def _plea_nudge_already_emitted(self, speaker_id: str, npc_id: str) -> bool:
+        for ev in self.store.query_recent(limit=24):
+            if (
+                int(ev.get("tick", -1)) == self.tick
+                and ev.get("outcome_tag") == "FLARE_PLEA_ANSWERED"
+                and ev.get("speaker_id") == npc_id
+                and ev.get("target_id") == speaker_id
+            ):
+                return True
+        return False
 
     def _is_soft_grouped(self, speaker_id: str, membrane_kind: str) -> bool:
         if membrane_kind == "DASHED_SHELL":
@@ -1528,7 +1773,7 @@ class ChibiTribesSim:
         self,
         speaker_id: str,
         glyph_seq: list[str],
-        membrane_kind: str = "AURA_SKIN",
+        membrane_kind: Optional[str] = None,
         face_spec: Optional[dict[str, int]] = None,
         pose_id: str = "GESTURE",
         target_id: Optional[str] = None,
@@ -1537,12 +1782,16 @@ class ChibiTribesSim:
         compose_ms: int = 0,
         predictive_hit: bool = False,
         backspace_count: int = 0,
+        is_flare: bool = False,
     ) -> dict[str, Any]:
         self.tick += 1
         speaker = self.actors[speaker_id]
         face = face_spec or dict(speaker.face_spec)
         speaker.face_spec = dict(face)
         speaker.pose_id = pose_id
+        membrane_kind = _derive_membrane_kind(pose_id, membrane_kind)
+        embodied_tone = _classify_embodied_tone(pose_id, face)
+        is_flare = bool(is_flare)
 
         items_used = list(items_used or [])
         soft_grouped = self._is_soft_grouped(speaker_id, membrane_kind)
@@ -1559,6 +1808,9 @@ class ChibiTribesSim:
                 "tick": self.tick, "outcome_tag": tr["outcome_tag"],
                 "soft_grouped": soft_grouped, "comedy_highlight": False,
                 "jepa_surprise": 0.55, "npc_replies": [], "state": tr["state"],
+                "membrane_kind": membrane_kind, "pose_id": pose_id,
+                "embodied_tone": embodied_tone, "is_flare": is_flare,
+                "witness_ids": self._witnesses_all(flare=is_flare),
             }
 
         # 0b. Ritual Healing of Disharmony Knots (e.g. Kael HUBRIS_BURNOUT via `{ }` + calm_tea)
@@ -1610,6 +1862,9 @@ class ChibiTribesSim:
                 "soft_grouped": True, "comedy_highlight": jam["comedy_highlight"],
                 "jepa_surprise": 0.75 if jam["comedy_highlight"] else 0.45,
                 "npc_replies": jam["npc_replies"], "state": jam["state"],
+                "membrane_kind": membrane_kind, "pose_id": pose_id,
+                "embodied_tone": embodied_tone, "is_flare": is_flare,
+                "witness_ids": self._witnesses_all(flare=is_flare),
             }
 
         # 2. Boating Between 4 Scarce Biomes
@@ -1861,6 +2116,58 @@ class ChibiTribesSim:
             comedy_highlight = True
             jepa_surprise = max(jepa_surprise, 0.82)
 
+        if embodied_tone["jepa_surprise_bonus"] > 0.0:
+            jepa_surprise = min(
+                0.99, round(jepa_surprise + embodied_tone["jepa_surprise_bonus"], 3)
+            )
+
+        witness_ids = self._witnesses_all(flare=is_flare)
+        flare_wildlife = self._flare_wildlife_witnesses() if is_flare else []
+        spooked_wildlife: list[str] = []
+        plea_nudges: list[str] = []
+        if is_flare:
+            if embodied_tone["alarm"]:
+                for guide in self.wildlife:
+                    if guide.get("biome") == self.biome:
+                        guide["mood"] = "SPOOKED"
+                        spooked_wildlife.append(str(guide["id"]))
+            if (
+                embodied_tone["plea"]
+                or embodied_tone["reluctant_warning"]
+                or "PLEA" in glyph_seq
+            ):
+                high_reciprocity = {
+                    str(rec["debtor_id"])
+                    for rec in self.store.list_reciprocity_credits(creditor_id=speaker_id)
+                    if float(rec.get("credit", 0.0)) >= FLARE_PLEA_NUDGE_CREDIT
+                }
+                if not high_reciprocity:
+                    high_reciprocity = {
+                        aid
+                        for aid, trust in speaker.trust.items()
+                        if aid in self.actors
+                        and aid != speaker_id
+                        and float(trust) >= FLARE_PLEA_NUDGE_TRUST
+                    }
+                for aid in sorted(high_reciprocity):
+                    npc = self.actors.get(aid)
+                    if npc is None:
+                        continue
+                    if any(
+                        rep.get("outcome_tag") == "FLARE_PLEA_ANSWERED"
+                        and rep.get("speaker_id") == aid
+                        for rep in npc_replies
+                    ):
+                        continue
+                    if self._plea_nudge_already_emitted(speaker_id, aid):
+                        continue
+                    npc.face_spec = {"eye": 2, "brow": 1, "mouth": 2, "accent": 1}
+                    npc_replies.append(self._emit_npc_reply(
+                        aid, speaker_id, ["PLEA", "KULA", "HEARTH"], "DASHED_SHELL",
+                        npc.face_spec, "FLARE_PLEA_ANSWERED",
+                    ))
+                    plea_nudges.append(aid)
+
         self.core_bridge.sync_actors(self.actors)
         self.core_bridge.sync_kula_actors(self.actors)
         if outcome_tag == "TABOO_BROKEN_ZOR_HYPOCRISY_ROAST":
@@ -1883,8 +2190,11 @@ class ChibiTribesSim:
                 "vitality": round(speaker.vitality, 2), "thermal": round(speaker.thermal, 2),
                 "season": self.season, "soft_grouped": soft_grouped, "kuramoto_r": round(self.kuramoto_r, 2),
                 "fallow_locked": speaker.fallow_locked, "kula": round(self.core_bridge.kula_balance(speaker_id), 4),
+                "embodied_tone": embodied_tone["tone"], "face_tone": embodied_tone["face_tone"],
+                "is_flare": is_flare, "flare_witness_wildlife": flare_wildlife,
+                "spooked_wildlife": spooked_wildlife, "plea_nudges": plea_nudges,
             },
-            "pair_trust": pair_trust, "witness_ids": self._witnesses_all(),
+            "pair_trust": pair_trust, "witness_ids": witness_ids,
             "active_motifs": [m["motif_id"] for m in self.store.list_motifs()[:3]],
             "pose_id": pose_id, "face_spec": face, "membrane_kind": membrane_kind,
             "glyph_seq": glyph_seq, "compose_ms": compose_ms, "predictive_hit": predictive_hit,
@@ -1897,6 +2207,9 @@ class ChibiTribesSim:
             "soft_grouped": soft_grouped, "comedy_highlight": comedy_highlight,
             "jepa_surprise": round(jepa_surprise, 3), "npc_replies": npc_replies,
             "state": self.snapshot(),
+            "membrane_kind": membrane_kind, "pose_id": pose_id,
+            "embodied_tone": embodied_tone, "is_flare": is_flare,
+            "witness_ids": witness_ids,
         }
 
     def _resolve_social_share(self, speaker: ActorState, recipient_id: str, glyph_seq: list[str], items_used: list[str], soft_grouped: bool) -> tuple[str, bool, float, Optional[dict[str, Any]]]:

@@ -87,14 +87,39 @@ html, body {
   border: 1.5px solid var(--gold); background: #12261c; padding: 2px; cursor: pointer; flex-shrink: 0;
 }
 .bubble-preview {
-  flex: 1; min-height: 42px; border-radius: 10px; background: #0e1e16;
+  flex: 1; min-height: 42px; border-radius: 12px; background: #0e1e16;
   border: 2px solid var(--gold); display: flex; align-items: center;
   padding: 4px 8px; gap: 5px; font-size: 18px; cursor: pointer; overflow-x: auto;
+  transition: border-radius 140ms ease, box-shadow 140ms ease, background 140ms ease;
 }
-.bubble-preview.DASHED_SHELL { border-style: dashed; border-color: var(--teal); }
-.bubble-preview.ROOT_BARRIER { border-color: var(--danger); border-width: 2.5px; }
-.bubble-preview.OSMOTIC_VEIL { border-style: dotted; border-color: #8ee07b; }
-.bubble-preview.SANCTUARY_SHELL { border-color: var(--moon); box-shadow: 0 0 8px rgba(203, 216, 255, 0.55); }
+/* 5 morphing speech vessels */
+.bubble-preview.AURA_SKIN {
+  background: #f4efe1; color: #17241d; border-color: var(--gold);
+  border-radius: 16px 16px 16px 4px;
+}
+.bubble-preview.DASHED_SHELL {
+  background: #12352f; color: #e8fff8; border: 2px dashed var(--teal);
+  border-radius: 22px;
+}
+.bubble-preview.ROOT_BARRIER {
+  background: linear-gradient(180deg, #5c6663, #404744); color: #f4efe1;
+  border: 2.5px solid #cfd8d4; border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+.bubble-preview.OSMOTIC_VEIL {
+  background: rgba(206, 190, 255, 0.22); color: #f4efe1;
+  border: 2px dotted #b78cff; border-radius: 14px;
+  box-shadow: inset 0 0 10px rgba(183, 140, 255, 0.35);
+}
+.bubble-preview.SANCTUARY_SHELL {
+  background: #1b2048; color: #fff6c7; border-color: #ffe985; border-radius: 10px;
+  box-shadow: 0 0 10px rgba(255, 233, 133, 0.55), inset 0 0 6px rgba(255, 246, 199, 0.25);
+}
+.vessel-tag { font-size: 10px; font-weight: 700; opacity: 0.8; white-space: nowrap; }
+.vessel-hint { font-size: 12px; opacity: 0.7; white-space: nowrap; }
+.vessel-glyph { font-size: 20px; line-height: 1; }
+.vessel-pin { font-size: 14px; }
+.meme-inline { width: 24px; height: 24px; image-rendering: pixelated; border-radius: 3px; flex-shrink: 0; }
 
 .send-btn, .bksp-btn {
   height: 42px; min-width: 40px; border-radius: 8px;
@@ -205,3 +230,53 @@ pre.log-box {
   border-radius: 6px; padding: 4px 8px; font-size: 11px; color: #dbe7ff;
   display: flex; justify-content: space-between; align-items: center; gap: 6px;
 }
+
+/* Milestone 1.5 — Mobile gesture guards (no stuck flare rings / callouts) */
+.clearing-wrap, #clearingCanvas, .glyph-key, .bubble-preview, .send-btn,
+.face-chip, .meme-chip, .radial-btn, .inst-btn, .jam-pad-btn {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#clearingCanvas { touch-action: none; }
+.charging { box-shadow: 0 0 0 4px rgba(255, 233, 133, 0.55); }
+
+/* 6 one-tap face preset chips above the fine-tune mixer */
+.face-chip-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-bottom: 6px; }
+.face-chip {
+  min-height: 44px; font-size: 9px; font-weight: 700; line-height: 1.1;
+  border-radius: 7px; border: 1px solid #2f5742; background: #1b382a;
+  color: var(--ink); cursor: pointer; padding: 2px;
+}
+.face-chip.active { border-color: var(--teal); background: #26513c; }
+
+/* Color-coded glyph borders by role */
+.glyph-key.role-world { border-color: var(--teal); }
+.glyph-key.role-verbs { border-color: var(--gold); }
+.glyph-key.role-tactics { border-color: var(--danger); }
+
+/* Inline 16x16 meme sticker strip */
+.meme-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-bottom: 6px; }
+.meme-strip-label { font-size: 9px; color: var(--gold); font-weight: 700; white-space: nowrap; }
+.meme-chip {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 48px; min-height: 48px; gap: 2px; padding: 3px;
+  background: #1b382a; border: 1px solid var(--gold); border-radius: 7px;
+  color: var(--ink); cursor: pointer; flex-shrink: 0;
+}
+.meme-chip canvas { width: 30px; height: 30px; image-rendering: pixelated; }
+.meme-chip span { font-size: 8px; color: var(--muted); max-width: 52px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meme-chip.charging { border-color: var(--teal); }
+
+/* Direct-touch radial pickers (>= 44px buttons) */
+.radial-picker { position: fixed; z-index: 40; width: 0; height: 0; }
+.radial-btn {
+  position: absolute; transform: translate(-50%, -50%);
+  min-width: 48px; min-height: 48px; padding: 2px 4px;
+  border-radius: 50%; border: 2px solid var(--gold);
+  background: var(--panel-hi); color: var(--ink);
+  font-size: 10px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+.radial-btn.active, .radial-btn.hot { border-color: var(--teal); background: #26513c; box-shadow: 0 0 8px rgba(87, 226, 194, 0.65); }

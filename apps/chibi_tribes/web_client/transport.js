@@ -84,4 +84,5 @@ export class HttpSyncTransport {
   mendOutfit(payload) { return this._post("/api/mend_outfit", payload); }
   setActiveIkaro(customId) { return this._post("/api/ikaro", { custom_id: customId }); }
   setCulturalNorm(payload) { return this._post("/api/norm", payload); }
+  emitPetCue(payload) { return this._post("/api/pet_cue", payload); }
 }

@@ -298,3 +298,236 @@ export function drawPixelProp(ctx, pid, prop, cx, cy, ts, fullMoonActive = false
   ctx.fillText(prop.emoji || "📍", 0, 6);
   ctx.restore();
 }
+
+/**
+ * Draw a crisp 16x16 player-painted meme sticker (atlas slots 64..127) at any size.
+ */
+export function drawCustomMeme(ctx, x, y, size, pixels) {
+  if (!Array.isArray(pixels) || pixels.length !== 256) return;
+  const cell = size / 16;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  for (let i = 0; i < 256; i++) {
+    const ci = pixels[i];
+    if (!ci || !PAD_PALETTE[ci]) continue;
+    ctx.fillStyle = PAD_PALETTE[ci];
+    const gx = x + (i % 16) * cell;
+    const gy = y + Math.floor(i / 16) * cell;
+    ctx.fillRect(Math.floor(gx), Math.floor(gy), Math.max(1, Math.ceil(cell)), Math.max(1, Math.ceil(cell)));
+  }
+  ctx.restore();
+}
+
+export const SPEECH_VESSELS = {
+  AURA_SKIN: { label: "Parchment Cloud", fill: "#f4efe1", stroke: "#d9b25f", ink: "#17241d" },
+  DASHED_SHELL: { label: "Braided Teal Capsule", fill: "#12352f", stroke: "#57e2c2", ink: "#e8fff8" },
+  ROOT_BARRIER: { label: "Carved Stone Tablet", fill: "#4b5350", stroke: "#cfd8d4", ink: "#f4efe1" },
+  OSMOTIC_VEIL: { label: "Frosted Lavender Veil", fill: "rgba(206, 190, 255, 0.34)", stroke: "#b78cff", ink: "#f4efe1" },
+  SANCTUARY_SHELL: { label: "Starry Gold Frame", fill: "rgba(27, 32, 72, 0.92)", stroke: "#ffe985", ink: "#fff6c7" },
+};
+
+/**
+ * Draw one of the 5 morphing speech vessels with inline 16x16 meme stickers.
+ */
+export function drawSpeechVessel(ctx, cx, cy, w, h, membraneKind, emojis = "", memePixels = [], ts = 0) {
+  const style = SPEECH_VESSELS[membraneKind] || SPEECH_VESSELS.AURA_SKIN;
+  const x = cx - w / 2;
+  const y = cy - h / 2;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.lineWidth = 2;
+  ctx.fillStyle = style.fill;
+  ctx.strokeStyle = style.stroke;
+  if (membraneKind === "AURA_SKIN") {
+    // Parchment Cloud
+    ctx.beginPath();
+    ctx.moveTo(x + 14, y + h);
+    ctx.quadraticCurveTo(x + 22, y + h, x + 24, y + h - 6);
+    ctx.quadraticCurveTo(x + 6, y + h - 2, x + 2, y + h * 0.62);
+    ctx.quadraticCurveTo(x - 2, y + h * 0.3, x + 9, y + h * 0.18);
+    ctx.quadraticCurveTo(x + w * 0.3, y - 3, x + w * 0.5, y + 1);
+    ctx.quadraticCurveTo(x + w * 0.7, y - 3, x + w - 8, y + h * 0.2);
+    ctx.quadraticCurveTo(x + w + 2, y + h * 0.5, x + w - 8, y + h * 0.8);
+    ctx.quadraticCurveTo(x + w - 20, y + h, x + w - 34, y + h - 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (membraneKind === "DASHED_SHELL") {
+    // Braided Teal Capsule
+    const r = h / 2;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.arc(x + w - r, y + r, r, -Math.PI / 2, Math.PI / 2);
+    ctx.lineTo(x + r, y + h);
+    ctx.arc(x + r, y + r, r, Math.PI / 2, Math.PI * 1.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x + 8, y + h / 2);
+    ctx.lineTo(x + w - 8, y + h / 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (membraneKind === "ROOT_BARRIER") {
+    // Carved Stone Tablet
+    const cut = 6;
+    ctx.beginPath();
+    ctx.moveTo(x + cut, y);
+    ctx.lineTo(x + w - cut, y);
+    ctx.lineTo(x + w, y + cut);
+    ctx.lineTo(x + w, y + h - cut);
+    ctx.lineTo(x + w - cut, y + h);
+    ctx.lineTo(x + cut, y + h);
+    ctx.lineTo(x, y + h - cut);
+    ctx.lineTo(x, y + cut);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + cut, y + 4, w - cut * 2, h - 8);
+  } else if (membraneKind === "OSMOTIC_VEIL") {
+    // Frosted Lavender Veil
+    const r = 10;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.quadraticCurveTo(x + w * 0.5, y - 4, x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y + h / 2, x + w - r, y + h);
+    ctx.quadraticCurveTo(x + w * 0.5, y + h + 4, x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h / 2, x + r, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.setLineDash([2, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else {
+    // Starry Gold Frame
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255, 233, 133, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
+    const tw = 0.5 + 0.5 * Math.sin(ts / 260);
+    ctx.fillStyle = `rgba(255, 246, 199, ${0.35 + 0.55 * tw})`;
+    ctx.fillRect(x + 6, y + 5, 2, 2);
+    ctx.fillRect(x + w - 9, y + 6, 2, 2);
+    ctx.fillRect(x + w - 12, y + h - 9, 2, 2);
+    ctx.fillRect(x + 9, y + h - 8, 2, 2);
+  }
+
+  const memes = Array.isArray(memePixels)
+    ? memePixels.filter((p) => Array.isArray(p) && p.length === 256)
+    : [];
+  const memeSize = Math.max(12, Math.min(h - 10, 26));
+  let textCx = cx;
+  if (memes.length) {
+    const total = memes.length * (memeSize + 3);
+    let mx = x + w - total - 4;
+    memes.forEach((pixels) => {
+      ctx.fillStyle = "rgba(15, 32, 24, 0.55)";
+      ctx.fillRect(mx - 1, cy - memeSize / 2 - 1, memeSize + 2, memeSize + 2);
+      drawCustomMeme(ctx, mx, cy - memeSize / 2, memeSize, pixels);
+      mx += memeSize + 3;
+    });
+    textCx = cx - total / 2;
+  }
+  if (emojis) {
+    ctx.fillStyle = style.ink;
+    ctx.font = `${Math.max(12, Math.floor(h * 0.46))}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(emojis, textCx, cy + 1);
+    ctx.textBaseline = "alphabetic";
+  }
+  ctx.restore();
+}
+
+export const PET_STANCE_STYLES = {
+  CALM: { body: "#b9935a", accent: "#f4efe1", ear: 0.0, tail: 0.5 },
+  CURIOUS: { body: "#c9a063", accent: "#ffe985", ear: 1.0, tail: 0.8 },
+  PLAYFUL: { body: "#d9b25f", accent: "#57e2c2", ear: 1.2, tail: 1.4 },
+  ALERT: { body: "#b9935a", accent: "#e4665c", ear: 1.6, tail: 0.25 },
+  TRANCE: { body: "#8f7fc9", accent: "#b78cff", ear: 1.1, tail: 1.0 },
+};
+
+/**
+ * Draw the camp pet / guide sprite with stance, gaze pointer and omen threads.
+ */
+export function drawCampPet(ctx, x, y, ts, petState, gazePos = null, spiritSight = false) {
+  const state = petState || {};
+  const stance = PET_STANCE_STYLES[state.stance] || PET_STANCE_STYLES.CALM;
+  const arousal = Math.max(0, Math.min(1, Number(state.arousal || 0)));
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+
+  ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+  ctx.beginPath();
+  ctx.ellipse(Math.round(x), Math.round(y + 12), 11, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (spiritSight && gazePos) {
+    ctx.strokeStyle = "rgba(183, 140, 255, 0.5)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(Math.round(x), Math.round(y));
+    ctx.lineTo(Math.round(gazePos.x), Math.round(gazePos.y));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  const wob = Math.sin(ts / (420 - arousal * 220));
+  // Tail (stance-dependent flick)
+  const tailSwing = wob * 6 * stance.tail;
+  ctx.fillStyle = stance.body;
+  ctx.beginPath();
+  ctx.moveTo(x + 7, y + 2);
+  ctx.quadraticCurveTo(x + 17 + tailSwing, y - 4, x + 19 + tailSwing, y - 12 - arousal * 4);
+  ctx.quadraticCurveTo(x + 12, y - 6, x + 5, y - 2);
+  ctx.fill();
+
+  // Body + belly
+  ctx.fillStyle = stance.body;
+  ctx.fillRect(Math.round(x - 8), Math.round(y - 2), 16, 11);
+  ctx.fillStyle = "#f4c9a3";
+  ctx.fillRect(Math.round(x - 5), Math.round(y + 2), 10, 6);
+
+  // Head + stance-driven ears
+  ctx.fillStyle = stance.body;
+  ctx.fillRect(Math.round(x - 7), Math.round(y - 12), 14, 11);
+  const earH = 3 + stance.ear * 2 + arousal * 2;
+  ctx.fillRect(Math.round(x - 7), Math.round(y - 12 - earH), 4, Math.ceil(earH));
+  ctx.fillRect(Math.round(x + 3), Math.round(y - 12 - earH), 4, Math.ceil(earH));
+
+  // Eyes track gaze target
+  const eyeDx = gazePos ? Math.max(-2, Math.min(2, (gazePos.x - x) / 40)) : 0;
+  const eyeDy = gazePos ? Math.max(-1.5, Math.min(1.5, (gazePos.y - y) / 40)) : 0;
+  ctx.fillStyle = "#1c130d";
+  ctx.fillRect(Math.round(x - 4 + eyeDx), Math.round(y - 8 + eyeDy), 2, 2);
+  ctx.fillRect(Math.round(x + 2 + eyeDx), Math.round(y - 8 + eyeDy), 2, 2);
+
+  // Accent collar + trance wing tips
+  ctx.fillStyle = stance.accent;
+  ctx.fillRect(Math.round(x - 6), Math.round(y + 1), 12, 2);
+  if (state.stance === "TRANCE") {
+    ctx.fillRect(Math.round(x - 10), Math.round(y - 4), 3, 6);
+    ctx.fillRect(Math.round(x + 7), Math.round(y - 4), 3, 6);
+  }
+  ctx.restore();
+}
+
+/**
+ * Canvas-space anchors for direct-touch chibi hitboxes (head / torso / speech vessel).
+ */
+export function getChibiHitAnchors(ax, ay, scale = 1.35) {
+  return {
+    head: { x: ax, y: ay - 5 * scale, r: 12 * scale },
+    torso: { x: ax, y: ay + 5 * scale, r: 10 * scale },
+    vessel: { x: ax, y: ay - 52, r: 16 },
+  };
+}

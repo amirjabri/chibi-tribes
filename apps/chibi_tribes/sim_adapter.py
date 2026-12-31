@@ -13,6 +13,8 @@ Integrates:
 from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
+import hashlib
+import json
 import math
 import sys
 from pathlib import Path
@@ -54,6 +56,18 @@ ECOLOGY_TO_PROP = {
 PET_CUE_POSE_ID = "PET_CUE"
 FLARE_PLEA_NUDGE_CREDIT = 1.0
 FLARE_PLEA_NUDGE_TRUST = 0.75
+PASSPORT_SCHEMA_VERSION = 1
+PASSPORT_MAX_BYTES = 1536
+PASSPORT_POSE_ID = "PASSPORT_IMPORT"
+PASSPORT_DOCKED_TAG = "PASSPORT_IMPORTED_VISITOR_DOCKED"
+PASSPORT_ALREADY_DOCKED_TAG = "PASSPORT_ALREADY_DOCKED"
+PASSPORT_MAX_REMIX_DEPTH = 3
+CAMP_TRIBE_SLUGS = {
+    "HOME_HEARTH": "home_hearth",
+    "CLAY_ISLAND": "clay_island",
+    "CEDAR_MARSH": "cedar_marsh",
+    "NEIGHBOR_CAMP": "neighbor_camp",
+}
 
 
 def _clamp01(value: Any, default: float = 0.0) -> float:
@@ -135,6 +149,116 @@ def _classify_embodied_tone(
         "plea": plea,
         "jepa_surprise_bonus": bonus,
     }
+
+
+def _glyph_content_hash(pixels: list[int]) -> str:
+    """Match CommStore.register_custom_glyph() content_hash normalization exactly."""
+    payload = json.dumps([int(p) for p in pixels], separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+
+def _encode_passport_pixels(pixels: Any) -> str:
+    grid = (list(pixels) + [0] * 256)[:256]
+    return "".join(str(max(0, min(7, int(v)))) for v in grid)
+
+
+def _decode_passport_pixels(raw: Any) -> list[int]:
+    if isinstance(raw, str):
+        if len(raw) != 256 or any(ch < "0" or ch > "7" for ch in raw):
+            raise ValueError("passport pixels must be 256 digits 0..7")
+        return [int(ch) for ch in raw]
+    if isinstance(raw, (list, tuple)) and len(raw) == 256:
+        out: list[int] = []
+        for value in raw:
+            try:
+                iv = int(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("passport pixels must be integers 0..7") from exc
+            if iv < 0 or iv > 7:
+                raise ValueError("passport pixels must be integers 0..7")
+            out.append(iv)
+        return out
+    raise ValueError("passport pixels must be a 256-digit string or 256-int list")
+
+
+def _passport_payload_bytes(packet: Mapping[str, Any]) -> int:
+    raw = json.dumps(packet, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return len(raw)
+
+
+def _passport_hash(packet: Mapping[str, Any]) -> str:
+    body = {k: v for k, v in packet.items() if k != "passport_hash"}
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
+def _validate_parent_hash(value: Any) -> Optional[str]:
+    """Return normalized lowercase <=12-hex parent hash, '' for empty, None if malformed."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().lower()
+    if cleaned == "":
+        return ""
+    if len(cleaned) > 12 or any(ch not in "0123456789abcdef" for ch in cleaned):
+        return None
+    return cleaned
+
+
+def _derive_lineage_depth(store: Any, parent_hash: str) -> int:
+    depth = 0
+    seen: set[str] = set()
+    cursor = str(parent_hash or "").strip().lower()
+    while cursor and depth <= PASSPORT_MAX_REMIX_DEPTH:
+        if cursor in seen:
+            return 0
+        seen.add(cursor)
+        depth += 1
+        parent = store.get_custom_glyph_by_content_hash(cursor)
+        cursor = str(parent.get("parent_hash") or "").strip().lower() if parent else ""
+    return min(depth, PASSPORT_MAX_REMIX_DEPTH)
+
+
+def _passport_lineage_check(
+    entry: Mapping[str, Any],
+    pixels: list[int],
+    packet_map: Mapping[str, str],
+) -> tuple[str, str, int, str]:
+    """Three-tier lineage policy: ('ok'|'warn'|'reject', parent_hash, depth, reason)."""
+    derived = _glyph_content_hash(pixels)
+    parent = _validate_parent_hash(entry.get("parent_hash", ""))
+    raw_depth = entry.get("depth", 0)
+    try:
+        if isinstance(raw_depth, bool):
+            raise ValueError
+        depth = int(raw_depth if raw_depth is not None else 0)
+    except (TypeError, ValueError):
+        depth = -1
+    if parent is None:
+        return "warn", "", 0, "malformed_parent_hash"
+    if depth < 0 or depth > PASSPORT_MAX_REMIX_DEPTH:
+        return "warn", "", 0, "remix_depth_out_of_range"
+    if depth == 0 and parent:
+        return "warn", "", 0, "parent_hash_without_depth"
+    if depth > 0 and not parent:
+        return "warn", "", 0, "depth_without_parent_hash"
+    if parent:
+        if parent == derived:
+            return "reject", "", 0, "self_parent"
+        cursor = parent
+        seen = {derived}
+        steps = 0
+        while cursor and steps <= PASSPORT_MAX_REMIX_DEPTH:
+            if cursor in seen:
+                return "reject", "", 0, "lineage_cycle"
+            seen.add(cursor)
+            nxt = packet_map.get(cursor)
+            if nxt is None:
+                break
+            cursor = nxt
+            steps += 1
+    return "ok", parent, depth, ""
 
 
 def _ensure_core_paths() -> None:
@@ -691,6 +815,11 @@ class ChibiTribesSim:
         prefer_core: bool = True,
     ):
         self.store = store or CommStore(":memory:")
+        self.docked_visitors: dict[str, dict[str, Any]] = {}
+        for visitor in self.store.list_passport_imports():
+            ph = str(visitor.get("passport_hash") or "")
+            if ph:
+                self.docked_visitors[ph] = dict(visitor)
         self.tick = 0
         self.state_rev = 1
         self.connected_seats: dict[str, str] = {}
@@ -877,6 +1006,7 @@ class ChibiTribesSim:
             "top_memes": self.store.list_top_memes(4),
             "pet_state": self._derive_pet_state(),
             "pet_cue": self._latest_pet_cue(),
+            "visitors": [dict(v) for v in self.docked_visitors.values()],
             "crafted_goods": self.store.list_crafted_goods(),
         }
 
@@ -999,6 +1129,302 @@ class ChibiTribesSim:
             "suggested_root": cue_root,
             "suggested_pose": cue_pose,
             "suggested_membrane": cue_membrane,
+            "state": self.snapshot(),
+        }
+
+    def _camp_tribe_id(self) -> str:
+        return CAMP_TRIBE_SLUGS.get(self.biome, self.biome.lower())
+
+    def _passport_glyph_entry(self, glyph: Mapping[str, Any]) -> dict[str, Any]:
+        pixels = _decode_passport_pixels(glyph.get("pixels"))
+        parent_hash = _validate_parent_hash(glyph.get("parent_hash")) or ""
+        entry: dict[str, Any] = {
+            "custom_id": str(glyph.get("custom_id", "")),
+            "label": str(glyph.get("label", ""))[:24],
+            "origin_tribe_id": str(glyph.get("origin_tribe_id") or "home_hearth"),
+            "pixels": _encode_passport_pixels(pixels),
+            "parent_hash": parent_hash,
+            "depth": _derive_lineage_depth(self.store, parent_hash),
+        }
+        anchors = glyph.get("base_anchors") or []
+        if anchors:
+            entry["base_anchors"] = [str(a) for a in list(anchors)[:3]]
+        return entry
+
+    def _finalize_passport(self, packet: dict[str, Any]) -> dict[str, Any]:
+        def measure(p: dict[str, Any]) -> int:
+            p["passport_hash"] = _passport_hash(p)
+            return _passport_payload_bytes(p)
+
+        size = measure(packet)
+        if size <= PASSPORT_MAX_BYTES:
+            return packet
+        if isinstance(packet.get("latest_anthem"), dict):
+            packet["latest_anthem"].pop("title", None)
+        entries: list[dict[str, Any]] = []
+        if isinstance(packet.get("active_ikaro"), dict):
+            entries.append(packet["active_ikaro"])
+        for entry in packet.get("top_slang") or []:
+            if isinstance(entry, dict):
+                entries.append(entry)
+        for entry in entries:
+            entry.pop("label", None)
+        if isinstance(packet.get("open_trade_offer"), dict):
+            packet["open_trade_offer"].pop("mark_label", None)
+        size = measure(packet)
+        if size > PASSPORT_MAX_BYTES and len(packet.get("top_slang") or []) > 1:
+            packet["top_slang"] = packet["top_slang"][:1]
+            size = measure(packet)
+        for key in ("latest_anthem", "open_trade_offer"):
+            if size > PASSPORT_MAX_BYTES and packet.get(key) is not None:
+                packet[key] = None
+                size = measure(packet)
+        if size > PASSPORT_MAX_BYTES:
+            for entry in entries:
+                entry.pop("parent_hash", None)
+                entry.pop("depth", None)
+            size = measure(packet)
+        if size > PASSPORT_MAX_BYTES:
+            raise ValueError("cultural passport exceeds 1536 bytes")
+        return packet
+
+    def export_cultural_passport(self) -> dict[str, Any]:
+        """Export a deterministic compact (<1.5 KB) pure-JSON tribal cultural passport."""
+        ikaro_rec = self.store.get_custom_glyph(self.active_ikaro_id) if self.active_ikaro_id else None
+        active_ikaro = self._passport_glyph_entry(ikaro_rec) if ikaro_rec else None
+        slang = [g for g in self.store.list_custom_glyphs() if g.get("kind") == "SLANG"][:2]
+        top_slang = [self._passport_glyph_entry(g) for g in slang]
+        anthem = next((s for s in self.store.list_petroglyphs() if s.get("kind") == "ANTHEM"), None)
+        latest_anthem = None
+        if anthem:
+            latest_anthem = {
+                "stone_id": str(anthem.get("stone_id", "")),
+                "title": str(anthem.get("title", ""))[:40],
+                "glyph_sig": [str(g) for g in list(anthem.get("glyph_sig") or [])[:3]],
+                "instruments_used": [str(i) for i in list(anthem.get("instruments_used") or [])[:6]],
+                "season_stamp": str(anthem.get("season_stamp", ""))[:16],
+            }
+        offer = next(iter(self.store.list_trade_offers(status="OPEN")), None)
+        open_offer = None
+        if offer:
+            open_offer = {
+                "offer_recipe_id": str(offer.get("offer_recipe_id", "")),
+                "mark_custom_id": offer.get("mark_custom_id"),
+                "want_item": str(offer.get("want_item", "")),
+                "want_qty": int(offer.get("want_qty", 1) or 1),
+            }
+            mark = self.store.get_custom_glyph(offer["mark_custom_id"]) if offer.get("mark_custom_id") else None
+            if mark:
+                open_offer["mark_label"] = str(mark.get("label", ""))[:24]
+        packet: dict[str, Any] = {
+            "schema_version": PASSPORT_SCHEMA_VERSION,
+            "origin_tribe_id": self._camp_tribe_id(),
+            "biome_id": self.biome,
+            "exported_at_tick": self.tick,
+            "active_ikaro": active_ikaro,
+            "top_slang": top_slang,
+            "latest_anthem": latest_anthem,
+            "open_trade_offer": open_offer,
+        }
+        return self._finalize_passport(packet)
+
+    def import_cultural_passport(self, packet: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate & dock a visiting camp's passport (idempotent by passport_hash)."""
+        if not isinstance(packet, Mapping):
+            raise ValueError("passport must be a JSON object")
+        try:
+            schema = int(packet.get("schema_version", 0) or 0)
+        except (TypeError, ValueError):
+            schema = -1
+        if schema != PASSPORT_SCHEMA_VERSION:
+            raise ValueError("unsupported passport schema_version")
+        if _passport_payload_bytes(packet) > PASSPORT_MAX_BYTES:
+            raise ValueError("cultural passport exceeds 1536 bytes")
+        computed_hash = _passport_hash(packet)
+        provided_hash = packet.get("passport_hash")
+        if provided_hash and str(provided_hash) != computed_hash:
+            raise ValueError("passport_hash mismatch")
+        origin = str(packet.get("origin_tribe_id") or "").strip()
+        if not origin or len(origin) > 24:
+            raise ValueError("invalid origin_tribe_id")
+        biome = str(packet.get("biome_id") or "").strip()
+        if not biome or len(biome) > 24:
+            raise ValueError("invalid biome_id")
+        passport_hash = computed_hash
+        existing = self.docked_visitors.get(passport_hash)
+        if existing:
+            return {
+                "outcome_tag": PASSPORT_ALREADY_DOCKED_TAG,
+                "already_docked": True,
+                "passport_hash": passport_hash,
+                "visitor": dict(existing),
+                "braided_ikaro_id": existing.get("braided_ikaro_id"),
+                "rejected_items": list(existing.get("rejected_items", [])),
+                "lineage_warnings": list(existing.get("lineage_warnings", [])),
+                "state": self.snapshot(),
+            }
+
+        entries: list[tuple[str, dict[str, Any], list[int]]] = []
+        ikaro_entry = packet.get("active_ikaro")
+        if ikaro_entry is not None:
+            if not isinstance(ikaro_entry, Mapping):
+                raise ValueError("active_ikaro must be an object")
+            entries.append(("ikaro", dict(ikaro_entry), _decode_passport_pixels(ikaro_entry.get("pixels"))))
+        slang_raw = packet.get("top_slang") or []
+        if not isinstance(slang_raw, list):
+            raise ValueError("top_slang must be a list")
+        for raw in slang_raw[:2]:
+            if not isinstance(raw, Mapping):
+                raise ValueError("top_slang entries must be objects")
+            entries.append(("slang", dict(raw), _decode_passport_pixels(raw.get("pixels"))))
+
+        packet_map: dict[str, str] = {}
+        for _, entry, pixels in entries:
+            packet_map[_glyph_content_hash(pixels)] = _validate_parent_hash(entry.get("parent_hash")) or ""
+        rejected_items: list[dict[str, str]] = []
+        lineage_warnings: list[dict[str, str]] = []
+        accepted: list[tuple[str, dict[str, Any], list[int], str]] = []
+        for kind, entry, pixels in entries:
+            item_id = str(entry.get("custom_id") or f"{kind}_{_glyph_content_hash(pixels)}")[:32]
+            status, parent, _depth, reason = _passport_lineage_check(entry, pixels, packet_map)
+            if status == "reject":
+                rejected_items.append({"item_id": item_id, "kind": kind, "reason": reason})
+                continue
+            if status == "warn":
+                lineage_warnings.append({"item_id": item_id, "kind": kind, "reason": reason})
+            accepted.append((kind, entry, pixels, parent))
+        self.tick += 1
+        visitor_id = f"canoe_{origin[:10]}_{passport_hash[:6]}"
+        imported_slang: list[dict[str, Any]] = []
+        visitor_ikaro: Optional[dict[str, Any]] = None
+        for kind, entry, pixels, parent in accepted:
+            label = (
+                str(entry.get("label") or "").strip()[:24]
+                or ("Visitor Ikaro" if kind == "ikaro" else "Visitor Slang")
+            )
+            anchors = [str(a) for a in list(entry.get("base_anchors") or [])[:3]]
+            if not anchors:
+                anchors = ["RESONANCE", "SUMMON"] if kind == "ikaro" else ["MEAL", "KULA"]
+            rec = self.store.register_custom_glyph(
+                label=label,
+                author_id=visitor_id,
+                created_tick=self.tick,
+                base_anchors=anchors,
+                pixels=pixels,
+                meaning_hint=f"Passport {kind} from {origin}",
+                kind="IKARO_PATTERN" if kind == "ikaro" else "SLANG",
+                origin_tribe_id=origin,
+                parent_hash=parent,
+            )
+            if kind == "ikaro":
+                visitor_ikaro = rec
+            else:
+                imported_slang.append(rec)
+
+        trade_offer = None
+        open_offer = packet.get("open_trade_offer")
+        if isinstance(open_offer, Mapping):
+            recipe_id = str(open_offer.get("offer_recipe_id") or "").strip()
+            want_item = str(open_offer.get("want_item") or "").strip()
+            try:
+                want_qty = max(1, min(9, int(open_offer.get("want_qty", 1) or 1)))
+            except (TypeError, ValueError):
+                want_qty = 1
+            valid_recipe = (
+                bool(recipe_id)
+                and len(recipe_id) <= 32
+                and all(ch.isalnum() or ch in "_-" for ch in recipe_id)
+            )
+            existing_offer = next((
+                o for o in self.store.list_trade_offers(status="OPEN")
+                if o.get("seller_id") == visitor_id and o.get("offer_recipe_id") == recipe_id
+            ), None)
+            if existing_offer:
+                trade_offer = existing_offer
+            elif valid_recipe and want_item and all(ch.isalnum() or ch == "_" for ch in want_item):
+                mark_id = open_offer.get("mark_custom_id")
+                if mark_id and not self.store.get_custom_glyph(str(mark_id)):
+                    mark_id = None
+                trade_offer = self.store.post_trade_offer(
+                    seller_id=visitor_id,
+                    keeper_id="lina",
+                    biome=self.biome,
+                    offer_recipe_id=recipe_id,
+                    want_item=want_item,
+                    want_qty=want_qty,
+                    mark_custom_id=str(mark_id) if mark_id else None,
+                    created_tick=self.tick,
+                )
+        braided_ikaro = None
+        local_ikaro = self.store.get_custom_glyph(self.active_ikaro_id) if self.active_ikaro_id else None
+        if (
+            local_ikaro
+            and visitor_ikaro
+            and visitor_ikaro.get("content_hash") != local_ikaro.get("content_hash")
+        ):
+            local_origin = str(local_ikaro.get("origin_tribe_id") or self._camp_tribe_id())
+            braided_ikaro = self.store.braid_hybrid_ikaro(
+                pixels_a=list(local_ikaro.get("pixels") or []),
+                pixels_b=list(visitor_ikaro.get("pixels") or []),
+                label=f"Creole {local_origin}+{origin}"[:32],
+                author_id="mira",
+                created_tick=self.tick,
+                origin_tribe_id=self._camp_tribe_id(),
+                parent_hash=str(local_ikaro.get("content_hash") or ""),
+            )
+            self.active_ikaro_id = braided_ikaro["custom_id"]
+
+        visitor = {
+            "visitor_id": visitor_id,
+            "origin_tribe_id": origin,
+            "biome_id": biome,
+            "passport_hash": passport_hash,
+            "docked_tick": self.tick,
+            "canoe": True,
+            "slang_ids": [r["custom_id"] for r in imported_slang],
+            "ikaro_id": visitor_ikaro["custom_id"] if visitor_ikaro else None,
+            "braided_ikaro_id": braided_ikaro["custom_id"] if braided_ikaro else None,
+            "offer_id": trade_offer["offer_id"] if trade_offer else None,
+            "rejected_items": rejected_items,
+            "lineage_warnings": lineage_warnings,
+        }
+        self.store.record_event({
+            "tick": self.tick,
+            "speaker_id": visitor_id,
+            "target_id": "mira",
+            "location_tag": f"{self.biome}:DOCK",
+            "speaker_state": {
+                "passport_hash": passport_hash,
+                "origin_tribe_id": origin,
+                "biome_id": biome,
+                "visitor": visitor,
+                "braided_ikaro_id": visitor["braided_ikaro_id"],
+                "slang_ids": visitor["slang_ids"],
+                "offer_id": visitor["offer_id"],
+                "rejected_items": rejected_items,
+                "lineage_warnings": lineage_warnings,
+            },
+            "witness_ids": self._witnesses_all(),
+            "pose_id": PASSPORT_POSE_ID,
+            "face_spec": {"eye": 0, "brow": 0, "mouth": 1, "accent": 2},
+            "membrane_kind": "DASHED_SHELL",
+            "glyph_seq": ["BOAT", "KULA"],
+            "outcome_tag": PASSPORT_DOCKED_TAG,
+            "jepa_surprise": 0.72,
+        })
+        self.docked_visitors[passport_hash] = dict(visitor)
+        self.bump_rev()
+        return {
+            "outcome_tag": PASSPORT_DOCKED_TAG,
+            "already_docked": False,
+            "passport_hash": passport_hash,
+            "visitor": dict(visitor),
+            "braided_ikaro": braided_ikaro,
+            "braided_ikaro_id": visitor["braided_ikaro_id"],
+            "imported_slang": imported_slang,
+            "trade_offer": trade_offer,
+            "rejected_items": rejected_items,
+            "lineage_warnings": lineage_warnings,
             "state": self.snapshot(),
         }
 

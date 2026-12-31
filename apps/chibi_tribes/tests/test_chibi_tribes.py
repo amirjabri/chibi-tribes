@@ -1,4 +1,5 @@
 """Verification suite for apps/chibi_tribes v5 (pure stdlib unittest)."""
+import json
 import unittest
 
 from apps.chibi_tribes.comm_store import CommStore
@@ -13,8 +14,11 @@ from apps.chibi_tribes.glyph_ir import (
 )
 from apps.chibi_tribes.sim_adapter import (
     ChibiTribesSim,
+    PASSPORT_MAX_BYTES,
     _classify_embodied_tone,
     _derive_membrane_kind,
+    _glyph_content_hash,
+    _passport_hash,
 )
 
 
@@ -530,6 +534,311 @@ class TestEmbodiedUXMilestone15(unittest.TestCase):
         self.assertEqual(runs[0]["kula"], 12.0)
         self.assertEqual(runs[1]["kula"], 12.0)
         self.assertFalse(runs[1]["uses_core"])
+
+
+class TestTribeCulturalPassportsMilestone3(unittest.TestCase):
+    @staticmethod
+    def _seed_camp_a(sim):
+        slang_a = sim.store.register_custom_glyph(
+            label="River Laugh", author_id="mira", created_tick=1,
+            base_anchors=["FLOW", "KULA"],
+            pixels=[3 if i % 2 == 0 else 0 for i in range(256)], kind="SLANG",
+        )
+        slang_b = sim.store.register_custom_glyph(
+            label="Hearth Wink", author_id="mira", created_tick=2,
+            base_anchors=["HEARTH", "CLOWN"],
+            pixels=[5 if i % 3 == 0 else 0 for i in range(256)], kind="SLANG",
+        )
+        sim.store.adopt_custom_glyph(slang_a["custom_id"])
+        ikaro = sim.store.register_custom_glyph(
+            label="Island Weave", author_id="mira", created_tick=3,
+            base_anchors=["RESONANCE", "FLOW"],
+            pixels=[6 if i % 4 == 0 else 0 for i in range(256)], kind="IKARO_PATTERN",
+        )
+        sim.active_ikaro_id = ikaro["custom_id"]
+        sim.store.carve_petroglyph(
+            kind="ANTHEM", title="River Anthem",
+            glyph_sig=["RESONANCE", "HEARTH", "FLOW"],
+            season_stamp="D1 SPRING", tick=3,
+            instruments_used=["bamboo_flute", "hand_drum"],
+        )
+        sim._add_item("woven_tunic", 1)
+        offer = sim.post_hearth_keeper_offer("mira", "woven_tunic", want_item="fish", want_qty=2)
+        return {"slang_a": slang_a, "slang_b": slang_b, "ikaro": ikaro, "offer": offer}
+
+    @staticmethod
+    def _minimal_passport(top_slang, active_ikaro=None, origin="clay_island"):
+        packet = {
+            "schema_version": 1,
+            "origin_tribe_id": origin,
+            "biome_id": "CLAY_ISLAND",
+            "exported_at_tick": 4,
+            "active_ikaro": active_ikaro,
+            "top_slang": top_slang,
+            "latest_anthem": None,
+            "open_trade_offer": None,
+        }
+        packet["passport_hash"] = _passport_hash(packet)
+        return packet
+
+    def test_export_shape_budget_and_determinism(self):
+        sim = ChibiTribesSim()
+        seeds = self._seed_camp_a(sim)
+        packet = sim.export_cultural_passport()
+        raw = json.dumps(packet, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        self.assertLess(len(raw), PASSPORT_MAX_BYTES)
+        self.assertEqual(packet["schema_version"], 1)
+        self.assertEqual(packet["origin_tribe_id"], "home_hearth")
+        self.assertEqual(packet["biome_id"], "HOME_HEARTH")
+        self.assertEqual(packet["exported_at_tick"], sim.tick)
+        self.assertEqual(len(packet["passport_hash"]), 12)
+        self.assertEqual(packet["passport_hash"], _passport_hash(packet))
+        self.assertEqual(packet["active_ikaro"]["custom_id"], seeds["ikaro"]["custom_id"])
+        self.assertEqual(len(packet["active_ikaro"]["pixels"]), 256)
+        self.assertTrue(set(packet["active_ikaro"]["pixels"]).issubset(set("01234567")))
+        self.assertEqual(packet["active_ikaro"]["depth"], 0)
+        self.assertTrue(packet["top_slang"])
+        self.assertEqual(packet["top_slang"][0]["custom_id"], seeds["slang_a"]["custom_id"])
+        self.assertTrue(packet.get("latest_anthem"))
+        self.assertEqual(packet["latest_anthem"]["glyph_sig"][0], "RESONANCE")
+        self.assertTrue(packet.get("open_trade_offer"))
+        self.assertEqual(packet["open_trade_offer"]["offer_recipe_id"], "woven_tunic")
+        self.assertEqual(packet["open_trade_offer"]["want_item"], "fish")
+        self.assertEqual(packet, sim.export_cultural_passport())
+        self.assertEqual(sim.core_bridge.total_kula(), 12.0)
+    def test_round_trip_dock_lineage_braid_and_trade_mat(self):
+        camp_a = ChibiTribesSim()
+        self._seed_camp_a(camp_a)
+        packet = camp_a.export_cultural_passport()
+        camp_b = ChibiTribesSim()
+        local_before = camp_b.store.get_custom_glyph(camp_b.active_ikaro_id)
+        res = camp_b.import_cultural_passport(packet)
+        self.assertEqual(res["outcome_tag"], "PASSPORT_IMPORTED_VISITOR_DOCKED")
+        self.assertFalse(res["already_docked"])
+        self.assertEqual(res["passport_hash"], packet["passport_hash"])
+        self.assertEqual(res["visitor"]["origin_tribe_id"], "home_hearth")
+        self.assertTrue(res["visitor"]["canoe"])
+        glyphs = {g["custom_id"]: g for g in camp_b.store.list_custom_glyphs()}
+        self.assertTrue(res["visitor"]["slang_ids"])
+        for cid in res["visitor"]["slang_ids"]:
+            self.assertEqual(glyphs[cid]["kind"], "SLANG")
+            self.assertEqual(glyphs[cid]["origin_tribe_id"], "home_hearth")
+        visitor_ikaro = glyphs[res["visitor"]["ikaro_id"]]
+        self.assertEqual(visitor_ikaro["kind"], "IKARO_PATTERN")
+        self.assertEqual(visitor_ikaro["origin_tribe_id"], "home_hearth")
+        braided = res["braided_ikaro"]
+        self.assertIsNotNone(braided)
+        self.assertNotEqual(braided["custom_id"], local_before["custom_id"])
+        self.assertNotEqual(braided["custom_id"], visitor_ikaro["custom_id"])
+        self.assertEqual(braided["kind"], "IKARO_PATTERN")
+        self.assertEqual(braided["parent_hash"], local_before["content_hash"])
+        self.assertEqual(camp_b.active_ikaro_id, braided["custom_id"])
+        self.assertEqual(glyphs[local_before["custom_id"]]["pixels"], local_before["pixels"])
+        local_pix = local_before["pixels"]
+        visitor_pix = visitor_ikaro["pixels"]
+        braided_pix = braided["pixels"]
+        for y in range(16):
+            for x in range(16):
+                idx = y * 16 + x
+                expected = local_pix[idx] if y % 2 == 0 else (
+                    visitor_pix[idx] if visitor_pix[idx] != 0 else local_pix[idx]
+                )
+                self.assertEqual(braided_pix[idx], expected)
+        open_offers = camp_b.store.list_trade_offers(status="OPEN")
+        visitor_offer = next(
+            (o for o in open_offers
+             if o["seller_id"] == res["visitor"]["visitor_id"]
+             and o["offer_recipe_id"] == "woven_tunic"),
+            None,
+        )
+        self.assertIsNotNone(visitor_offer)
+        visitors = camp_b.snapshot()["visitors"]
+        self.assertEqual(len(visitors), 1)
+        self.assertEqual(visitors[0]["passport_hash"], packet["passport_hash"])
+        self.assertEqual(camp_b.core_bridge.total_kula(), 12.0)
+    def test_import_idempotent_and_rehydrated_from_comm_events(self):
+        camp_a = ChibiTribesSim()
+        self._seed_camp_a(camp_a)
+        packet = camp_a.export_cultural_passport()
+        camp_b = ChibiTribesSim()
+        first = camp_b.import_cultural_passport(packet)
+        glyphs_after_first = len(camp_b.store.list_custom_glyphs())
+        offers_after_first = len(camp_b.store.list_trade_offers(status="OPEN"))
+        tick_after_first = camp_b.tick
+        rev_after_first = camp_b.state_rev
+        second = camp_b.import_cultural_passport(packet)
+        self.assertEqual(second["outcome_tag"], "PASSPORT_ALREADY_DOCKED")
+        self.assertTrue(second["already_docked"])
+        self.assertEqual(second["passport_hash"], first["passport_hash"])
+        self.assertEqual(len(camp_b.store.list_custom_glyphs()), glyphs_after_first)
+        self.assertEqual(len(camp_b.store.list_trade_offers(status="OPEN")), offers_after_first)
+        self.assertEqual(camp_b.tick, tick_after_first)
+        self.assertEqual(camp_b.state_rev, rev_after_first)
+        self.assertEqual(len(camp_b.snapshot()["visitors"]), 1)
+        self.assertEqual(camp_b.core_bridge.total_kula(), 12.0)
+        # Restart rehydrates docked visitors from PASSPORT_IMPORT comm_events (no new table)
+        restarted = ChibiTribesSim(store=camp_b.store)
+        self.assertEqual(len(restarted.docked_visitors), 1)
+        third = restarted.import_cultural_passport(packet)
+        self.assertEqual(third["outcome_tag"], "PASSPORT_ALREADY_DOCKED")
+        self.assertTrue(third["already_docked"])
+        self.assertEqual(restarted.core_bridge.total_kula(), 12.0)
+
+    def test_passport_self_parent_and_cycle_rejected_without_blocking_canoe(self):
+        def make_pixels(seed):
+            grid = [3 if i % seed == 0 else 0 for i in range(256)]
+            return "".join(str(v) for v in grid), grid
+
+        a_str, a_pix = make_pixels(2)
+        b_str, b_pix = make_pixels(3)
+        g_str, _ = make_pixels(5)
+        ha, hb = _glyph_content_hash(a_pix), _glyph_content_hash(b_pix)
+        cycle_packet = self._minimal_passport(
+            top_slang=[
+                {"custom_id": "usr_cyc_b", "label": "Cycle B", "origin_tribe_id": "clay_island",
+                 "pixels": b_str, "parent_hash": ha, "depth": 1, "base_anchors": ["MEAL"]},
+                {"custom_id": "usr_good", "label": "Clean", "origin_tribe_id": "clay_island",
+                 "pixels": g_str, "parent_hash": "", "depth": 0, "base_anchors": ["MEAL"]},
+            ],
+            active_ikaro={
+                "custom_id": "usr_cyc_a", "label": "Cycle A", "origin_tribe_id": "clay_island",
+                "pixels": a_str, "parent_hash": hb, "depth": 1, "base_anchors": ["RESONANCE"],
+            },
+            origin="clay_island",
+        )
+        camp = ChibiTribesSim()
+        res = camp.import_cultural_passport(cycle_packet)
+        self.assertEqual(res["outcome_tag"], "PASSPORT_IMPORTED_VISITOR_DOCKED")
+        reasons = {r["reason"] for r in res["rejected_items"]}
+        self.assertEqual(reasons, {"lineage_cycle"})
+        rejected_ids = {r["item_id"] for r in res["rejected_items"]}
+        self.assertIn("usr_cyc_a", rejected_ids)
+        self.assertIn("usr_cyc_b", rejected_ids)
+        self.assertNotIn("usr_good", rejected_ids)
+        labels = [g["label"] for g in camp.store.list_custom_glyphs()]
+        self.assertIn("Clean", labels)
+        self.assertNotIn("Cycle A", labels)
+        self.assertNotIn("Cycle B", labels)
+        self.assertIsNone(res["braided_ikaro"])
+        self.assertEqual(camp.core_bridge.total_kula(), 12.0)
+        again = camp.import_cultural_passport(cycle_packet)
+        self.assertTrue(again["already_docked"])
+        self.assertEqual(again["rejected_items"], res["rejected_items"])
+
+        s_str, s_pix = make_pixels(7)
+        hs = _glyph_content_hash(s_pix)
+        self_packet = self._minimal_passport(
+            top_slang=[
+                {"custom_id": "usr_good2", "label": "Clean Two", "origin_tribe_id": "cedar_marsh",
+                 "pixels": g_str, "parent_hash": "", "depth": 0, "base_anchors": ["MEAL"]},
+            ],
+            active_ikaro={
+                "custom_id": "usr_self", "label": "Self Parent", "origin_tribe_id": "cedar_marsh",
+                "pixels": s_str, "parent_hash": hs, "depth": 1, "base_anchors": ["RESONANCE"],
+            },
+            origin="cedar_marsh",
+        )
+        res2 = camp.import_cultural_passport(self_packet)
+        self.assertEqual({r["reason"] for r in res2["rejected_items"]}, {"self_parent"})
+        self.assertIsNone(res2["braided_ikaro"])
+        self.assertEqual(camp.core_bridge.total_kula(), 12.0)
+    def test_passport_lineage_depth_bounds_warn_and_strip(self):
+        def make_pixels(seed):
+            grid = [3 if i % seed == 0 else 0 for i in range(256)]
+            return "".join(str(v) for v in grid), grid
+
+        p1_str, _ = make_pixels(2)
+        p2_str, _ = make_pixels(3)
+        p3_str, _ = make_pixels(5)
+        _p4_str, p4_pix = make_pixels(7)
+        valid_parent = _glyph_content_hash(p4_pix)  # cross-camp ancestor need not exist locally
+        packet = self._minimal_passport(
+            top_slang=[
+                {"custom_id": "usr_deep", "label": "Too Deep", "origin_tribe_id": "clay_island",
+                 "pixels": p1_str, "parent_hash": valid_parent, "depth": 9, "base_anchors": ["MEAL"]},
+                {"custom_id": "usr_badparent", "label": "Bad Parent", "origin_tribe_id": "clay_island",
+                 "pixels": p2_str, "parent_hash": "zzzz-not-hex!", "depth": 1, "base_anchors": ["MEAL"]},
+            ],
+            active_ikaro={
+                "custom_id": "usr_okdeep", "label": "Valid Deep", "origin_tribe_id": "clay_island",
+                "pixels": p3_str, "parent_hash": valid_parent, "depth": 2, "base_anchors": ["RESONANCE"],
+            },
+            origin="clay_island",
+        )
+        camp = ChibiTribesSim()
+        res = camp.import_cultural_passport(packet)
+        self.assertEqual(res["rejected_items"], [])
+        warnings = {w["item_id"]: w["reason"] for w in res["lineage_warnings"]}
+        self.assertEqual(warnings.get("usr_deep"), "remix_depth_out_of_range")
+        self.assertEqual(warnings.get("usr_badparent"), "malformed_parent_hash")
+        by_label = {g["label"]: g for g in camp.store.list_custom_glyphs()}
+        self.assertEqual(by_label["Too Deep"]["parent_hash"], "")
+        self.assertEqual(by_label["Bad Parent"]["parent_hash"], "")
+        self.assertEqual(by_label["Valid Deep"]["parent_hash"], valid_parent)
+        self.assertEqual(camp.core_bridge.total_kula(), 12.0)
+
+    def test_passport_packet_integrity_and_budget_guard(self):
+        sim = ChibiTribesSim()
+        base = sim.export_cultural_passport()
+        bad_schema = dict(base, schema_version=2)
+        bad_schema["passport_hash"] = _passport_hash(bad_schema)
+        with self.assertRaises(ValueError):
+            sim.import_cultural_passport(bad_schema)
+        tampered = dict(base)
+        tampered["passport_hash"] = "000000000000"
+        with self.assertRaises(ValueError):
+            sim.import_cultural_passport(tampered)
+        bad_pixels = json.loads(json.dumps(base))
+        bad_pixels["active_ikaro"]["pixels"] = "9" * 256
+        bad_pixels.pop("passport_hash", None)
+        bad_pixels["passport_hash"] = _passport_hash(bad_pixels)
+        with self.assertRaises(ValueError):
+            sim.import_cultural_passport(bad_pixels)
+        oversized = json.loads(json.dumps(base))
+        oversized["padding"] = "x" * 2000
+        oversized.pop("passport_hash", None)
+        oversized["passport_hash"] = _passport_hash(oversized)
+        with self.assertRaises(ValueError):
+            sim.import_cultural_passport(oversized)
+        self.assertEqual(sim.snapshot()["visitors"], [])
+        self.assertEqual(sim.tick, 0)
+        self.assertEqual(sim.core_bridge.total_kula(), 12.0)
+        sim.store.register_custom_glyph(
+            label="L" * 200, author_id="mira", created_tick=1, base_anchors=["MEAL"],
+            pixels=[3 if i % 2 == 0 else 0 for i in range(256)], kind="SLANG",
+            meaning_hint="M" * 200,
+        )
+        packet = sim.export_cultural_passport()
+        raw = json.dumps(packet, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        self.assertLess(len(raw), PASSPORT_MAX_BYTES)
+    def test_passport_prefer_core_false_parity(self):
+        results = []
+        for prefer_core in (True, False):
+            camp_a = ChibiTribesSim(prefer_core=prefer_core)
+            self._seed_camp_a(camp_a)
+            packet = camp_a.export_cultural_passport()
+            camp_b = ChibiTribesSim(prefer_core=prefer_core)
+            imp = camp_b.import_cultural_passport(packet)
+            braided = imp["braided_ikaro"]
+            results.append({
+                "packet": packet,
+                "hash": packet["passport_hash"],
+                "outcome": imp["outcome_tag"],
+                "origin": imp["visitor"]["origin_tribe_id"],
+                "slang_count": len(imp["imported_slang"]),
+                "braided_pixels": braided["pixels"] if braided else None,
+                "parent_hash": braided["parent_hash"] if braided else None,
+                "visitors": len(camp_b.snapshot()["visitors"]),
+                "kula": camp_b.core_bridge.total_kula(),
+                "uses_core": camp_b.core_bridge.snapshot()["uses_core"],
+            })
+        self.assertEqual(results[0]["packet"], results[1]["packet"])
+        for key in ("hash", "outcome", "origin", "slang_count",
+                    "braided_pixels", "parent_hash", "visitors"):
+            self.assertEqual(results[0][key], results[1][key])
+        self.assertEqual(results[0]["kula"], 12.0)
+        self.assertEqual(results[1]["kula"], 12.0)
+        self.assertFalse(results[1]["uses_core"])
 
 
 if __name__ == "__main__":

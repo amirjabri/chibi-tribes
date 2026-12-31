@@ -85,4 +85,10 @@ export class HttpSyncTransport {
   setActiveIkaro(customId) { return this._post("/api/ikaro", { custom_id: customId }); }
   setCulturalNorm(payload) { return this._post("/api/norm", payload); }
   emitPetCue(payload) { return this._post("/api/pet_cue", payload); }
+  async fetchPassport() {
+    const res = await fetch(`${this.baseUrl}/api/passport`);
+    if (!res.ok) throw new Error(`Passport fetch failed (${res.status})`);
+    return res.json();
+  }
+  importPassport(packet) { return this._post("/api/passport/import", { passport: packet }); }
 }

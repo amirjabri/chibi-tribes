@@ -134,6 +134,11 @@ def make_handler(sim: ChibiTribesSim, hub: RoomBroadcaster | None = None):
                     broadcaster.unsubscribe(q)
                 return
 
+            if parsed.path == "/api/passport":
+                with sim_lock:
+                    self._send_json(sim.export_cultural_passport())
+                return
+
             if parsed.path == "/api/state":
                 qs = parse_qs(parsed.query)
                 since = int(qs.get("since", ["0"])[0])
@@ -219,6 +224,22 @@ def make_handler(sim: ChibiTribesSim, hub: RoomBroadcaster | None = None):
                         return
 
 
+
+                    if parsed.path == "/api/passport/import":
+                        packet = body.get("passport", body)
+                        res = sim.import_cultural_passport(packet)
+                        visitor = res.get("visitor") or {}
+                        self._push_sync("passport_imported", {
+                            "outcome_tag": res["outcome_tag"],
+                            "passport_hash": res.get("passport_hash"),
+                            "origin_tribe_id": visitor.get("origin_tribe_id"),
+                            "already_docked": bool(res.get("already_docked", False)),
+                            "braided_ikaro_id": res.get("braided_ikaro_id"),
+                            "rejected_items": res.get("rejected_items", []),
+                            "lineage_warnings": res.get("lineage_warnings", []),
+                        })
+                        self._send_json(res)
+                        return
 
                     if parsed.path == "/api/norm":
                         res = sim.set_cultural_norm(

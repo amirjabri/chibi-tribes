@@ -575,6 +575,12 @@ function connectLiveRoomSync() {
         }
       } else if (msg.kind === "pet_cue") {
         setBanner(`🐾 Camp pet suggests ${msg.suggested_root || "MEAL"} (${msg.suggested_pose || "OPEN"})`);
+      } else if (msg.kind === "passport_imported") {
+        const origin = msg.origin_tribe_id || "visitor";
+        setBanner(msg.already_docked
+          ? `🛶 Canoe from ${origin} was already docked.`
+          : `📜 Visiting canoe from ${origin} docked!${msg.braided_ikaro_id ? " ✨ Creole Ikaro braided!" : ""}`);
+        spawnParticles(0.86, 0.78, "#57e2c2", 10);
       } else if (msg.kind === "move" && msg.actor_id && msg.actor_id !== mySeatId) {
         spawnParticles(msg.x, msg.y, "#c9b38c", 4, 0.008);
       }
@@ -1826,6 +1832,12 @@ function openCampModal() {
     </div>`;
   }).join("");
 
+  const visitorRows = (simState.visitors || []).length
+    ? (simState.visitors || []).map((v) =>
+        `🛶 ${v.visitor_id} — ${v.origin_tribe_id}${v.braided_ikaro_id ? " ✨ Creole" : ""}`
+      ).join(" • ")
+    : "No visiting canoes docked yet.";
+
   const body = document.getElementById("modalBody");
   body.innerHTML = `
     <div class="camp-section">
@@ -1857,6 +1869,21 @@ function openCampModal() {
         <button class="btn-pill" id="toggleAmbientBtn">${ambientEnabled ? "⏸ Banter" : "▶ Banter"}</button>
         <button class="btn-pill" id="openLogBtn">📊 Research Log</button>
       </div>
+    </div>
+    <div class="camp-section">
+      <strong>Tribe Cultural Passport (Inter-Tribal Canoes)</strong>
+      <div style="color:var(--muted)">Exchange active Ikaro, top slang memes, latest Anthem &amp; a trade-mat outfit (&lt;1.5 KB JSON).</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;">
+        <button class="btn-pill" id="exportPassportBtn">📜 Export Passport</button>
+        <button class="btn-pill" id="copyPassportBtn">📋 Copy</button>
+        <button class="btn-pill" id="downloadPassportBtn">💾 Download</button>
+      </div>
+      <div id="passportStatus"></div>
+      <textarea id="passportOut" class="passport-box" readonly placeholder="Exported passport JSON appears here..."></textarea>
+      <div style="color:var(--muted);font-size:10px;">Import a visiting camp's passport:</div>
+      <textarea id="passportIn" class="passport-box" placeholder="Paste a visiting tribe's passport JSON here..."></textarea>
+      <button class="btn-pill" id="importPassportBtn">📥 Dock Visiting Canoe</button>
+      <div style="color:var(--muted)">${visitorRows}</div>
     </div>`;
 
   document.getElementById("modalTitle").textContent = "🏕️ Camp Spirits, Skills & Trade";
@@ -1896,6 +1923,77 @@ function openCampModal() {
     ambientEnabled = !ambientEnabled; openCampModal();
   });
   document.getElementById("openLogBtn").addEventListener("click", openLogModal);
+  const passportStatus = () => document.getElementById("passportStatus");
+  document.getElementById("exportPassportBtn").addEventListener("click", async () => {
+    try {
+      const packet = await transport.fetchPassport();
+      const raw = JSON.stringify(packet);
+      const bytes = new Blob([raw]).size;
+      document.getElementById("passportOut").value = raw;
+      passportStatus().textContent =
+        `📜 Passport ready — ${bytes} bytes (hash ${packet.passport_hash}).`;
+    } catch (err) {
+      passportStatus().textContent = `Export failed: ${err.message}`;
+    }
+  });
+  document.getElementById("copyPassportBtn").addEventListener("click", async () => {
+    const raw = document.getElementById("passportOut").value;
+    if (!raw) { passportStatus().textContent = "Export a passport first."; return; }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(raw);
+        passportStatus().textContent = "📋 Passport JSON copied.";
+      } else {
+        document.getElementById("passportOut").select();
+        passportStatus().textContent = "Select the JSON above & copy manually.";
+      }
+    } catch {
+      document.getElementById("passportOut").select();
+      passportStatus().textContent = "Select the JSON above & copy manually.";
+    }
+  });
+  document.getElementById("downloadPassportBtn").addEventListener("click", () => {
+    const raw = document.getElementById("passportOut").value;
+    if (!raw) { passportStatus().textContent = "Export a passport first."; return; }
+    const blob = new Blob([raw], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "chibi_tribes_passport.json";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+    passportStatus().textContent = "💾 Passport downloaded.";
+  });
+  document.getElementById("importPassportBtn").addEventListener("click", async () => {
+    const raw = (document.getElementById("passportIn").value || "").trim();
+    if (!raw) { passportStatus().textContent = "Paste a passport JSON packet first."; return; }
+    let packet;
+    try {
+      packet = JSON.parse(raw);
+    } catch {
+      passportStatus().textContent = "Invalid JSON — check the pasted passport.";
+      return;
+    }
+    try {
+      const res = await transport.importPassport(packet);
+      simState = res.state;
+      indexCustomPixels(simState);
+      const origin = (res.visitor && res.visitor.origin_tribe_id) || packet.origin_tribe_id || "visitor";
+      const braided = res.braided_ikaro_id ? " ✨ Creole Ikaro braided!" : "";
+      const rejected = (res.rejected_items || []).length ? ` (${res.rejected_items.length} item(s) rejected)` : "";
+      const warned = (res.lineage_warnings || []).length ? ` (${res.lineage_warnings.length} lineage warning(s))` : "";
+      const msg = res.already_docked
+        ? `🛶 Canoe from ${origin} was already docked.`
+        : `📜 Canoe from ${origin} docked!${braided}${rejected}${warned}`;
+      setBanner(msg);
+      renderAll();
+      openCampModal();
+      const st = passportStatus();
+      if (st) st.textContent = msg;
+    } catch (err) {
+      passportStatus().textContent = `Import failed: ${err.message}`;
+    }
+  });
 }
 
 function openComicModal() {

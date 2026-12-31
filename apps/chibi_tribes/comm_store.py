@@ -479,6 +479,30 @@ class CommStore:
         ).fetchone()
         return int(row["max_tick"] or 0) if row else 0
 
+    def get_custom_glyph_by_content_hash(self, content_hash: str) -> Optional[dict[str, Any]]:
+        row = self.conn.execute(
+            "SELECT * FROM custom_glyphs WHERE content_hash = ?",
+            (str(content_hash),),
+        ).fetchone()
+        return self._decode_custom_glyph_row(row) if row else None
+
+    def list_passport_imports(self) -> list[dict[str, Any]]:
+        """Return persisted visitor records from PASSPORT_IMPORT comm_events rows."""
+        cur = self.conn.execute(
+            "SELECT * FROM comm_events WHERE pose_id = ? ORDER BY tick ASC, rowid ASC",
+            ("PASSPORT_IMPORT",),
+        )
+        out: list[dict[str, Any]] = []
+        for row in cur.fetchall():
+            record = dict(row)
+            try:
+                state = json.loads(record.get("speaker_state") or "{}")
+            except (TypeError, ValueError):
+                state = {}
+            if isinstance(state, dict) and isinstance(state.get("visitor"), dict):
+                out.append(dict(state["visitor"]))
+        return out
+
     def record_crafted_good(
         self,
         recipe_id: str,

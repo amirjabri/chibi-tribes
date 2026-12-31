@@ -1147,7 +1147,72 @@
   "optional_atlases": {
     "glyphs_64": "/assets/glyphs_64.png",
     "chibi_bodies": "/assets/chibi_bodies.png",
-    "chibi_face_mixer": "/assets/chibi_face_mixer.png"
+    "chibi_face_mixer": "/assets/chibi_face_mixer.png",
+    "props": "/assets/props.png"
+  },
+  "atlas_slices": {
+    "glyphs_64": {
+      "cell_w": 16,
+      "cell_h": 16,
+      "cols": 8,
+      "rows": 8,
+      "pivot_x": 8,
+      "pivot_y": 8
+    },
+    "chibi_bodies": {
+      "cell_w": 48,
+      "cell_h": 56,
+      "cols": 8,
+      "rows": 2,
+      "pivot_x": 24,
+      "pivot_y": 52,
+      "head_anchor": { "x": 24, "y": 18 },
+      "tunic": { "x": 18, "y": 26, "w": 16, "h": 14 },
+      "rows_map": {
+        "IDLE": 0,
+        "GESTURE": 0,
+        "OPEN": 0,
+        "PLAY_INSTRUMENT": 0,
+        "DECREE": 0,
+        "PLACE": 0,
+        "CYCLE": 0,
+        "REACT": 0,
+        "TOGETHER": 1,
+        "BLOCK": 1,
+        "SOFTEN": 1,
+        "TRANCE": 1,
+        "FISH": 1
+      }
+    },
+    "chibi_face_mixer": {
+      "cell_w": 32,
+      "cell_h": 32,
+      "cols": 7,
+      "rows": 4,
+      "pivot_x": 16,
+      "pivot_y": 18,
+      "layers": { "eye": 0, "brow": 1, "mouth": 2, "accent": 3 }
+    },
+    "props": {
+      "cell_w": 32,
+      "cell_h": 32,
+      "cols": 4,
+      "rows": 4,
+      "pivot_x": 16,
+      "pivot_y": 28,
+      "index_map": {
+        "campfire": 0,
+        "berry_bush": 1,
+        "herb_patch": 2,
+        "tent": 3,
+        "woodpile": 4,
+        "clay_bank": 5,
+        "canoe_dock": 6,
+        "petroglyph_stone": 7,
+        "forest_trail": 8,
+        "stream": 9
+      }
+    }
   },
   "ikaro_dye_to_instrument": {
     "1": "hand_drum",

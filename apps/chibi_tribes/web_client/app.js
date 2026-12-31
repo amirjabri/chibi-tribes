@@ -92,6 +92,7 @@ const SEASON_EMOJI = { SPRING: "🌱", SUMMER: "☀️", AUTUMN: "🍂", WINTER:
 let manifest = null;
 let optionalAtlases = {};
 let glyphLookup = {};
+let glyphIdLookup = {}; // base glyph code (0..63) -> manifest glyph id for glyphs_64.png
 let instEmojiLookup = {};
 let customPixelLookup = {}; // custom_id -> 256-int array
 let simState = null;
@@ -494,9 +495,12 @@ function indexCustomPixels(state) {
 
 async function init() {
   manifest = await (await fetch("/assets/atlas_manifest.json")).json();
-  manifest.glyphs.forEach((g) => { glyphLookup[g.code] = g.emoji; });
+  manifest.glyphs.forEach((g) => {
+    glyphLookup[g.code] = g.emoji;
+    glyphIdLookup[g.code] = g.id;
+  });
   (manifest.instruments || []).forEach((ins) => { instEmojiLookup[ins.id] = ins.emoji; });
-  optionalAtlases = await loadOptionalAtlases(manifest.optional_atlases || {});
+  optionalAtlases = await loadOptionalAtlases(manifest.optional_atlases || {}, manifest.atlas_slices || {});
 
   const data = await transport.fetchState();
   simState = data.state;
@@ -1654,7 +1658,8 @@ function drawLoop(ts) {
         clearingCtx.beginPath(); clearingCtx.arc(ax, ay + 6, 21, 0, Math.PI * 2); clearingCtx.stroke();
       }
       const outfitPixels = act.worn_outfit_pattern ? customPixelLookup[act.worn_outfit_pattern] : null;
-      drawChibiSprite(clearingCtx, ax, ay, 1.35, id, face, bob, act.worn_outfit_id, outfitPixels);
+      const poseKey = act.pose_id || (simState.full_moon_active ? "TRANCE" : "IDLE");
+      drawChibiSprite(clearingCtx, ax, ay, 1.35, id, face, bob, act.worn_outfit_id, outfitPixels, poseKey);
 
       if (simState.full_moon_active && act.instrument) {
         clearingCtx.font = "13px sans-serif"; clearingCtx.textAlign = "center";
@@ -1677,7 +1682,10 @@ function drawLoop(ts) {
         const bx = ax;
         const by = ay - 52;
         const memePixels = (b.glyphSeq || []).map((g) => customPixelLookup[g]).filter(Boolean);
-        drawSpeechVessel(clearingCtx, bx, by, bw, bh, b.membrane, b.emojis, memePixels, ts);
+        const glyphTokens = (b.glyphSeq || [])
+          .map((g) => glyphIdLookup[g])
+          .filter((v) => typeof v === "number" && v >= 0 && v <= 63);
+        drawSpeechVessel(clearingCtx, bx, by, bw, bh, b.membrane, b.emojis, memePixels, ts, glyphTokens);
         const echoPos = { x: bx - 18, y: by + bh / 2 + 18, r: 10 };
         const remixPos = { x: bx + 18, y: by + bh / 2 + 18, r: 10 };
         bubbleChips[id] = { echo: echoPos, remix: remixPos, until: b.until };

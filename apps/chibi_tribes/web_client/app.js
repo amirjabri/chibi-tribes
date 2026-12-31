@@ -23,7 +23,13 @@ import {
   getChibiHitAnchors,
   PAD_PALETTE,
 } from "./face_renderer.js";
-import { renderFourPanelComic, shareOrDownloadComic, SCENE_SNAPSHOT_SIZE } from "./comic_exporter.js";
+import {
+  renderFourPanelComic,
+  shareOrDownloadComic,
+  packComicShareHash,
+  unpackComicShareHash,
+  SCENE_SNAPSHOT_SIZE,
+} from "./comic_exporter.js";
 
 const transport = new HttpSyncTransport("");
 
@@ -128,6 +134,7 @@ let bubbleChips = {}; // actor_id -> { echo: {x,y,r}, remix: {x,y,r}, until }
 let petHit = null; // { x, y, r } canvas-space hit circle for camp pet
 let sceneSnapshots = []; // rolling 180x135 clearing scene frames for the 4-panel comic
 let pendingSnapshots = []; // metadata queued in handlers, flushed after next rendered frame
+let lastReplayHash = null; // guards #s= replay from re-triggering on hashchange
 
 const clearingCanvas = document.getElementById("clearingCanvas");
 const clearingCtx = clearingCanvas.getContext("2d");
@@ -520,6 +527,8 @@ async function init() {
   bindUI();
   connectLiveRoomSync();
   renderAll();
+  applyComicReplayFromHash();
+  window.addEventListener("hashchange", applyComicReplayFromHash);
   requestAnimationFrame(drawLoop);
 
   // Gentle 11-second autonomous NPC life heartbeat (paused when 2+ humans are active or singing)
@@ -2004,20 +2013,94 @@ function openCampModal() {
   });
 }
 
-function openComicModal() {
-  const stamp = `DAY ${simState.day} ${simState.season} • ${simState.biome.replace("_", " ")}`;
-  const canvas = renderFourPanelComic(commEvents, glyphLookup, stamp, sceneSnapshots);
+function focusGlyphKeyboard() {
+  activeTab = "world";
+  renderTabs();
+  renderKeyboardBody();
+  const body = document.getElementById("keyboardBody");
+  if (!body) return;
+  if (!body.hasAttribute("tabindex")) body.setAttribute("tabindex", "-1");
+  try {
+    body.scrollIntoView({ block: "nearest" });
+    body.focus({ preventScroll: true });
+  } catch { /* ignore focus quirks */ }
+}
+
+function applyComicReplayFromHash() {
+  const rawHash = window.location.hash || "";
+  if (!rawHash.startsWith("#s=")) return;
+  if (rawHash === lastReplayHash) return;
+  lastReplayHash = rawHash;
+  const decoded = unpackComicShareHash(rawHash);
+  if (!decoded || !decoded.beats.length) {
+    setBanner("Invalid or oversized comic replay link.");
+    return;
+  }
+  activeTab = "world";
+  renderTabs();
+  renderKeyboardBody();
+  openComicModal(decoded.beats, { replay: true });
+  setBanner("🎞️ Replaying a shared campfire comic — reply with glyphs!");
+}
+
+function openComicModal(beatsOverride = null, options = {}) {
+  const isReplay = Boolean(options.replay);
+  const beats = Array.isArray(beatsOverride) ? beatsOverride : commEvents;
+  const frames = isReplay ? [] : sceneSnapshots;
+  const stamp = `${isReplay ? "SHARED REPLAY • " : ""}DAY ${simState.day} ${simState.season} • ${simState.biome.replace("_", " ")}`;
+  const canvas = renderFourPanelComic(beats, glyphLookup, stamp, frames);
   const body = document.getElementById("modalBody");
-  const sceneCount = Math.min(4, sceneSnapshots.length);
-  const sceneHint = sceneSnapshots.length >= 4
-    ? `${sceneCount}/4 live clearing scene snapshots`
-    : `${sceneCount}/4 scene snapshots — portrait fallback until 4 dramatic beats`;
+  const sceneCount = Math.min(4, frames.length);
+  const sceneHint = isReplay
+    ? "Shared replay • portrait renderer"
+    : (frames.length >= 4
+      ? `${sceneCount}/4 live clearing scene snapshots`
+      : `${sceneCount}/4 scene snapshots — portrait fallback until 4 dramatic beats`);
+  const replayAction = isReplay
+    ? `<button class="btn-pill" id="replayReplyAction">⌨ Reply with Glyphs</button>`
+    : "";
   body.innerHTML = `<img src="${canvas.toDataURL("image/png")}" alt="4-Panel Pixel Comic" />
     <div class="vessel-hint" style="margin:4px 0;white-space:normal;">🎞️ ${sceneHint}</div>
-    <button class="btn-pill" id="shareComicAction">Share / Save PNG</button>`;
-  document.getElementById("modalTitle").textContent = "4-Panel Pixel Comic";
+    <div style="display:flex;gap:4px;flex-wrap:wrap;">
+      <button class="btn-pill" id="shareComicAction">Share / Save PNG</button>
+      <button class="btn-pill" id="copyReplayLinkBtn">🔗 Copy Replay Link</button>
+      ${replayAction}
+    </div>
+    <input id="replayLinkOut" class="passport-box" readonly placeholder="Replay link appears here..." />
+    <div id="replayLinkStatus" class="vessel-hint" style="white-space:normal;"></div>`;
+  document.getElementById("modalTitle").textContent = isReplay ? "🎞️ Shared Comic Replay" : "4-Panel Pixel Comic";
   document.getElementById("modalBackdrop").classList.add("open");
   document.getElementById("shareComicAction").addEventListener("click", () => shareOrDownloadComic(canvas));
+  document.getElementById("copyReplayLinkBtn").addEventListener("click", async () => {
+    const status = document.getElementById("replayLinkStatus");
+    const out = document.getElementById("replayLinkOut");
+    const token = packComicShareHash(beats);
+    if (!token) {
+      status.textContent = "No dramatic beats to link yet — play a beat first!";
+      return;
+    }
+    const link = `${window.location.origin}${window.location.pathname}#s=${token}`;
+    out.value = link;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(link);
+        status.textContent = "🔗 Replay link copied to clipboard.";
+      } else {
+        out.select();
+        status.textContent = "Select the link above and copy it.";
+      }
+    } catch {
+      out.select();
+      status.textContent = "Select the link above and copy it.";
+    }
+  });
+  const replyBtn = document.getElementById("replayReplyAction");
+  if (replyBtn) {
+    replyBtn.addEventListener("click", () => {
+      document.getElementById("modalBackdrop").classList.remove("open");
+      focusGlyphKeyboard();
+    });
+  }
 }
 
 function openLogModal() {

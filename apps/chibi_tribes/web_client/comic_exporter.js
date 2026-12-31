@@ -155,3 +155,142 @@ export async function shareOrDownloadComic(canvas) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   return "downloaded";
 }
+
+// ---- Replayable #s= comic links (Milestone 5) ----
+export const MAX_SHARE_BEATS = 4;
+export const MAX_SHARE_TOKEN_LEN = 1024;
+export const MAX_SHARE_JSON_LEN = 2048;
+const SHARE_MEMBRANES = ["AURA_SKIN", "DASHED_SHELL", "ROOT_BARRIER", "OSMOTIC_VEIL", "SANCTUARY_SHELL"];
+const SHARE_CODE_RX = /^[A-Z0-9_]{1,24}$/;
+const SHARE_MEME_RX = /^usr_[0-9a-f]{6}$/;
+const SHARE_SPEAKER_RX = /^[A-Za-z0-9_-]{1,24}$/;
+const SHARE_OUTCOME_RX = /^[A-Z0-9_]{1,48}$/;
+
+function clampShareInt(value, min, max, fallback = 0) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(n)));
+}
+
+function sanitizeShareGlyph(tok) {
+  if (typeof tok !== "string") return null;
+  const trimmed = tok.trim();
+  if (SHARE_MEME_RX.test(trimmed)) return trimmed;
+  const code = trimmed.toUpperCase();
+  return SHARE_CODE_RX.test(code) ? code : null;
+}
+
+function sanitizeShareBeat(beat, strict = false) {
+  if (!beat || typeof beat !== "object") return null;
+  const glyphRaw = Array.isArray(beat.glyph_seq) ? beat.glyph_seq : [];
+  const glyphSeq = [];
+  glyphRaw.slice(0, 4).forEach((tok) => {
+    const code = sanitizeShareGlyph(tok);
+    if (code && !glyphSeq.includes(code)) glyphSeq.push(code);
+  });
+  if (!glyphSeq.length) {
+    if (strict) return null;
+    glyphSeq.push("WORLD_PIN");
+  }
+  const speakerRaw = typeof beat.speaker_id === "string" ? beat.speaker_id.trim() : "";
+  const speaker = SHARE_SPEAKER_RX.test(speakerRaw) ? speakerRaw : "mira";
+  const outcomeRaw = typeof beat.outcome_tag === "string" ? beat.outcome_tag.trim().toUpperCase() : "";
+  const outcome = SHARE_OUTCOME_RX.test(outcomeRaw) ? outcomeRaw : "SPOKE";
+  const membrane = SHARE_MEMBRANES.includes(beat.membrane_kind) ? beat.membrane_kind : "AURA_SKIN";
+  const face = beat.face_spec && typeof beat.face_spec === "object" ? beat.face_spec : {};
+  return {
+    tick: clampShareInt(beat.tick, 0, 1000000000, 0),
+    speaker_id: speaker,
+    glyph_seq: glyphSeq,
+    outcome_tag: outcome,
+    membrane_kind: membrane,
+    face_spec: {
+      eye: clampShareInt(face.eye, 0, 5, 0),
+      brow: clampShareInt(face.brow, 0, 5, 0),
+      mouth: clampShareInt(face.mouth, 0, 5, 0),
+      accent: clampShareInt(face.accent, 0, 6, 0),
+    },
+  };
+}
+
+/**
+ * Pack the last 4 beats into a compact URL-safe base64 token for `#s=...` links.
+ * Returns "" when there is nothing to share or encoding fails.
+ */
+export function packComicShareHash(beats) {
+  const list = (Array.isArray(beats) ? beats : [])
+    .slice(-MAX_SHARE_BEATS)
+    .map((b) => sanitizeShareBeat(b, false))
+    .filter(Boolean);
+  if (!list.length) return "";
+  const compact = {
+    v: 1,
+    b: list.map((beat) => ({
+      t: beat.tick,
+      s: beat.speaker_id,
+      g: beat.glyph_seq,
+      o: beat.outcome_tag,
+      m: beat.membrane_kind,
+      f: [
+        beat.face_spec.eye,
+        beat.face_spec.brow,
+        beat.face_spec.mouth,
+        beat.face_spec.accent,
+      ],
+    })),
+  };
+  try {
+    const json = JSON.stringify(compact);
+    if (json.length > MAX_SHARE_JSON_LEN) return "";
+    let b64 = btoa(json).split("+").join("-").split("/").join("_");
+    while (b64.endsWith("=")) b64 = b64.slice(0, -1);
+    return b64.length <= MAX_SHARE_TOKEN_LEN ? b64 : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Decode and strictly validate a `#s=...` replay hash (or raw token).
+ * Returns `{ version: 1, beats: [...] }` or null; never throws, never evals.
+ */
+export function unpackComicShareHash(hashStr) {
+  if (typeof hashStr !== "string") return null;
+  let token = hashStr.trim();
+  if (token.startsWith("#")) token = token.slice(1);
+  if (token.startsWith("s=")) token = token.slice(2);
+  if (!token || token.length > MAX_SHARE_TOKEN_LEN) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
+  try {
+    let padded = token.replace(/-/g, "+").replace(/_/g, "/");
+    while (padded.length % 4 !== 0) padded += "=";
+    const json = atob(padded);
+    if (json.length > MAX_SHARE_JSON_LEN) return null;
+    const data = JSON.parse(json);
+    if (!data || typeof data !== "object" || data.v !== 1 || !Array.isArray(data.b)) return null;
+    if (data.b.length < 1 || data.b.length > MAX_SHARE_BEATS) return null;
+    const beats = [];
+    for (const raw of data.b) {
+      if (!raw || typeof raw !== "object" || !Array.isArray(raw.g)) return null;
+      const faceArr = Array.isArray(raw.f) ? raw.f : [];
+      const beat = sanitizeShareBeat({
+        tick: raw.t,
+        speaker_id: raw.s,
+        glyph_seq: raw.g,
+        outcome_tag: raw.o,
+        membrane_kind: raw.m,
+        face_spec: {
+          eye: faceArr[0],
+          brow: faceArr[1],
+          mouth: faceArr[2],
+          accent: faceArr[3],
+        },
+      }, true);
+      if (!beat) return null;
+      beats.push(beat);
+    }
+    return { version: 1, beats };
+  } catch {
+    return null;
+  }
+}

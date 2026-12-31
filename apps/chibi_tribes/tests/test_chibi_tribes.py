@@ -1,6 +1,11 @@
 """Verification suite for apps/chibi_tribes v5 (pure stdlib unittest)."""
+from http.server import ThreadingHTTPServer
 import json
+import os
+import threading
 import unittest
+from unittest import mock
+import urllib.request
 
 from apps.chibi_tribes.comm_store import CommStore
 from apps.chibi_tribes.glyph_ir import (
@@ -19,6 +24,14 @@ from apps.chibi_tribes.sim_adapter import (
     _derive_membrane_kind,
     _glyph_content_hash,
     _passport_hash,
+)
+from apps.chibi_tribes.server import relay as relay_mod
+from apps.chibi_tribes.server.relay import (
+    DIRECTOR_MAX_PROMPT_CHARS,
+    DIRECTOR_SURPRISE_THRESHOLD,
+    RoomBroadcaster,
+    generate_director_beat,
+    make_handler,
 )
 
 
@@ -839,6 +852,159 @@ class TestTribeCulturalPassportsMilestone3(unittest.TestCase):
         self.assertEqual(results[0]["kula"], 12.0)
         self.assertEqual(results[1]["kula"], 12.0)
         self.assertFalse(results[1]["uses_core"])
+
+
+class TestCampfireDirectorMilestone5(unittest.TestCase):
+    @staticmethod
+    def _boom(*args, **kwargs):
+        raise AssertionError("director must not make a network call")
+
+    def _beat(self, surprise=0.9, **overrides):
+        beat = {
+            "speaker_id": "mira",
+            "target_id": "kael",
+            "glyph_seq": ["RED_FLAG"],
+            "pose_id": "BLOCK",
+            "outcome_tag": "HOARD_CALLOUT",
+            "jepa_surprise": surprise,
+            "tick": 7,
+        }
+        beat.update(overrides)
+        return beat
+
+    def test_director_fallback_without_api_key(self):
+        sim = ChibiTribesSim()
+        rev_before = sim.state_rev
+        tick_before = sim.tick
+        res = generate_director_beat(sim, self._beat(), post_json=self._boom, api_key="", environ={})
+        self.assertEqual(res["source"], "fallback")
+        self.assertEqual(res["reason"], "no_api_key")
+        self.assertTrue(1 <= len(res["glyph_seq"]) <= 3)
+        for code in res["glyph_seq"]:
+            self.assertIn(code, CODE_TO_ID)
+        self.assertIn(res["pose_id"], relay_mod.DIRECTOR_ALLOWED_POSES)
+        self.assertIn(res["face_preset"], relay_mod.DIRECTOR_ALLOWED_FACES)
+        self.assertEqual(sim.state_rev, rev_before)
+        self.assertEqual(sim.tick, tick_before)
+        self.assertEqual(sim.core_bridge.total_kula(), 12.0)
+        res_env = generate_director_beat(sim, self._beat(), post_json=self._boom, environ={})
+        self.assertEqual((res_env["source"], res_env["reason"]), ("fallback", "no_api_key"))
+
+    def test_director_gates_below_surprise_threshold(self):
+        sim = ChibiTribesSim()
+        self.assertEqual(DIRECTOR_SURPRISE_THRESHOLD, 0.7)
+        low = generate_director_beat(
+            sim, self._beat(surprise=0.69), post_json=self._boom, api_key="sk-test"
+        )
+        self.assertEqual(low["source"], "fallback")
+        self.assertEqual(low["reason"], "below_threshold")
+        self.assertEqual(sim.core_bridge.total_kula(), 12.0)
+        calls = []
+
+        def fake_post(url, body, headers, timeout):
+            calls.append((url, body, headers, timeout))
+            return {"choices": [{"message": {"content": (
+                '{"glyph_seq":["CLOWN"],"pose_id":"OPEN","face_preset":"Smug","comedy_highlight":true}'
+            )}}]}
+
+        at_threshold = generate_director_beat(
+            sim, self._beat(surprise=0.7), post_json=fake_post, api_key="sk-test", environ={}
+        )
+        self.assertEqual(at_threshold["source"], "openrouter")
+        self.assertEqual(at_threshold["glyph_seq"], ["CLOWN"])
+        self.assertEqual(len(calls), 1)
+    def test_director_mocked_response_validation_and_lexicon(self):
+        sim = ChibiTribesSim()
+        captured = {}
+
+        def fake_post(url, body, headers, timeout):
+            captured.update({"url": url, "body": body, "headers": headers, "timeout": timeout})
+            return {"choices": [{"message": {"content": json.dumps({
+                "glyph_seq": ["side_eye", "CLOWN"],
+                "pose_id": "block",
+                "face_preset": "Smug",
+                "comedy_highlight": True,
+            })}}]}
+
+        ok = generate_director_beat(sim, self._beat(), post_json=fake_post, api_key="sk-test", environ={})
+        self.assertEqual(ok["source"], "openrouter")
+        self.assertEqual(ok["glyph_seq"], ["SIDE_EYE", "CLOWN"])
+        self.assertEqual(ok["pose_id"], "BLOCK")
+        self.assertEqual(ok["face_preset"], "Smug")
+        self.assertTrue(ok["comedy_highlight"])
+        self.assertEqual(ok["speaker_id"], "kael")
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer sk-test")
+        prompt_msg = captured["body"]["messages"][1]["content"]
+        self.assertLessEqual(len(prompt_msg), DIRECTOR_MAX_PROMPT_CHARS)
+        self.assertGreater(captured["timeout"], 0.0)
+        self.assertLessEqual(captured["timeout"], 8.0)
+
+        def fake_reply(content):
+            return lambda *args, **kwargs: {"choices": [{"message": {"content": content}}]}
+
+        bogus = generate_director_beat(
+            sim, self._beat(), post_json=fake_reply('{"glyph_seq":["NOT_A_GLYPH"]}'),
+            api_key="sk-test", environ={},
+        )
+        self.assertEqual((bogus["source"], bogus["reason"]), ("fallback", "invalid_glyph_codes"))
+        four = generate_director_beat(
+            sim, self._beat(),
+            post_json=fake_reply('{"glyph_seq":["CLOWN","HEARTH","MEND","FISH"]}'),
+            api_key="sk-test", environ={},
+        )
+        self.assertEqual((four["source"], four["reason"]), ("fallback", "invalid_glyph_codes"))
+        mal = generate_director_beat(
+            sim, self._beat(), post_json=fake_reply("not json at all"),
+            api_key="sk-test", environ={},
+        )
+        self.assertEqual((mal["source"], mal["reason"]), ("fallback", "malformed_response"))
+
+        def fake_net_error(*args, **kwargs):
+            raise OSError("offline")
+
+        net = generate_director_beat(
+            sim, self._beat(), post_json=fake_net_error, api_key="sk-test", environ={}
+        )
+        self.assertEqual((net["source"], net["reason"]), ("fallback", "network_error"))
+        hostile = generate_director_beat(
+            sim, self._beat(),
+            post_json=fake_reply(json.dumps({
+                "glyph_seq": ["HEARTH"], "pose_id": "DROP TABLE", "face_preset": "<script>",
+            })),
+            api_key="sk-test", environ={},
+        )
+        self.assertEqual(hostile["source"], "openrouter")
+        self.assertEqual(hostile["pose_id"], "OPEN")
+        self.assertEqual(hostile["face_preset"], "Neutral")
+        self.assertEqual(sim.state_rev, 1)
+        self.assertEqual(sim.tick, 0)
+        self.assertEqual(sim.core_bridge.total_kula(), 12.0)
+
+    def test_director_http_endpoint_fallback_offline(self):
+        sim = ChibiTribesSim()
+        hub = RoomBroadcaster()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(sim, hub))
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            body = json.dumps({"beat": self._beat()}).encode("utf-8")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/director/beat",
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(payload["source"], "fallback")
+            self.assertEqual(payload["reason"], "no_api_key")
+            self.assertEqual(sim.state_rev, 1)
+            self.assertEqual(sim.tick, 0)
+            self.assertEqual(sim.core_bridge.total_kula(), 12.0)
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

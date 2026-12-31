@@ -17,18 +17,314 @@ import argparse
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import queue
 import threading
+from typing import Any, Optional
+import urllib.error
+import urllib.request
 from urllib.parse import parse_qs, urlparse
 
 from ..comm_store import CommStore
-from ..sim_adapter import ChibiTribesSim
+from ..glyph_ir import CODE_TO_ID, MANIFEST
+from ..sim_adapter import ChibiTribesSim, POSE_TO_MEMBRANE
 
 MODULE_ROOT = Path(__file__).resolve().parent.parent
 WEB_ROOT = MODULE_ROOT / "web_client"
 ASSETS_ROOT = MODULE_ROOT / "assets"
 DATA_DIR = MODULE_ROOT / "data"
+
+# ---- Optional OpenRouter Campfire Director (Milestone 5, pure stdlib) ----
+OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
+DEFAULT_DIRECTOR_MODEL = "openai/gpt-4o-mini"
+DIRECTOR_SURPRISE_THRESHOLD = 0.7
+DIRECTOR_TIMEOUT_S = 6.0
+DIRECTOR_MAX_RESPONSE_BYTES = 65536
+DIRECTOR_MAX_PROMPT_CHARS = 4000
+DIRECTOR_MAX_TOKENS = 120
+DIRECTOR_ALLOWED_POSES = tuple(sorted(set(POSE_TO_MEMBRANE) | {"GESTURE", "IDLE", "REACT"}))
+DIRECTOR_ALLOWED_FACES = tuple(p["name"] for p in MANIFEST.get("face_presets", []))
+DIRECTOR_FALLBACK_GLYPHS = ("RESONANCE", "HEARTH", "CLOWN", "MEND", "SIDE_EYE")
+_DIRECTOR_SYSTEM_PROMPT = (
+    "You are the Campfire Director for Chibi Tribes, a cozy tribal shamanic sandbox. "
+    "Reply with ONLY a compact JSON object: "
+    '{"glyph_seq": ["CODE", ...], "pose_id": "OPEN", "face_preset": "Neutral", '
+    '"comedy_highlight": false}. '
+    "glyph_seq must contain 1 to 3 codes chosen ONLY from this lexicon: "
+    + ", ".join(sorted(CODE_TO_ID))
+    + ". pose_id must be one of: "
+    + ", ".join(DIRECTOR_ALLOWED_POSES)
+    + ". face_preset must be one of: "
+    + ", ".join(DIRECTOR_ALLOWED_FACES)
+    + "."
+)
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return default
+    if out != out or out in (float("inf"), float("-inf")):
+        return default
+    return out
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _director_post_json(url: str, request_body: dict, headers: dict, timeout: float) -> dict:
+    """Single pure-stdlib OpenRouter call with a bounded response read cap."""
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(request_body, separators=(",", ":")).encode("utf-8"),
+        headers=dict(headers),
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=float(timeout)) as resp:
+        raw = resp.read(DIRECTOR_MAX_RESPONSE_BYTES + 1)
+    if len(raw) > DIRECTOR_MAX_RESPONSE_BYTES:
+        raise ValueError("director response too large")
+    return json.loads(raw.decode("utf-8", errors="replace"))
+
+
+def _extract_director_json(text: Any) -> Optional[dict]:
+    if isinstance(text, dict):
+        return text
+    if not isinstance(text, str):
+        return None
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`")
+        if cleaned.lower().startswith("json"):
+            cleaned = cleaned[4:]
+        cleaned = cleaned.strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    snippet = cleaned[start:end + 1]
+    if len(snippet) > DIRECTOR_MAX_RESPONSE_BYTES:
+        return None
+    try:
+        parsed = json.loads(snippet)
+    except (TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _validate_director_reply(content: Any, payload: dict) -> Optional[dict]:
+    if not isinstance(content, dict):
+        return None
+    glyph_raw = content.get("glyph_seq")
+    if not isinstance(glyph_raw, (list, tuple)):
+        return None
+    glyphs: list[str] = []
+    for item in glyph_raw[:4]:
+        if not isinstance(item, str):
+            return None
+        code = item.strip().upper()
+        if code not in CODE_TO_ID:
+            return None
+        glyphs.append(code)
+    if not 1 <= len(glyphs) <= 3:
+        return None
+    pose = str(content.get("pose_id") or "OPEN").strip().upper()
+    if pose not in DIRECTOR_ALLOWED_POSES:
+        pose = "OPEN"
+    face = "Neutral"
+    face_raw = content.get("face_preset", "Neutral")
+    if isinstance(face_raw, str):
+        candidate = face_raw.strip()
+        if candidate in DIRECTOR_ALLOWED_FACES:
+            face = candidate
+    elif isinstance(face_raw, int) and not isinstance(face_raw, bool):
+        if 0 <= face_raw < len(DIRECTOR_ALLOWED_FACES):
+            face = DIRECTOR_ALLOWED_FACES[face_raw]
+    return {
+        "glyph_seq": glyphs,
+        "pose_id": pose,
+        "face_preset": face,
+        "comedy_highlight": bool(content.get("comedy_highlight", False)),
+    }
+
+
+def _trim_director_context(
+    sim: Any,
+    actor_id: str,
+    target_id: Optional[str],
+    beat: dict,
+    context_packet: Optional[dict] = None,
+) -> str:
+    packet = (
+        context_packet
+        if isinstance(context_packet, dict)
+        else sim.store.build_cultural_context_packet(actor_id, target_id)
+    )
+    recent_beats = []
+    for item in (packet.get("recent_beats") or [])[-4:]:
+        if not isinstance(item, dict):
+            continue
+        recent_beats.append({
+            "tick": _safe_int(item.get("tick"), 0),
+            "speaker": str(item.get("speaker_id") or "mira")[:24],
+            "glyphs": [str(g)[:24] for g in (item.get("glyph_seq") or [])[:4]],
+            "outcome": str(item.get("outcome_tag") or "SPOKE")[:48],
+            "surprise": round(_safe_float(item.get("jepa_surprise"), 0.0), 2),
+        })
+    ecology: dict[str, str] = {}
+    for dom, rel in (packet.get("ecology_relations") or {}).items():
+        if isinstance(rel, dict):
+            ecology[str(dom)[:16]] = str(rel.get("mood") or "GENEROUS")[:12]
+    bounded: dict[str, Any] = {
+        "focus_pair": [actor_id, target_id],
+        "beat": {
+            "tick": _safe_int(beat.get("tick"), 0),
+            "speaker": actor_id,
+            "target": target_id,
+            "glyph_seq": [str(g)[:24] for g in (beat.get("glyph_seq") or [])[:4]],
+            "pose_id": str(beat.get("pose_id") or "GESTURE")[:16],
+            "outcome_tag": str(beat.get("outcome_tag") or "SPOKE")[:48],
+            "jepa_surprise": round(_safe_float(beat.get("jepa_surprise"), 0.0), 3),
+        },
+        "recent_beats": recent_beats,
+        "ecology": ecology,
+        "norms": [
+            str(n.get("norm_id"))[:24]
+            for n in (packet.get("tribal_norms") or [])[:3]
+            if isinstance(n, dict)
+        ],
+        "slang": [
+            {
+                "label": str(g.get("label") or "")[:24],
+                "anchors": [str(a)[:16] for a in (g.get("anchors") or [])[:2]],
+            }
+            for g in (packet.get("custom_slang") or [])[:4]
+            if isinstance(g, dict)
+        ],
+        "knots": [
+            {"actor": str(k.get("actor_id") or "")[:16], "kind": str(k.get("knot_kind") or "")[:24]}
+            for k in (packet.get("disharmony_knots") or [])[:2]
+            if isinstance(k, dict)
+        ],
+    }
+    for key in ("slang", "knots", "recent_beats", "norms"):
+        raw = json.dumps(bounded, separators=(",", ":"), ensure_ascii=False)
+        if len(raw) <= DIRECTOR_MAX_PROMPT_CHARS:
+            break
+        if isinstance(bounded.get(key), list) and bounded[key]:
+            bounded[key] = []
+    raw = json.dumps(bounded, separators=(",", ":"), ensure_ascii=False)
+    return raw[:DIRECTOR_MAX_PROMPT_CHARS]
+
+
+def _director_fallback(speaker_id: str, target_id: Optional[str], tick: int, reason: str) -> dict:
+    speaker = speaker_id or "mira"
+    idx = (_safe_int(tick, 0) + len(speaker)) % len(DIRECTOR_FALLBACK_GLYPHS)
+    glyphs = [
+        DIRECTOR_FALLBACK_GLYPHS[idx],
+        DIRECTOR_FALLBACK_GLYPHS[(idx + 2) % len(DIRECTOR_FALLBACK_GLYPHS)],
+    ]
+    if target_id in ("kael", "lina", "zor"):
+        reply_speaker = target_id
+    else:
+        reply_speaker = "lina" if speaker == "zor" else "zor"
+    return {
+        "source": "fallback",
+        "reason": reason,
+        "speaker_id": reply_speaker,
+        "target_id": speaker,
+        "glyph_seq": glyphs,
+        "pose_id": "OPEN",
+        "face_preset": "Smug" if reply_speaker == "zor" else "Warm",
+        "comedy_highlight": reply_speaker == "zor",
+        "model": None,
+        "tick": _safe_int(tick, 0),
+    }
+
+
+def generate_director_beat(
+    sim: Any,
+    beat: dict,
+    *,
+    post_json: Any = None,
+    api_key: Optional[str] = None,
+    environ: Optional[dict] = None,
+    context_packet: Optional[dict] = None,
+) -> dict:
+    """Opt-in Campfire Director beat. Read-only: never mutates Kula, SQLite lore, or state_rev."""
+    env = environ if isinstance(environ, dict) else os.environ
+    beat = beat if isinstance(beat, dict) else {}
+    speaker_id = str(beat.get("speaker_id") or "mira")
+    if not hasattr(sim, "actors") or speaker_id not in sim.actors:
+        speaker_id = "mira"
+    target_raw = beat.get("target_id")
+    target_id = str(target_raw) if target_raw in ("kael", "lina", "zor", "mira") else None
+    tick = _safe_int(beat.get("tick"), 0)
+    surprise = _safe_float(beat.get("jepa_surprise"), 0.0)
+    if surprise < DIRECTOR_SURPRISE_THRESHOLD:
+        return _director_fallback(speaker_id, target_id, tick, "below_threshold")
+    key = (api_key if api_key is not None else str(env.get("OPENROUTER_API_KEY") or "")).strip()
+    if not key:
+        return _director_fallback(speaker_id, target_id, tick, "no_api_key")
+    prompt = _trim_director_context(sim, speaker_id, target_id, beat, context_packet)
+    model = str(env.get("OPENROUTER_MODEL") or DEFAULT_DIRECTOR_MODEL)
+    url = str(env.get("OPENROUTER_CHAT_URL") or OPENROUTER_CHAT_URL)
+    request_body = {
+        "model": model,
+        "temperature": 0.7,
+        "max_tokens": DIRECTOR_MAX_TOKENS,
+        "messages": [
+            {"role": "system", "content": _DIRECTOR_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "response_format": {"type": "json_object"},
+    }
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "X-Title": "Chibi Tribes Campfire Director",
+    }
+    poster = post_json or _director_post_json
+    try:
+        data = poster(url, request_body, headers, DIRECTOR_TIMEOUT_S)
+    except Exception:
+        return _director_fallback(speaker_id, target_id, tick, "network_error")
+    content: Any = None
+    if isinstance(data, dict):
+        choices = data.get("choices")
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            msg = choices[0].get("message")
+            if isinstance(msg, dict):
+                content = msg.get("content")
+    parsed = _extract_director_json(content)
+    if parsed is None:
+        return _director_fallback(speaker_id, target_id, tick, "malformed_response")
+    validated = _validate_director_reply(parsed, beat)
+    if validated is None:
+        return _director_fallback(speaker_id, target_id, tick, "invalid_glyph_codes")
+    reply_speaker = (
+        target_id
+        if target_id in ("kael", "lina", "zor")
+        else ("lina" if speaker_id == "zor" else "zor")
+    )
+    return {
+        "source": "openrouter",
+        "reason": "",
+        "speaker_id": reply_speaker,
+        "target_id": speaker_id,
+        "glyph_seq": validated["glyph_seq"],
+        "pose_id": validated["pose_id"],
+        "face_preset": validated["face_preset"],
+        "comedy_highlight": validated["comedy_highlight"],
+        "model": model,
+        "tick": tick,
+    }
 
 
 class RoomBroadcaster:
@@ -168,6 +464,20 @@ def make_handler(sim: ChibiTribesSim, hub: RoomBroadcaster | None = None):
             parsed = urlparse(self.path)
             try:
                 body = self._read_json()
+                if parsed.path == "/api/director/beat":
+                    beat = body.get("beat", body)
+                    if not isinstance(beat, dict):
+                        beat = {}
+                    actor = str(beat.get("speaker_id") or "mira")
+                    with sim_lock:
+                        actor = actor if actor in sim.actors else "mira"
+                        context_packet = sim.store.build_cultural_context_packet(
+                            actor, beat.get("target_id")
+                        )
+                    # Network call happens OUTSIDE sim_lock so slow LLM replies never block phones.
+                    res = generate_director_beat(sim, beat, context_packet=context_packet)
+                    self._send_json(res)
+                    return
                 with sim_lock:
                     if parsed.path == "/api/join":
                         res = sim.join_seat(body.get("actor_id", "mira"), body.get("client_name", "Player"))

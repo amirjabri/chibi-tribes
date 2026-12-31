@@ -259,5 +259,85 @@ class TestShamanicSandboxAndBonfireEnsembleV5(unittest.TestCase):
         self.assertTrue(r_hyp["comedy_highlight"])
 
 
+class TestCoreEngineBridgeV9(unittest.TestCase):
+    def test_fallow_hysteresis_and_standalone_fallback(self):
+        sim = ChibiTribesSim()
+        bridge = sim.core_bridge
+        self.assertIn(bridge.backend, ("core.harness+edu_commons", "standalone"))
+        self.assertEqual(bridge.total_kula(), 12.0)
+
+        mira = sim.actors["mira"]
+        mira.vitality, mira.thermal = 0.20, 0.85
+        bridge.sync_actor(mira)
+        self.assertTrue(mira.fallow_locked)
+        # Hysteresis: partial recovery stays locked until both release gates pass.
+        mira.vitality, mira.thermal = 0.50, 0.20
+        bridge.sync_actor(mira)
+        self.assertTrue(mira.fallow_locked)
+        mira.vitality, mira.thermal = 0.80, 0.20
+        bridge.sync_actor(mira)
+        self.assertFalse(mira.fallow_locked)
+
+        fallback = ChibiTribesSim(prefer_core=False)
+        self.assertEqual(fallback.core_bridge.backend, "standalone")
+        self.assertFalse(fallback.core_bridge.snapshot()["uses_core"])
+        self.assertEqual(fallback.core_bridge.total_kula(), 12.0)
+
+    def test_kula_conservation_demurrage_and_perishable_accounting(self):
+        sim = ChibiTribesSim()
+        bridge = sim.core_bridge
+        self.assertEqual(bridge.total_kula(), 12.0)
+        bridge.transfer_kula("zor", "mira", 3.0)  # Mira now holds 5 > soft cap 4
+        bridge.sync_kula_actors(sim.actors)
+        events = bridge.apply_kula_demurrage()
+        self.assertTrue(events)
+        self.assertEqual(bridge.total_kula(), 12.0)
+
+        sim.interact_wildlife("crow", offer_item="berry")
+        self.assertEqual(bridge.total_kula(), 12.0)
+        self.assertEqual(
+            round(sum(actor.kula for actor in sim.actors.values()), 4)
+            + bridge.kula.balances["world_commons"],
+            12.0,
+        )
+
+        sim.advance_cycle()
+        self.assertEqual(bridge.perishable_events, 1)
+        self.assertEqual(bridge.perishable_demurrage("SUMMER", 2), 2)
+        self.assertEqual(bridge.total_kula(), 12.0)
+
+    def test_seat6_trickster_audit_and_v9_tables_preserved(self):
+        sim = ChibiTribesSim()
+        bridge = sim.core_bridge
+        r_hoard = sim.handle_utterance("mira", ["RED_FLAG"])
+        self.assertEqual(r_hoard["outcome_tag"], "HOARD_CALLOUT")
+        self.assertEqual(bridge.seat6_audits, 1)
+        self.assertIsNotNone(bridge.seat6_last)
+
+        r_clunk = sim.play_bonfire_jam_beat(
+            "mira", note_glyph="CLOWN", is_trickster_clunker=True
+        )
+        self.assertEqual(r_clunk["outcome_tag"], "BONFIRE_TRICKSTER_SYNCOPATION")
+        self.assertEqual(bridge.seat6_audits, 2)
+        self.assertIn("core_engine", sim.snapshot())
+        self.assertIsNotNone(bridge.snapshot()["kuramoto"]["samples"])
+
+        tables = {
+            row[0]
+            for row in sim.store.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        for required in (
+            "tribal_norms",
+            "ecology_relations",
+            "disharmony_knots",
+            "petroglyphs",
+            "custom_glyphs",
+            "crafted_goods",
+        ):
+            self.assertIn(required, tables)
+
+
 if __name__ == "__main__":
     unittest.main()

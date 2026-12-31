@@ -14,10 +14,54 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
 import math
-from typing import Any, Optional
+import sys
+from pathlib import Path
+from typing import Any, Mapping, Optional
 
 from .comm_store import CommStore, SHELF_LIFE
 from .glyph_ir import MANIFEST
+
+TOTAL_KULA = 12.0
+KULA_WORLD_COMMONS = "world_commons"
+CORE_KULA_ACTORS = (
+    "player",
+    "harbor_keeper",
+    "tide_weaver",
+    "seat6_trickster",
+    KULA_WORLD_COMMONS,
+)
+CHIBI_TO_CORE_KULA = {
+    "mira": "player",
+    "kael": "harbor_keeper",
+    "lina": "tide_weaver",
+    "zor": "seat6_trickster",
+}
+CORE_TO_CHIBI_KULA = {value: key for key, value in CHIBI_TO_CORE_KULA.items()}
+FALLOW_NODE_KEYS = ("solar_plant", "memory_jar", "thermal_core", "lora_radio")
+
+
+def _clamp01(value: Any, default: float = 0.0) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = float(default)
+    if not math.isfinite(number):
+        number = float(default)
+    return max(0.0, min(1.0, number))
+
+
+def _ensure_core_paths() -> None:
+    root = Path(__file__).resolve().parents[2]
+    for candidate in (root, root / "apps" / "edu-commons" / "src"):
+        if candidate.is_dir() and str(candidate) not in sys.path:
+            sys.path.append(str(candidate))
+
+
+class _FallbackFallowThresholds:
+    enter_reserves = 0.30
+    enter_heat = 0.75
+    release_reserves = 0.72
+    release_heat = 0.35
 
 
 @dataclass
@@ -37,6 +81,7 @@ class ActorState:
     instrument: str = "throat_voice"
     worn_outfit_id: Optional[str] = None
     worn_outfit_pattern: Optional[str] = None
+    fallow_locked: bool = False
 
 
 @dataclass
@@ -73,10 +118,491 @@ INSTRUMENTS_BY_ID: dict[str, dict[str, Any]] = {ins["id"]: ins for ins in MANIFE
 DAY_PHASES = ["DAWN", "NOON", "DUSK", "MOON"]
 
 
+class _StandaloneKulaLedger:
+    """Deterministic local Kula fallback when edu_commons is unavailable."""
+
+    def __init__(self, balances: Optional[Mapping[str, float]] = None) -> None:
+        raw = dict(balances or {})
+        self.balances: dict[str, float] = {
+            actor: round(max(0.0, float(raw.get(actor, 0.0))), 4)
+            for actor in CORE_KULA_ACTORS
+        }
+        self.last_demurrage_events: list[dict[str, Any]] = []
+        self.history: list[dict[str, Any]] = []
+        self._assert_conservation()
+
+    def _assert_conservation(self) -> None:
+        if round(sum(self.balances.values()), 4) != TOTAL_KULA:
+            raise ValueError("Kula conservation violated: %r" % (self.balances,))
+
+    def total(self) -> float:
+        return round(sum(self.balances.values()), 4)
+
+    def transfer(self, sender: str, receiver: str, amount: float) -> float:
+        if sender not in self.balances or receiver not in self.balances:
+            raise KeyError("unknown Kula actor")
+        if sender == receiver:
+            self._assert_conservation()
+            return 0.0
+        actual = round(
+            max(0.0, min(float(amount), self.balances[sender])), 4
+        )
+        if actual <= 0.0:
+            self._assert_conservation()
+            return 0.0
+        self.balances[sender] = round(self.balances[sender] - actual, 4)
+        self.balances[receiver] = round(self.balances[receiver] + actual, 4)
+        self.history.append({"amount": actual, "from": sender, "to": receiver})
+        self._assert_conservation()
+        return actual
+
+    def apply_demurrage(self) -> list[dict[str, Any]]:
+        events: list[dict[str, Any]] = []
+        for actor in ("player", "harbor_keeper", "tide_weaver", "seat6_trickster"):
+            balance = self.balances[actor]
+            if balance <= 4.0:
+                continue
+            amount = round((balance - 4.0) * 0.15, 4)
+            receiver = min(
+                (name for name in CORE_KULA_ACTORS if name != actor),
+                key=lambda name: (
+                    self.balances[name],
+                    0 if name == KULA_WORLD_COMMONS else 1,
+                    CORE_KULA_ACTORS.index(name),
+                ),
+            )
+            actual = self.transfer(actor, receiver, amount)
+            if actual > 0.0:
+                events.append(
+                    {
+                        "amount": actual,
+                        "from": actor,
+                        "kind": "demurrage",
+                        "to": receiver,
+                    }
+                )
+        self.last_demurrage_events = list(events)
+        self._assert_conservation()
+        return events
+
+    def snapshot(self) -> dict[str, Any]:
+        circulating = sum(
+            self.balances[actor]
+            for actor in ("player", "harbor_keeper", "tide_weaver", "seat6_trickster")
+        )
+        top_actor = max(
+            ("player", "harbor_keeper", "tide_weaver", "seat6_trickster"),
+            key=lambda actor: (self.balances[actor], -CORE_KULA_ACTORS.index(actor)),
+        )
+        share = self.balances[top_actor] / circulating if circulating > 0.0 else 0.0
+        return {
+            "balances": {
+                actor: round(self.balances[actor], 4) for actor in CORE_KULA_ACTORS
+            },
+            "demurrage_events": [
+                dict(event) for event in self.last_demurrage_events
+            ],
+            "hoard_share": {"actor": top_actor, "share": round(share, 4)},
+            "total": self.total(),
+        }
+
+
+def _load_core_symbols(prefer_core: bool = True) -> dict[str, Any]:
+    symbols: dict[str, Any] = {
+        "backend": "standalone",
+        "components": [],
+        "EduEvent": None,
+        "EduKipuReducer": None,
+        "FallowThresholds": None,
+        "GLYPH_SCOPES": {},
+        "GlyphBus": None,
+        "GlyphDecree": None,
+        "HearthConfig": None,
+        "KulaLedger": None,
+        "verify_glyph_decree": None,
+    }
+    if not prefer_core:
+        return symbols
+    components: list[str] = []
+    try:
+        from core.harness.edu_grammar_ext import FallowThresholds
+
+        symbols["FallowThresholds"] = FallowThresholds
+        components.append("core.harness")
+    except Exception:
+        pass
+    _ensure_core_paths()
+    try:
+        from edu_commons.edu_kipu_reducer import (
+            EduEvent,
+            EduKipuReducer,
+            HearthConfig,
+        )
+
+        symbols["EduEvent"] = EduEvent
+        symbols["EduKipuReducer"] = EduKipuReducer
+        symbols["HearthConfig"] = HearthConfig
+        components.append("edu_commons")
+    except Exception:
+        pass
+    try:
+        from edu_commons.tribal_circle import KulaLedger
+
+        symbols["KulaLedger"] = KulaLedger
+        if "edu_commons" not in components:
+            components.append("edu_commons")
+    except Exception:
+        pass
+    try:
+        from edu_commons.glyph_bus import (
+            GLYPH_SCOPES,
+            GlyphBus,
+            GlyphDecree,
+            verify_glyph_decree,
+        )
+
+        symbols["GLYPH_SCOPES"] = GLYPH_SCOPES
+        symbols["GlyphBus"] = GlyphBus
+        symbols["GlyphDecree"] = GlyphDecree
+        symbols["verify_glyph_decree"] = verify_glyph_decree
+        if "edu_commons" not in components:
+            components.append("edu_commons")
+    except Exception:
+        pass
+    symbols["components"] = components
+    symbols["backend"] = "+".join(dict.fromkeys(components)) or "standalone"
+    return symbols
+
+
+class CoreEngineBridge:
+    """Optional Tier 0/1 core bridge with a deterministic standalone fallback.
+
+    The v9 simulation remains fully playable without ``core/`` or ``edu_commons``:
+    every core-backed operation has a pure-stdlib local equivalent.  No Tier 0/1
+    invariant is modified from this Tier 3 module.
+    """
+
+    def __init__(
+        self,
+        initial_kula_balances: Optional[Mapping[str, float]] = None,
+        *,
+        prefer_core: bool = True,
+    ) -> None:
+        self.using_core = bool(prefer_core)
+        self.symbols = _load_core_symbols(prefer_core=prefer_core)
+        self.backend = str(self.symbols.get("backend", "standalone"))
+        self.components: list[str] = list(self.symbols.get("components", []))
+        self.thresholds = self._build_thresholds()
+        self.fallow_states: dict[str, bool] = {}
+        self.vitals: dict[str, dict[str, float]] = {}
+        self.reducers: dict[str, Any] = {}
+        self.reducer: Any = None
+        self.kula, self.kula_backend = self._build_kula(initial_kula_balances or {})
+        self.kuramoto_last = 0.0
+        self.kuramoto_samples = 0
+        self.perishable_events = 0
+        self.perishable_spoiled = 0
+        self.perishable_decay_last = 0
+        self.perishable_decay_history: list[dict[str, Any]] = []
+        self.seat6_audits = 0
+        self.seat6_last: Optional[dict[str, Any]] = None
+        self.seat6_history: list[dict[str, Any]] = []
+        try:
+            self.bus = self.symbols["GlyphBus"]() if self.symbols.get("GlyphBus") else None
+        except Exception:
+            self.bus = None
+
+    def _build_thresholds(self) -> Any:
+        threshold_cls = self.symbols.get("FallowThresholds")
+        if threshold_cls is not None:
+            try:
+                thresholds = threshold_cls()
+                thresholds.validate()
+                return thresholds
+            except Exception:
+                pass
+        return _FallbackFallowThresholds()
+
+    def _build_kula(
+        self, initial_balances: Mapping[str, float]
+    ) -> tuple[Any, str]:
+        mapped = {core_name: 0.0 for core_name in CORE_KULA_ACTORS}
+        circulating_total = 0.0
+        for chibi_name, core_name in CHIBI_TO_CORE_KULA.items():
+            value = max(0.0, float(initial_balances.get(chibi_name, 0.0)))
+            mapped[core_name] = value
+            circulating_total += value
+        mapped[KULA_WORLD_COMMONS] = round(max(0.0, TOTAL_KULA - circulating_total), 4)
+        ledger_cls = self.symbols.get("KulaLedger")
+        if ledger_cls is not None:
+            try:
+                return ledger_cls(balances=mapped), "edu_commons.KulaLedger"
+            except Exception:
+                pass
+        return _StandaloneKulaLedger(mapped), "standalone"
+
+    # ---- FALLOW hysteresis -------------------------------------------
+    def _ensure_actor_reducer(self, actor_id: str) -> Any:
+        if actor_id in self.reducers:
+            return self.reducers[actor_id]
+        reducer_cls = self.symbols.get("EduKipuReducer")
+        config_cls = self.symbols.get("HearthConfig")
+        if reducer_cls is None or config_cls is None or not hasattr(
+            self.thresholds, "validate"
+        ):
+            return None
+        try:
+            config = config_cls(thresholds=self.thresholds)
+            reducer = reducer_cls(config=config)
+            self.reducers[actor_id] = reducer
+            if self.reducer is None:
+                self.reducer = reducer
+            return reducer
+        except Exception:
+            return None
+
+    def sync_actor(self, actor: Any) -> bool:
+        actor_id = str(actor.actor_id)
+        reserves = _clamp01(actor.vitality)
+        heat = _clamp01(actor.thermal)
+        self.vitals[actor_id] = {"reserves": reserves, "heat": heat}
+        reducer = self._ensure_actor_reducer(actor_id)
+        if reducer is not None:
+            try:
+                for node in ("solar_plant", "memory_jar"):
+                    reducer.nodes[node] = reserves
+                for node in ("thermal_core", "lora_radio"):
+                    reducer.nodes[node] = heat
+                reducer.posture = reducer._evaluate_posture()
+                locked = reducer.posture == "FALLOW_LOCK"
+            except Exception:
+                locked = self._standalone_fallow(actor_id, reserves, heat)
+        else:
+            locked = self._standalone_fallow(actor_id, reserves, heat)
+        self.fallow_states[actor_id] = bool(locked)
+        actor.fallow_locked = bool(locked)
+        return bool(locked)
+
+    def _standalone_fallow(
+        self, actor_id: str, reserves: float, heat: float
+    ) -> bool:
+        thresholds = self.thresholds
+        if self.fallow_states.get(actor_id, False):
+            return not (
+                reserves >= thresholds.release_reserves
+                and heat <= thresholds.release_heat
+            )
+        return (
+            reserves <= thresholds.enter_reserves
+            or heat >= thresholds.enter_heat
+        )
+
+    def sync_actors(self, actors: Mapping[str, Any]) -> None:
+        for actor in actors.values():
+            self.sync_actor(actor)
+
+    def is_fallow_locked(self, actor_id: str) -> bool:
+        return bool(self.fallow_states.get(actor_id, False))
+
+    # ---- KULA conservation -------------------------------------------
+    @staticmethod
+    def _core_kula_name(actor_id: str) -> str:
+        return CHIBI_TO_CORE_KULA.get(actor_id, actor_id)
+
+    def kula_balance(self, actor_id: str) -> float:
+        core_name = self._core_kula_name(actor_id)
+        return round(float(self.kula.balances.get(core_name, 0.0)), 4)
+
+    def sync_kula_actors(self, actors: Mapping[str, Any]) -> None:
+        for actor_id, actor in actors.items():
+            core_name = self._core_kula_name(actor_id)
+            if core_name in self.kula.balances:
+                actor.kula = round(float(self.kula.balances[core_name]), 4)
+
+    def total_kula(self) -> float:
+        return round(sum(float(v) for v in self.kula.balances.values()), 4)
+
+    def transfer_kula(
+        self, sender_id: str, receiver_id: str, amount: float
+    ) -> float:
+        actual = float(
+            self.kula.transfer(
+                self._core_kula_name(sender_id),
+                self._core_kula_name(receiver_id),
+                amount,
+            )
+        )
+        return round(actual, 4)
+
+    def award_kula(self, actor_id: str, amount: float) -> float:
+        """Award Kula from the unallocated commons without minting new shells."""
+        return self.transfer_kula(KULA_WORLD_COMMONS, actor_id, amount)
+
+    def apply_kula_demurrage(self) -> list[dict[str, Any]]:
+        return [dict(event) for event in self.kula.apply_demurrage()]
+
+    def kula_snapshot(self) -> dict[str, Any]:
+        if hasattr(self.kula, "snapshot"):
+            snap = self.kula.snapshot()
+        else:
+            circulating = sum(
+                self.kula.balances[name]
+                for name in CORE_KULA_ACTORS
+                if name != KULA_WORLD_COMMONS
+            )
+            top_actor = max(
+                CORE_KULA_ACTORS, key=lambda name: self.kula.balances[name]
+            )
+            snap = {
+                "balances": {
+                    name: round(self.kula.balances[name], 4)
+                    for name in CORE_KULA_ACTORS
+                },
+                "demurrage_events": [dict(e) for e in self.kula.last_demurrage_events],
+                "hoard_share": {
+                    "actor": top_actor,
+                    "share": round(
+                        self.kula.balances[top_actor] / max(1e-9, circulating), 4
+                    ),
+                },
+                "total": self.total_kula(),
+            }
+        snap["legacy_actors"] = {
+            actor: self.kula_balance(actor) for actor in CHIBI_TO_CORE_KULA
+        }
+        return snap
+
+    # ---- Kuramoto phase-lock r ---------------------------------------
+    @staticmethod
+    def kuramoto_order_parameter(phases: list[float]) -> float:
+        if not phases:
+            return 0.0
+        re_sum = sum(math.cos(float(phase)) for phase in phases)
+        im_sum = sum(math.sin(float(phase)) for phase in phases)
+        return max(0.0, min(1.0, math.hypot(re_sum, im_sum) / len(phases)))
+
+    def compute_kuramoto_r(self, actors: Mapping[str, Any]) -> float:
+        phases = [float(actor.phase) for actor in actors.values()]
+        self.kuramoto_last = round(self.kuramoto_order_parameter(phases), 4)
+        self.kuramoto_samples += 1
+        return self.kuramoto_last
+
+    # ---- Perishable demurrage decay ----------------------------------
+    def perishable_demurrage(self, season: str, base_decay: int) -> int:
+        decay = max(0, int(base_decay))
+        self.perishable_decay_last = decay
+        self.perishable_decay_history.append({"season": str(season), "decay": decay})
+        if len(self.perishable_decay_history) > 32:
+            del self.perishable_decay_history[:-32]
+        return decay
+
+    def record_perishable_decay(
+        self, season: str, decay: int, spoil_report: Mapping[str, Any]
+    ) -> None:
+        self.perishable_events += 1
+        self.perishable_spoiled += int(spoil_report.get("spoiled_total", 0) or 0)
+
+    # ---- Seat-6 trickster audits -------------------------------------
+    def seat6_audit(
+        self,
+        kind: str,
+        subject_id: str,
+        *,
+        evidence: Optional[Mapping[str, Any]] = None,
+    ) -> dict[str, Any]:
+        self.seat6_audits += 1
+        payload: dict[str, Any] = {
+            "evidence": dict(evidence or {}),
+            "kind": str(kind),
+            "subject": str(subject_id),
+            "tick": self.seat6_audits,
+        }
+        decree_cls = self.symbols.get("GlyphDecree")
+        verify = self.symbols.get("verify_glyph_decree")
+        if decree_cls is not None and verify is not None:
+            try:
+                decree = decree_cls(
+                    glyph="SEAT6_DAMP",
+                    issuer="seat6_trickster",
+                    target=self._core_kula_name(subject_id),
+                    scope=self.symbols.get("GLYPH_SCOPES", {}).get(
+                        "SEAT6_DAMP", "world.wind"
+                    ),
+                    params={
+                        "coupling": 0.0,
+                        "intensity": 0.6,
+                        "kula_delta": 0.0,
+                    },
+                    shamanic_role="TRICKSTER",
+                    legacy_action="seat6_audit",
+                )
+                reducer = self._ensure_actor_reducer(subject_id)
+                kipu_state = reducer or {"fallow_locked": False, "heat": 0.0}
+                verified = verify(
+                    decree,
+                    kipu_state,
+                    self.kula_balance(subject_id),
+                )
+                if self.bus is not None:
+                    verified = self.bus.publish(verified)
+                payload["decree"] = verified.to_dict()
+                payload["verified"] = True
+            except Exception:
+                payload["verified"] = False
+        else:
+            payload["decree"] = {
+                "glyph": "SEAT6_DAMP",
+                "issuer": "seat6_trickster",
+                "params": {"coupling": 0.0, "intensity": 0.6, "kula_delta": 0.0},
+                "scope": "world.wind",
+            }
+            payload["verified"] = False
+        self.seat6_last = payload
+        self.seat6_history.append(payload)
+        if len(self.seat6_history) > 32:
+            del self.seat6_history[:-32]
+        return payload
+
+    # ---- telemetry ---------------------------------------------------
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "backend": self.backend,
+            "bus_recent": (
+                self.bus.recent_dicts(3) if self.bus is not None else []
+            ),
+            "components": list(self.components),
+            "fallow_locked": dict(self.fallow_states),
+            "kula": self.kula_snapshot(),
+            "kula_backend": self.kula_backend,
+            "kuramoto": {
+                "last_r": self.kuramoto_last,
+                "samples": self.kuramoto_samples,
+            },
+            "perishable": {
+                "events": self.perishable_events,
+                "last_decay": self.perishable_decay_last,
+                "spoiled_total": self.perishable_spoiled,
+            },
+            "seat6": {
+                "audits": self.seat6_audits,
+                "last": dict(self.seat6_last) if self.seat6_last else None,
+            },
+            "uses_core": self.using_core and self.backend != "standalone",
+            "vitals": {
+                actor: dict(values) for actor, values in self.vitals.items()
+            },
+        }
+
+
 class ChibiTribesSim:
     """Deterministic Tribal Shamanic Sandbox Simulation (v5)."""
 
-    def __init__(self, store: Optional[CommStore] = None):
+    def __init__(
+        self,
+        store: Optional[CommStore] = None,
+        *,
+        prefer_core: bool = True,
+    ):
         self.store = store or CommStore(":memory:")
         self.tick = 0
         self.state_rev = 1
@@ -120,6 +646,12 @@ class ChibiTribesSim:
             "lina": ActorState("lina", "Lina", "Hearth Keeper", 0.28, 0.68, vitality=0.55, thermal=0.22, kula=1,
                                trust={"mira": 0.80, "kael": 0.70, "zor": 0.50}, phase=4.5, instrument="bamboo_flute"),
         }
+        self.core_bridge = CoreEngineBridge(
+            initial_kula_balances={aid: a.kula for aid, a in self.actors.items()},
+            prefer_core=prefer_core,
+        )
+        self.core_bridge.sync_actors(self.actors)
+        self.core_bridge.sync_kula_actors(self.actors)
         self.props: dict[str, PropState] = {
             "berry_bush": PropState("berry_bush", "Berry Bed", "🍓", charges=2, max_charges=3),
             "herb_patch": PropState("herb_patch", "Herb Patch", "🌿", charges=2, max_charges=3),
@@ -231,6 +763,7 @@ class ChibiTribesSim:
             "cold_hearth_stage": self.cold_hearth_stage,
             "sing_bar": self.sing_bar,
             "kuramoto_r": round(self.kuramoto_r, 3),
+            "core_engine": self.core_bridge.snapshot(),
             "active_mark_id": self.active_mark_id,
             "active_outfit_pattern_id": self.active_outfit_pattern_id,
             "active_ikaro_id": self.active_ikaro_id,
@@ -416,6 +949,11 @@ class ChibiTribesSim:
         if is_trickster_clunker or note_glyph == "CLOWN":
             self.actors["zor"].phase += 1.85
             self.kuramoto_r = self._compute_kuramoto_r()
+            self.core_bridge.seat6_audit(
+                "bonfire_trickster_syncopation",
+                "zor",
+                evidence={"instrument": actor.instrument, "tick": self.tick},
+            )
             kael = self.actors["kael"]
             kael.face_spec = {"eye": 5, "brow": 3, "mouth": 2, "accent": 1}
             replies.append(self._emit_npc_reply(
@@ -439,7 +977,7 @@ class ChibiTribesSim:
                 a.phase += k_gain * math.sin(mean_phase - a.phase)
                 a.thermal = max(0.1, a.thermal - 0.12)
                 a.vitality = min(1.0, a.vitality + 0.10)
-
+            self.core_bridge.sync_actors(self.actors)
             self.kuramoto_r = self._compute_kuramoto_r()
             self._award_skill(actor_id, "music_lore", 5.5, soft_grouped=True)
             self.store.shift_ecology("hearth", +0.06, self.tick)
@@ -547,7 +1085,8 @@ class ChibiTribesSim:
         elif offer_item and self.satchel.get(offer_item, 0) > 0:
             self._take_item(offer_item, 1)
             guide["mood"] = "BLESSED"
-            self.actors["mira"].kula += 1
+            self.core_bridge.award_kula("mira", 1.0)
+            self.core_bridge.sync_kula_actors(self.actors)
             self.store.shift_ecology("woods" if wildlife_id in ("crow", "stag") else "river", +0.18, self.tick)
             self._add_item("herb" if wildlife_id == "stag" else "clay", 1)
             outcome = f"WILDLIFE_{wildlife_id.upper()}_KULA_GIFT"
@@ -643,6 +1182,7 @@ class ChibiTribesSim:
                 act.face_spec = {"eye": 0, "brow": 4, "mouth": 1, "accent": 3}
                 ev = self._emit_npc_reply("zor", "kael", ["TRICKSTER", "RESONANCE", "CLOWN"], "AURA_SKIN", act.face_spec, "NPC_ZOR_JEST")
 
+        self.core_bridge.sync_actors(self.actors)
         self.bump_rev()
         return {"banter": ev, "state": self.snapshot()}
 
@@ -671,6 +1211,11 @@ class ChibiTribesSim:
         zor.face_spec = {"eye": 0, "brow": 4, "mouth": 1, "accent": 3}
         rep = self._emit_npc_reply(
             "zor", "mira", ["TRICKSTER", "CLOWN", "TRIBAL_PACT"], "SANCTUARY_SHELL", zor.face_spec, "FOOLS_TRIBUNAL_PARDON"
+        )
+        self.core_bridge.seat6_audit(
+            "fools_tribunal_pardon",
+            "zor",
+            evidence={"blunder_tag": blunder_tag, "tick": self.tick},
         )
         self.bump_rev()
         return {
@@ -846,7 +1391,11 @@ class ChibiTribesSim:
         self.active_roaming_event = ev_code
         self.active_roaming_banner = ev_banner
         self.dream_omen = list(SEASON_OMENS[self.season])
-        decay = SEASON_DECAY[self.season]
+        decay = self.core_bridge.perishable_demurrage(
+            self.season, SEASON_DECAY[self.season]
+        )
+        self.core_bridge.apply_kula_demurrage()
+        self.core_bridge.sync_kula_actors(self.actors)
 
         notes: list[str] = [f"Day {self.day} ({self.season})"]
         npc_replies: list[dict[str, Any]] = []
@@ -896,6 +1445,10 @@ class ChibiTribesSim:
         # 3. Age satchel perishable lots
         spoil_report = self.store.age_satchel_lots("mira", decay)
         self._sync_satchel_cache()
+        self.core_bridge.record_perishable_decay(
+            self.season, decay, spoil_report
+        )
+        self.core_bridge.sync_actors(self.actors)
         if spoil_report["spoiled_total"] > 0:
             notes.append(f"{spoil_report['spoiled_total']} fresh item(s) spoiled into compostable ☠!")
 
@@ -969,9 +1522,7 @@ class ChibiTribesSim:
     # Unified Glyphlang Turn Handler (v5 — adds Spirit-Sight, Ritual Healing, Animistic Ecology)
     # ------------------------------------------------------------------
     def _compute_kuramoto_r(self) -> float:
-        re_sum = sum(math.cos(a.phase) for a in self.actors.values())
-        im_sum = sum(math.sin(a.phase) for a in self.actors.values())
-        return math.hypot(re_sum, im_sum) / len(self.actors)
+        return self.core_bridge.compute_kuramoto_r(self.actors)
 
     def handle_utterance(
         self,
@@ -1310,6 +1861,20 @@ class ChibiTribesSim:
             comedy_highlight = True
             jepa_surprise = max(jepa_surprise, 0.82)
 
+        self.core_bridge.sync_actors(self.actors)
+        self.core_bridge.sync_kula_actors(self.actors)
+        if outcome_tag == "TABOO_BROKEN_ZOR_HYPOCRISY_ROAST":
+            self.core_bridge.seat6_audit(
+                "hypocrisy_roast",
+                speaker_id,
+                evidence={"pin_prop": pin_prop, "glyph_seq": list(glyph_seq)},
+            )
+        elif outcome_tag == "HOARD_CALLOUT":
+            self.core_bridge.seat6_audit(
+                "hoard_callout",
+                target_id or speaker_id,
+                evidence={"pin_prop": pin_prop, "glyph_seq": list(glyph_seq)},
+            )
         pair_trust = speaker.trust.get(target_id) if target_id else None
         event_id = self.store.record_event({
             "tick": self.tick, "speaker_id": speaker_id, "target_id": target_id or pin_prop,
@@ -1317,6 +1882,7 @@ class ChibiTribesSim:
             "speaker_state": {
                 "vitality": round(speaker.vitality, 2), "thermal": round(speaker.thermal, 2),
                 "season": self.season, "soft_grouped": soft_grouped, "kuramoto_r": round(self.kuramoto_r, 2),
+                "fallow_locked": speaker.fallow_locked, "kula": round(self.core_bridge.kula_balance(speaker_id), 4),
             },
             "pair_trust": pair_trust, "witness_ids": self._witnesses_all(),
             "active_motifs": [m["motif_id"] for m in self.store.list_motifs()[:3]],

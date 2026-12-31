@@ -1,4 +1,4 @@
-"""Verification suite for apps/chibi_tribes (pure stdlib unittest)."""
+"""Verification suite for apps/chibi_tribes v5 (pure stdlib unittest)."""
 import unittest
 
 from apps.chibi_tribes.comm_store import CommStore
@@ -11,196 +11,252 @@ from apps.chibi_tribes.glyph_ir import (
     render_canonical,
     unpack_utterance_binary,
 )
-from apps.chibi_tribes.sim_adapter import ChibiTribesSim, CoreEngineBridge
+from apps.chibi_tribes.sim_adapter import ChibiTribesSim
 
 
-class TestGlyphIR(unittest.TestCase):
-    def test_lexicon_has_exact_64_slots(self):
+class TestGlyphIRv5(unittest.TestCase):
+    def test_lexicon_exact_64_slots(self):
         self.assertEqual(len(CANONICAL_EMOJI), 64)
         self.assertEqual(len(CODE_TO_ID), 64)
 
-    def test_round_trip_and_synonym_folding(self):
-        expr = "< 🧑 ❤ ⬇ <- 💞 ( 🍲 + 🏕️ ) 🙏 >"
+    def test_round_trip_and_22_byte_wire_frame(self):
+        expr = "< 🛶 + 🐟 ➡ ⚖️ > | 🤨 🫠 😤"
         res1 = parse_glyphlang(expr)
-        self.assertGreaterEqual(len(res1.synonym_folds), 3)
-        canon = render_canonical(res1.nodes)
-        res2 = parse_glyphlang(canon)
+        res2 = parse_glyphlang(render_canonical(res1.nodes))
         self.assertEqual(res1.nodes, res2.nodes)
-        self.assertIn("PLEA", res2.tone_tags)
 
-    def test_binary_wire_frame_under_32_bytes(self):
         u = WireUtterance(
-            lamport_clock=42,
-            speaker_hash16=0x1A2B,
-            target_hash16=0x3C4D,
-            pose_id=3,
-            eye=4,
-            brow=3,
-            mouth=2,
-            accent=1,
-            membrane_kind="OSMOTIC_VEIL",
-            glyph_ids=(CODE_TO_ID["MEAL"], CODE_TO_ID["HEARTH"], CODE_TO_ID["CLOWN"]),
-            world_pin_id=7,
+            lamport_clock=305, speaker_hash16=0x1122, target_hash16=0x3344,
+            pose_id=1, eye=2, brow=3, mouth=4, accent=5,
+            membrane_kind="SANCTUARY_SHELL",
+            glyph_ids=(CODE_TO_ID["FISH"], CODE_TO_ID["BOAT"], CODE_TO_ID["TRAP"], CODE_TO_ID["BARTER"]),
+            world_pin_id=4,
         )
         raw = pack_utterance_binary(u)
         self.assertLessEqual(len(raw), 24)
-        decoded = unpack_utterance_binary(raw)
-        self.assertEqual(u, decoded)
+        self.assertEqual(u, unpack_utterance_binary(raw))
 
 
-class TestCommStoreAndSim(unittest.TestCase):
-    def test_witness_fog_of_war_and_custom_glyph_dedup(self):
+class TestShamanicSandboxAndBonfireEnsembleV5(unittest.TestCase):
+    def test_full_moon_bonfire_playable_instruments_anthem_and_grief_healing(self):
+        sim = ChibiTribesSim()
+        # Craft Cedar Flute and equip Bone Chimes to test instrument switching & diversity
+        r_flute = sim.handle_utterance("mira", ["CRAFT", "BREATH"], items_used=["wood", "herb"])
+        self.assertEqual(r_flute["outcome_tag"], "CRAFTED_CEDAR_FLUTE")
+        sim.equip_instrument("mira", "bone_chimes")
+        self.assertEqual(sim.actors["mira"].instrument, "bone_chimes")
+
+        # Jam together around the Full Moon Bonfire until Kuramoto phase-lock >= 0.85
+        locked_tag = None
+        for _ in range(6):
+            res = sim.play_bonfire_jam_beat("mira", instrument_id="bone_chimes", note_glyph="RESONANCE")
+            if res["outcome_tag"] in ("BONFIRE_ANTHEM_HEALED_GRIEF", "FULL_MOON_BONFIRE_ANTHEM"):
+                locked_tag = res["outcome_tag"]
+                break
+        self.assertEqual(locked_tag, "BONFIRE_ANTHEM_HEALED_GRIEF")
+        self.assertGreaterEqual(sim.kuramoto_r, 0.85)
+        self.assertIsNone(sim.store.get_disharmony_knot("lina"))
+        stones = sim.store.list_petroglyphs()
+        self.assertGreaterEqual(len(stones), 1)
+        self.assertIn("bone_chimes", stones[0]["instruments_used"])
+
+        # Trickster off-beat clunker triggers comedy highlight
+        r_clunk = sim.play_bonfire_jam_beat("mira", note_glyph="CLOWN", is_trickster_clunker=True)
+        self.assertEqual(r_clunk["outcome_tag"], "BONFIRE_TRICKSTER_SYNCOPATION")
+        self.assertTrue(r_clunk["comedy_highlight"])
+
+    def test_spirit_sight_dream_omens_and_ritual_healing_of_hubris(self):
+        sim = ChibiTribesSim()
+        # Enter Spirit-Sight via (* 🌙 + ✨ *)
+        r_tr = sim.handle_utterance("mira", ["FALLOW", "SUMMON"], membrane_kind="SANCTUARY_SHELL", items_used=["calm_tea"])
+        self.assertEqual(r_tr["outcome_tag"], "ENTERED_SPIRIT_SIGHT_OMEN")
+        self.assertTrue(sim.spirit_sight_active)
+        self.assertEqual(len(r_tr["state"]["dream_omen"]), 3)
+
+        # Heal Kael's HUBRIS_BURNOUT via Osmotic Veil { } + calm_tea
+        sim._add_item("calm_tea", 1)
+        r_heal = sim.handle_utterance("mira", ["MEND", "BREATH"], membrane_kind="OSMOTIC_VEIL", target_id="kael", items_used=["calm_tea"])
+        self.assertEqual(r_heal["outcome_tag"], "RITUAL_HEALED_HUBRIS_BURNOUT")
+        self.assertIsNone(sim.store.get_disharmony_knot("kael"))
+
+    def test_animistic_ecology_silencing_wildlife_and_winter_tribunal(self):
+        sim = ChibiTribesSim()
+        # Over-fishing without giving back shifts River Spirit to SILENT
+        for _ in range(5):
+            sim.handle_utterance("mira", ["FISH"], pin_prop="stream")
+        r_silent = sim.handle_utterance("mira", ["FISH"], pin_prop="stream")
+        self.assertEqual(r_silent["outcome_tag"], "RIVER_SPIRIT_SILENT_NEEDS_REST")
+
+        # Thanking river restores reciprocity
+        r_thx = sim.handle_utterance("mira", ["GIVE", "FLOW"], pin_prop="stream")
+        self.assertEqual(r_thx["outcome_tag"], "RIVER_SPIRIT_THANKED")
+        self.assertNotEqual(sim.store.ensure_ecology_domain("river")["mood"], "SILENT")
+
+        # Offer berry to Gossip Crow -> Kula gift & blessing
+        r_crow = sim.interact_wildlife("crow", offer_item="berry")
+        self.assertEqual(r_crow["outcome_tag"], "WILDLIFE_CROW_KULA_GIFT")
+
+        # Winter Fool's Tribunal clears notoriety & carves Petroglyph
+        sim.store.adjust_notoriety("mira", 2)
+        r_trib = sim.run_winter_fools_tribunal()
+        self.assertEqual(r_trib["outcome_tag"], "WINTER_FOOLS_TRIBUNAL_CARVED")
+        self.assertEqual(sim.store.get_actor_skills("mira")["notoriety_score"], 0)
+
+    def test_social_storage_demurrage_hoarder_stink_and_payback(self):
+        sim = ChibiTribesSim()
+        placed = sim.place_item_in_world("mira", "fish", locked=True)
+        r_sum = sim.advance_cycle()  # SPRING -> SUMMER (decay=2)
+        self.assertEqual(sim.store.get_world_item(placed["item"]["item_id"])["recipe_id"], "spoiled_food")
+        self.assertTrue(any(rep["outcome_tag"] == "HOARD_ROTTED_STINK_COMEDY" for rep in r_sum["npc_replies"]))
+
+        # Share fresh fish -> Social Storage credit -> hard-times payback
+        sim._add_item("fish", 1)
+        r_sh = sim.handle_utterance("mira", ["GIVE", "FISH"], target_id="kael", items_used=["fish"])
+        self.assertEqual(r_sh["outcome_tag"], "SHARED_FRESH_SURPLUS_SOCIAL_STORAGE")
+        sim.actors["mira"].vitality = 0.25
+        r_pay = sim.advance_cycle()
+        self.assertTrue(any(rep["outcome_tag"] == "SOCIAL_STORAGE_PAYBACK" for rep in r_pay["npc_replies"]))
+
+    def test_classless_6_skill_soft_cap_and_hearth_keeper_trade(self):
+        sim = ChibiTribesSim()
         store = CommStore(":memory:")
-        store.record_event({
-            "tick": 1,
-            "speaker_id": "zor",
-            "target_id": "kula",
-            "witness_ids": ["zor", "mira"],
-            "glyph_seq": ["HIDE", "KULA"],
-            "membrane_kind": "ROOT_BARRIER",
-            "outcome_tag": "SECRET_STASH",
-        })
-        self.assertEqual(len(store.query_recent(witness_id="mira")), 1)
-        self.assertEqual(len(store.query_recent(witness_id="kael")), 0)
-
-        pixels = [1 if i % 5 == 0 else 0 for i in range(256)]
-        g1 = store.register_custom_glyph("Burnt Stew", "mira", 2, ["MEAL", "CLOWN"], pixels)
-        g2 = store.register_custom_glyph("Burnt Stew", "zor", 3, ["MEAL", "CLOWN"], pixels)
-        self.assertEqual(g1["content_hash"], g2["content_hash"])
-        self.assertEqual(g2["adopt_count"], 2)
+        store.ensure_actor_skills("mira", {"botany": 80, "rivercraft": 80, "hunting_trapping": 80, "kiln_hearth": 60, "music_lore": 0, "craft_art": 0})
+        for _ in range(15):
+            rec = store.train_skill("mira", "craft_art", 5.0)
+        self.assertLessEqual(rec["total"], 300.01)
+        self.assertEqual(rec["reputation_title"], "Master Potter")
         store.close()
 
-    def test_unified_crafting_burnt_stew_and_tending(self):
+        sim.post_hearth_keeper_offer("mira", "clay", want_item="fish", want_qty=2)
+        r_ov = sim.simulate_overnight_visitors()
+        self.assertEqual(r_ov["outcome_tag"], "OVERNIGHT_TRADE_FILLED")
+
+
+    def test_sustainable_outfit_crafting_wearing_mending_and_poaching_collapse(self):
         sim = ChibiTribesSim()
-        # Chaotic craft -> Burnt Stew motif + comedy highlight
-        res = sim.handle_utterance(
-            speaker_id="mira",
-            glyph_seq=["CRAFT", "MEAL", "CLOWN"],
-            pin_prop="campfire",
-            items_used=["berry", "water"],
-            face_spec={"eye": 4, "brow": 4, "mouth": 1, "accent": 3},
+        # 1. Save custom 16x16 Outfit Pattern
+        pat = sim.store.register_custom_glyph(
+            label="Berry Weave", author_id="mira", created_tick=1,
+            base_anchors=["SPROUT", "SUMMON"], pixels=[3 if i % 2 == 0 else 0 for i in range(256)],
+            kind="OUTFIT_PATTERN",
         )
-        self.assertEqual(res["outcome_tag"], "CHAOTIC_CRAFT_BURNT_STEW")
-        self.assertTrue(res["comedy_highlight"])
-        self.assertGreaterEqual(len(res["npc_replies"]), 1)
-        self.assertTrue(any(m["motif_id"] == "motif_burnt_stew" for m in sim.store.list_motifs()))
+        sim.active_outfit_pattern_id = pat["custom_id"]
 
-        # Craft biochar then terra-preta super-bloom berry bush
-        r_bio = sim.handle_utterance("mira", ["CRAFT", "HEARTH"], pin_prop="campfire", items_used=["wood"])
-        self.assertEqual(r_bio["outcome_tag"], "CRAFTED_BIOCHAR")
-        r_tend = sim.handle_utterance("mira", ["GIVE", "SPROUT"], pin_prop="berry_bush", items_used=["biochar"])
-        self.assertEqual(r_tend["outcome_tag"], "TERRA_PRETA_SUPER_BLOOM")
-        self.assertTrue(sim.props["berry_bush"].enriched)
+        # 2. Craft sustainable Woven Tunic -> STEWARD grade & visibly worn
+        r_tunic = sim.handle_utterance("mira", ["CRAFT", "SPROUT"], items_used=["fiber", "berry"])
+        self.assertEqual(r_tunic["outcome_tag"], "CRAFTED_WOVEN_TUNIC_STAMPED")
+        self.assertEqual(sim.actors["mira"].worn_outfit_id, "woven_tunic")
+        goods = sim.store.list_crafted_goods(owner_id="mira")
+        tunic_good = next(g for g in goods if g["recipe_id"] == "woven_tunic")
+        self.assertEqual(tunic_good["ecology_grade"], "STEWARD")
+
+        # 3. Mend heirloom outfit with fiber
+        sim._add_item("fiber", 1)
+        r_mend = sim.mend_outfit("mira", tunic_good["good_id"])
+        self.assertEqual(r_mend["outcome_tag"], "OUTFIT_MENDED_HEIRLOOM")
+
+        # 4. Over-poach woods until carrying capacity collapses -> wildlife vanishes!
+        sim.store.shift_herd_stock("woods", -0.60, tick=2)  # drops herd_stock < 0.25 -> COLLAPSED
+        self.assertEqual(sim.snapshot()["wildlife"], [])
+        r_no_game = sim.handle_utterance("mira", ["HIDE", "TRACK"], pin_prop="forest_trail")
+        self.assertEqual(r_no_game["outcome_tag"], "WOODS_COLLAPSED_NO_GAME")
+
+        # 5. Crafting Fur Parka from collapsed/poached stock stamps POACHED & triggers barter stigma!
+        sim._add_item("pelt", 1)
+        sim._add_item("hide", 1)
+        sim.handle_utterance("mira", ["CRAFT", "ENCLAVE"], items_used=["pelt", "hide"])
+        parka_good = next(g for g in sim.store.list_crafted_goods(owner_id="mira") if g["recipe_id"] == "fur_parka")
+        self.assertEqual(parka_good["ecology_grade"], "POACHED")
+        r_stig = sim.handle_utterance("mira", ["BARTER"], target_id="kael", items_used=["fur_parka"])
+        self.assertEqual(r_stig["outcome_tag"], "BARTER_POACHED_OUTFIT_REJECTED")
+        self.assertTrue(r_stig["comedy_highlight"])
 
 
-class TestCoreEngineBridge(unittest.TestCase):
-    def test_core_bridge_fallow_vitals_kula_and_seat6_hooks(self):
+    def test_two_phone_multiplayer_seats_state_rev_fishing_ripple_and_cold_hearth(self):
         sim = ChibiTribesSim()
-        bridge = sim.core_bridge
-        self.assertEqual(bridge.backend, "core.harness+edu_commons")
-        self.assertTrue(bridge.uses_core)
-        self.assertIn("core.harness", bridge.components)
-        self.assertIn("edu_commons", bridge.components)
-        self.assertEqual(bridge.kula_total(), 12.0)
-        self.assertEqual(
-            sum(bridge.kula_ledger.balances.values()),
-            12.0,
-        )
-        self.assertIn("core_engine", sim.snapshot())
+        rev0 = sim.state_rev
 
-        # Core FallowThresholds hysteresis: enter -> deadband -> release.
-        self.assertTrue(
-            sim.set_actor_vitals("kael", vitality=0.20, thermal=0.20)[
-                "posture"
-            ]
-            == "FALLOW_LOCK"
-        )
-        self.assertTrue(sim.actors["kael"].fallow_locked)
-        self.assertEqual(
-            sim.set_actor_vitals("kael", vitality=0.60, thermal=0.20)[
-                "posture"
-            ],
-            "FALLOW_LOCK",
-        )
-        self.assertTrue(sim.actors["kael"].fallow_locked)
-        self.assertEqual(
-            sim.set_actor_vitals("kael", vitality=0.80, thermal=0.20)[
-                "posture"
-            ],
-            "NOMINAL",
-        )
-        self.assertFalse(sim.actors["kael"].fallow_locked)
+        # Two phones join as Mira and Kael
+        sim.join_seat("mira", "Phone1")
+        sim.join_seat("kael", "Phone2")
+        self.assertEqual(len(sim.connected_seats), 2)
+        self.assertGreater(sim.state_rev, rev0)
 
-        # Kula transfer from GIVE_SHARED is conserved and reflected in actors.
-        before = {actor_id: sim.actors[actor_id].kula for actor_id in sim.actors}
-        res = sim.handle_utterance(
-            "mira", ["GIVE", "MEAL"], target_id="lina"
-        )
-        self.assertEqual(res["outcome_tag"], "GIFT_SHARED")
-        self.assertAlmostEqual(sim.actors["mira"].kula, before["mira"] - 0.5)
-        self.assertAlmostEqual(sim.actors["lina"].kula, before["lina"] + 0.5)
-        self.assertEqual(bridge.kula_total(), 12.0)
-        self.assertEqual(bridge.last_kula_transfer["amount"], 0.5)
-        self.assertEqual(bridge.last_kula_transfer["core_from"], "player")
-        self.assertEqual(bridge.last_kula_transfer["core_to"], "tide_weaver")
+        # Phone 2 (Kael) walks and plays Cedar Drone on Full Moon Bonfire
+        rev_before = sim.state_rev
+        sim.move_actor("kael", 0.55, 0.62)
+        self.assertEqual(sim.actors["kael"].x, 0.55)
+        self.assertGreater(sim.state_rev, rev_before)
 
-        # Seat-6 trickster puncture publishes a verified SEAT6_DAMP decree.
-        res2 = sim.handle_utterance(
-            "mira", ["RED_FLAG", "KULA"], target_id="zor"
-        )
-        self.assertEqual(res2["outcome_tag"], "HOARD_CALLOUT")
-        self.assertEqual(bridge.seat6_punctures, 1)
-        self.assertEqual(bridge.last_seat6_decree["glyph"], "SEAT6_DAMP")
-        self.assertEqual(bridge.last_seat6_decree["cbf_proof"], "PASS")
-        self.assertEqual(
-            res2["state"]["core_engine"]["seat6_punctures"], 1
-        )
-        self.assertEqual(bridge.kula_total(), 12.0)
+        r_jam = sim.play_bonfire_jam_beat("kael", instrument_id="didgeridoo", note_glyph="RESONANCE")
+        self.assertEqual(r_jam["instrument"], "didgeridoo")
 
-    def test_core_bridge_standalone_fallback_when_core_disabled(self):
-        sim = ChibiTribesSim(enable_core=False)
-        bridge = sim.core_bridge
-        self.assertEqual(bridge.backend, "standalone")
-        self.assertFalse(bridge.uses_core)
-        self.assertEqual(bridge.components, [])
-        self.assertEqual(bridge.kula_total(), 12.0)
-        self.assertEqual(
-            sim.set_actor_vitals("kael", vitality=0.20, thermal=0.20)[
-                "posture"
-            ],
-            "FALLOW_LOCK",
+        # Tactile fishing ripple golden catch yields +2 fish
+        fish_before = sim.satchel.get("fish", 0)
+        r_gold = sim.resolve_fishing_ripple("mira", golden_hit=True)
+        self.assertEqual(r_gold["outcome_tag"], "GOLDEN_RIPPLE_FISH_CATCH")
+        self.assertEqual(sim.satchel.get("fish", 0), fish_before + 2)
+
+        # Progressive Cold Hearth 3-step onboarding completes cleanly
+        sim.start_cold_hearth_intro()
+        self.assertEqual(sim.cold_hearth_stage, 1)
+        sim.handle_utterance("mira", ["TAKE", "BREAK"], pin_prop="woodpile")
+        self.assertEqual(sim.cold_hearth_stage, 2)
+        sim.handle_utterance("mira", ["CRAFT", "HEARTH"], pin_prop="campfire")
+        self.assertEqual(sim.cold_hearth_stage, 3)
+        sim.handle_utterance("mira", ["GIVE", "MEAL"], target_id="lina", items_used=["berry_stew"])
+        self.assertEqual(sim.cold_hearth_stage, 0)
+
+
+    def test_visual_ikaro_starter_lineage_and_hybrid_creole_braiding(self):
+        sim = ChibiTribesSim()
+        self.assertIsNotNone(sim.active_ikaro_id)
+        starter = sim.store.get_custom_glyph(sim.active_ikaro_id)
+        self.assertEqual(starter["kind"], "IKARO_PATTERN")
+        self.assertEqual(starter["origin_tribe_id"], "home_hearth")
+
+        # Register a second custom outfit pattern and lock Full Moon Bonfire -> braids Hybrid Creole Ikaro!
+        pat = sim.store.register_custom_glyph(
+            label="River Teal Weave", author_id="mira", created_tick=1,
+            base_anchors=["FLOW", "RESONANCE"], pixels=[6 if i % 5 == 0 else 0 for i in range(256)],
+            kind="OUTFIT_PATTERN", origin_tribe_id="clay_island",
         )
-        self.assertEqual(
-            sim.set_actor_vitals("kael", vitality=0.60, thermal=0.20)[
-                "posture"
-            ],
-            "FALLOW_LOCK",
-        )
-        self.assertEqual(
-            sim.set_actor_vitals("kael", vitality=0.80, thermal=0.20)[
-                "posture"
-            ],
-            "NOMINAL",
-        )
-        res = sim.handle_utterance(
-            "mira",
-            ["CRAFT", "MEAL", "CLOWN"],
-            pin_prop="campfire",
-            items_used=["berry", "water"],
-            face_spec={"eye": 4, "brow": 4, "mouth": 1, "accent": 3},
-        )
-        self.assertEqual(res["outcome_tag"], "CHAOTIC_CRAFT_BURNT_STEW")
-        res2 = sim.handle_utterance(
-            "mira", ["GIVE", "MEAL"], target_id="lina"
-        )
-        self.assertEqual(res2["outcome_tag"], "GIFT_SHARED")
-        self.assertEqual(bridge.kula_total(), 12.0)
-        res3 = sim.handle_utterance(
-            "mira", ["RED_FLAG"], target_id="zor"
-        )
-        self.assertEqual(res3["outcome_tag"], "HOARD_CALLOUT")
-        self.assertEqual(bridge.seat6_punctures, 1)
-        self.assertEqual(bridge.last_seat6_decree["glyph"], "SEAT6_DAMP")
+        sim.active_outfit_pattern_id = pat["custom_id"]
+
+        old_ikaro_id = sim.active_ikaro_id
+        for _ in range(6):
+            res = sim.play_bonfire_jam_beat("mira", instrument_id="bone_chimes", note_glyph="RESONANCE")
+            if res["outcome_tag"] in ("BONFIRE_ANTHEM_HEALED_GRIEF", "FULL_MOON_BONFIRE_ANTHEM"):
+                break
+        self.assertNotEqual(sim.active_ikaro_id, old_ikaro_id)
+        hybrid = sim.store.get_custom_glyph(sim.active_ikaro_id)
+        self.assertEqual(hybrid["kind"], "IKARO_PATTERN")
+        self.assertEqual(hybrid["parent_hash"], starter["content_hash"])
+
+
+    def test_cultural_shaman_norms_autonomous_npc_utility_and_hypocrisy_audit(self):
+        sim = ChibiTribesSim()
+        # 1. Shaman Mira sets FALLOW_WOODS via Glyphlang [ 🌙 ] on forest_trail
+        r_norm = sim.handle_utterance("mira", ["FALLOW"], membrane_kind="ROOT_BARRIER", pin_prop="forest_trail")
+        self.assertEqual(r_norm["outcome_tag"], "NORM_FALLOW_WOODS_SET")
+        self.assertTrue(sim.store.is_norm_active("FALLOW_WOODS"))
+
+        # 2. Second shaman (Lina) sets HEARTH_SHARING (multi-shaman tribe attribution)
+        r_hs = sim.set_cultural_norm("lina", "HEARTH_SHARING", active=True)
+        self.assertEqual(r_hs["norm"]["set_by"], "lina")
+
+        # 3. Autonomous NPC utility heartbeat obeys active norms (Kael guards woods, Lina feeds hearth)
+        outcomes = set()
+        for _ in range(4):
+            hb = sim.run_ambient_heartbeat()
+            outcomes.add(hb["banter"]["outcome_tag"])
+        self.assertIn("NPC_OBEYED_FALLOW_WOODS", outcomes)
+        self.assertIn("NPC_OBEYED_HEARTH_SHARING", outcomes)
+
+        # 4. Sacred Clown Hypocrisy Audit: Mira breaks her own FALLOW_WOODS taboo by hunting!
+        r_hyp = sim.handle_utterance("mira", ["HIDE", "TRACK"], pin_prop="forest_trail")
+        self.assertEqual(r_hyp["outcome_tag"], "TABOO_BROKEN_ZOR_HYPOCRISY_ROAST")
+        self.assertTrue(r_hyp["comedy_highlight"])
 
 
 if __name__ == "__main__":

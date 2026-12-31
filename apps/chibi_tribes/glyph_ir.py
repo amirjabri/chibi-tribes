@@ -1,6 +1,6 @@
-"""Canonical 64-symbol Glyphlang IR, parser, and compact <=32B binary wire codec.
+"""Canonical 64-symbol Glyphlang IR (v3), parser, and 22-byte binary wire codec.
 
-Pure Python standard library. Synchronized with assets/atlas_manifest.json.
+Pure Python standard library. Synchronized with assets/atlas_manifest.json (v3.0.0).
 """
 from __future__ import annotations
 
@@ -29,13 +29,15 @@ MEMBRANE_CODES: list[str] = [m["id"] for m in MANIFEST["membranes"]]
 MEMBRANE_TO_ID: dict[str, int] = {m: i for i, m in enumerate(MEMBRANE_CODES)}
 ID_TO_MEMBRANE: dict[int, str] = {i: m for i, m in enumerate(MEMBRANE_CODES)}
 
-TONE_IDS: set[str] = {g["code"] for g in MANIFEST["glyphs"] if g["id"] >= 51}
+TONE_IDS: set[str] = {
+    "SIDE_EYE", "CLOWN", "SALUTE", "SPECTATE", "RED_FLAG",
+    "LET_COOK", "MIND_BLOWN", "PLEA", "THIS_IS_FINE",
+}
 
-# Common near-miss LLM/user emojis -> canonical code
-SYNONYM_MAP: dict[str, str] = {v: k for k, v in CANONICAL_EMOJI.items()}
+SYNONYM_MAP: dict[str, str] = {v.replace("\ufe0f", ""): k for k, v in CANONICAL_EMOJI.items()}
 SYNONYM_MAP.update({
     "🏕": "HEARTH", "🪵": "HEARTH", "🕯": "HEARTH",
-    "😴": "FALLOW", "💤": "FALLOW", "🛏": "FALLOW",
+    "😴": "FALLOW", "💤": "FALLOW", "🛏": "FALLOW", "🌕": "FALLOW",
     "🌿": "SPROUT", "🍀": "SPROUT", "🌾": "SPROUT",
     "🍖": "MEAL", "🍎": "MEAL", "🍲": "MEAL",
     "🌊": "FLOW", "💦": "FLOW",
@@ -43,11 +45,17 @@ SYNONYM_MAP.update({
     "🏡": "ENCLAVE", "🛖": "ENCLAVE",
     "🎁": "KULA", "🌰": "KULA",
     "❤": "VITALITY", "💚": "VITALITY",
-    "♨": "HEAT", "🥵": "HEAT",
+    "♨": "HEAT", "🥵": "HEAT", "🫠": "HEAT",
     "🌬": "BREATH", "🍃": "BREATH",
     "🌩": "PUNCTURE", "⚠": "PUNCTURE",
     "->": "FLOW_FWD", "<-": "FLOW_BACK",
-    "🤢": "TOXIN", "☣": "TOXIN",
+    "🤢": "TOXIN", "☣": "TOXIN", "💀": "TOXIN",
+    "🤨": "SIDE_EYE",
+    "😤": "RED_FLAG",
+    "🎣": "FISH", "🐠": "FISH",
+    "⛵": "BOAT", "🚣": "BOAT",
+    "🕸": "TRAP",
+    "💱": "BARTER",
 })
 
 SORTED_SYMBOLS = sorted(SYNONYM_MAP.keys(), key=len, reverse=True)
@@ -138,7 +146,8 @@ def tokenize(text: str) -> tuple[list[Token], list[tuple[str, str]]]:
 
         if matched_sym is not None:
             canon = SYNONYM_MAP[matched_sym]
-            if matched_sym != CANONICAL_EMOJI[canon]:
+            canon_sym = CANONICAL_EMOJI[canon].replace("\ufe0f", "")
+            if matched_sym != canon_sym:
                 folds.append((matched_sym, canon))
             i += len(matched_sym)
             entity = None
@@ -263,20 +272,6 @@ def render_canonical(nodes: tuple[object, ...]) -> str:
     return " ".join(parts)
 
 
-# ---------------------------------------------------------------------------
-# Compact Binary Wire Codec (<= 24 bytes per 4-channel utterance for Mesh/LoRa)
-# ---------------------------------------------------------------------------
-# Layout (22 bytes fixed):
-#   B  version (1)
-#   I  lamport_clock (4)
-#   H  speaker_hash16 (2)
-#   H  target_hash16 (2)
-#   B  pose_id (1)
-#   H  packed_face (eye:4 | brow:4 | mouth:4 | accent:4) (2)
-#   B  membrane_and_len (membrane_id:4 | glyph_count:4) (1)
-#   4B glyph_ids[0..3] (0..127, 255=empty) (4)
-#   B  world_pin_id (0=none, 1..255) (1)
-#   I  crc32_short (4)
 WIRE_FMT = "!BIHHBHB4BBI"
 WIRE_VERSION = 1
 

@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "9.0.0",
   "atlas_grid": {
     "cols": 8,
     "rows": 8,
@@ -12,7 +12,7 @@
       "id": "AURA_SKIN",
       "open": "(",
       "close": ")",
-      "label": "Say / Share",
+      "label": "Say / Open",
       "tone_contour": "neutral"
     },
     {
@@ -26,21 +26,21 @@
       "id": "ROOT_BARRIER",
       "open": "[",
       "close": "]",
-      "label": "Seal / Taboo",
+      "label": "Lock / Taboo",
       "tone_contour": "low_thud"
     },
     {
       "id": "OSMOTIC_VEIL",
       "open": "{",
       "close": "}",
-      "label": "Filter / Soft",
+      "label": "Filter / Friends",
       "tone_contour": "soft_bell"
     },
     {
       "id": "SANCTUARY_SHELL",
       "open": "(*",
       "close": "*)",
-      "label": "Sanctuary Pact",
+      "label": "Sanctuary / Sing",
       "tone_contour": "warm_triad"
     }
   ],
@@ -50,63 +50,63 @@
       "code": "HEARTH",
       "emoji": "🔥",
       "cat": "world",
-      "desc": "Campfire, cooking, warmth"
+      "desc": "Campfire, cooking, hearth upgrade"
     },
     {
       "id": 1,
       "code": "FALLOW",
       "emoji": "🌙",
       "cat": "world",
-      "desc": "Rest, sleep, dream cycle"
+      "desc": "Rest, full moon, dream cycle"
     },
     {
       "id": 2,
       "code": "SPROUT",
       "emoji": "🌱",
       "cat": "world",
-      "desc": "Wild plants, foraging, growth"
+      "desc": "Gardening, wild plants, cuttings"
     },
     {
       "id": 3,
       "code": "MEAL",
       "emoji": "🥣",
       "cat": "world",
-      "desc": "Prepared stew, food, hunger relief"
+      "desc": "Prepared stew, feast, hunger relief"
     },
     {
       "id": 4,
       "code": "FLOW",
       "emoji": "💧",
       "cat": "world",
-      "desc": "Clean water, stream, tending"
+      "desc": "Clean water, stream, irrigation"
     },
     {
       "id": 5,
       "code": "THRESHOLD",
       "emoji": "🚪",
       "cat": "world",
-      "desc": "Gate, border, rite of passage"
+      "desc": "Border, camp gate, passage"
     },
     {
       "id": 6,
       "code": "ENCLAVE",
       "emoji": "⛺",
       "cat": "world",
-      "desc": "Shelter, tent, home enclave"
+      "desc": "Shelter, lodge, tent upgrade"
     },
     {
       "id": 7,
       "code": "COMMONS",
       "emoji": "🧺",
       "cat": "world",
-      "desc": "Shared storehouse, harvest pool"
+      "desc": "Shared storehouse, harvest basket"
     },
     {
       "id": 8,
       "code": "TOXIN",
       "emoji": "☠",
       "cat": "world",
-      "desc": "Spoiled, poison, rot, danger"
+      "desc": "Spoiled, poison, wrecked, danger"
     },
     {
       "id": 9,
@@ -120,21 +120,21 @@
       "code": "OTHER",
       "emoji": "👤",
       "cat": "world",
-      "desc": "Target character"
+      "desc": "Target companion or visitor"
     },
     {
       "id": 11,
       "code": "PARALLEL",
       "emoji": "👥",
       "cat": "world",
-      "desc": "Group, together, follow"
+      "desc": "Together, co-op crew, follow"
     },
     {
       "id": 12,
       "code": "THREAT",
       "emoji": "🐺",
       "cat": "world",
-      "desc": "Predator, ambush, danger"
+      "desc": "Wild game, predator, hunt target"
     },
     {
       "id": 13,
@@ -155,7 +155,7 @@
       "code": "VITALITY",
       "emoji": "💛",
       "cat": "world",
-      "desc": "Life force, HP, stamina"
+      "desc": "Life force, stamina, warmth"
     },
     {
       "id": 16,
@@ -176,14 +176,14 @@
       "code": "WITNESS",
       "emoji": "👁",
       "cat": "world",
-      "desc": "Observe, witness, memory"
+      "desc": "Observe, witness, shared memory"
     },
     {
       "id": 19,
       "code": "SOUL_BUD",
       "emoji": "🌸",
       "cat": "world",
-      "desc": "Hope, curiosity, thaw"
+      "desc": "Hope, bloom, emotional thaw"
     },
     {
       "id": 20,
@@ -204,84 +204,84 @@
       "code": "TRIAD",
       "emoji": "🔺",
       "cat": "world",
-      "desc": "3-party council, witness bond"
+      "desc": "3-party council, singing triad"
     },
     {
       "id": 23,
       "code": "GIVE",
       "emoji": "🤲",
       "cat": "verbs",
-      "desc": "Offer, share, water, apply"
+      "desc": "Offer, place item, water, enrich"
     },
     {
       "id": 24,
       "code": "TAKE",
       "emoji": "✊",
       "cat": "verbs",
-      "desc": "Gather, harvest, claim"
+      "desc": "Harvest, pick up, swipe unlocked"
     },
     {
       "id": 25,
       "code": "CRAFT",
       "emoji": "🔨",
       "cat": "verbs",
-      "desc": "Cook, build, brew, craft"
+      "desc": "Cook, build shelter, craft gear"
     },
     {
       "id": 26,
       "code": "HIDE",
       "emoji": "🫥",
       "cat": "verbs",
-      "desc": "Stealth, conceal, stash"
+      "desc": "Stealth hunt, sneak, whisper"
     },
     {
       "id": 27,
       "code": "TRACK",
       "emoji": "🐾",
       "cat": "verbs",
-      "desc": "Scout, forage trail, search"
+      "desc": "Hunt tracks, scout woods, search"
     },
     {
       "id": 28,
       "code": "HOLD",
       "emoji": "✋",
       "cat": "verbs",
-      "desc": "Wait, hold position, pause"
+      "desc": "Wait, lock down, hold position"
     },
     {
       "id": 29,
       "code": "MEND",
       "emoji": "🩹",
       "cat": "verbs",
-      "desc": "Heal, soothe, repair"
+      "desc": "Heal, soothe, apologize/repair"
     },
     {
       "id": 30,
       "code": "BREAK",
       "emoji": "🪓",
       "cat": "verbs",
-      "desc": "Chop, clear, break barrier"
+      "desc": "Chop timber, clear brush, break"
     },
     {
       "id": 31,
       "code": "SUMMON",
       "emoji": "✨",
       "cat": "tactics",
-      "desc": "Spirit call, ritual spark"
+      "desc": "Spirit call, art stamp, bloom"
     },
     {
       "id": 32,
       "code": "DUAL_TECH",
       "emoji": "⚔",
       "cat": "tactics",
-      "desc": "Co-op combo strike"
+      "desc": "Co-op hunt flank or combo"
     },
     {
       "id": 33,
       "code": "TOTEM_STANCE",
       "emoji": "🗿",
       "cat": "tactics",
-      "desc": "Guard posture, tank"
+      "desc": "Guard posture, steadfast tank"
     },
     {
       "id": 34,
@@ -295,77 +295,77 @@
       "code": "AURA_VEIL",
       "emoji": "🛡",
       "cat": "tactics",
-      "desc": "Shield buff, ward"
+      "desc": "Shield buff, camp protection"
     },
     {
       "id": 36,
       "code": "RESONANCE",
       "emoji": "🎵",
       "cat": "tactics",
-      "desc": "Harmony, phase-lock"
+      "desc": "Singing circle, melody, harmony"
     },
     {
       "id": 37,
       "code": "OVERDRIVE",
       "emoji": "💥",
       "cat": "tactics",
-      "desc": "Limit break, climax"
+      "desc": "Climax bloom, full-moon crescendo"
     },
     {
       "id": 38,
       "code": "TRIBAL_PACT",
       "emoji": "🤝",
       "cat": "tactics",
-      "desc": "Oath, alliance, truce"
+      "desc": "Barter deal, oath, truce"
     },
     {
       "id": 39,
       "code": "MYCELIAL_WEB",
       "emoji": "🍄",
       "cat": "tactics",
-      "desc": "Camp-wide broadcast"
+      "desc": "Camp-wide broadcast, ecology web"
     },
     {
       "id": 40,
       "code": "FLOW_FWD",
       "emoji": "➡",
       "cat": "verbs",
-      "desc": "Direction toward"
+      "desc": "Travel / offer toward"
     },
     {
       "id": 41,
       "code": "FLOW_BACK",
       "emoji": "⬅",
       "cat": "verbs",
-      "desc": "Pull / receive from"
+      "desc": "Receive / return from"
     },
     {
       "id": 42,
       "code": "UMBILICAL",
       "emoji": "💞",
       "cat": "verbs",
-      "desc": "Care tether, empathy link"
+      "desc": "Care tether, friendship bond"
     },
     {
       "id": 43,
       "code": "ROOT_TETHER",
       "emoji": "🔗",
       "cat": "verbs",
-      "desc": "Anchor, sworn duty"
+      "desc": "Lock down, moor canoe, sworn duty"
     },
     {
       "id": 44,
       "code": "PHASE_BRAID",
       "emoji": "🪢",
       "cat": "verbs",
-      "desc": "Sync, turn-taking braid"
+      "desc": "Kuramoto sync, co-op net haul"
     },
     {
       "id": 45,
       "code": "CYCLE",
       "emoji": "🔄",
       "cat": "verbs",
-      "desc": "Habit, repeat cycle"
+      "desc": "Season, repeat, check traps"
     },
     {
       "id": 46,
@@ -386,7 +386,7 @@
       "code": "NEGATE",
       "emoji": "❌",
       "cat": "verbs",
-      "desc": "No, prohibit, refuse"
+      "desc": "No, refuse barter, taboo"
     },
     {
       "id": 49,
@@ -400,63 +400,63 @@
       "code": "WORLD_PIN",
       "emoji": "📍",
       "cat": "verbs",
-      "desc": "Dynamic world prop/NPC pin"
+      "desc": "Dynamic world prop/item/NPC pin"
     },
     {
       "id": 51,
       "code": "SIDE_EYE",
       "emoji": "👀",
       "cat": "tactics",
-      "desc": "Side-eye witness"
+      "desc": "Side-eye witness, suspicious look"
     },
     {
       "id": 52,
-      "code": "SUS",
-      "emoji": "🤨",
-      "cat": "tactics",
-      "desc": "Suspicious eyebrow"
+      "code": "FISH",
+      "emoji": "🐟",
+      "cat": "world",
+      "desc": "Fishing, river catch, smoked fish"
     },
     {
       "id": 53,
       "code": "CLOWN",
       "emoji": "🤡",
       "cat": "tactics",
-      "desc": "Goofy blunder / tease"
+      "desc": "Goofy blunder, trickster syncopation"
     },
     {
       "id": 54,
-      "code": "WRECKED",
-      "emoji": "💀",
-      "cat": "tactics",
-      "desc": "KO / totally wrecked"
+      "code": "BOAT",
+      "emoji": "🛶",
+      "cat": "world",
+      "desc": "Dugout canoe, paddle river & biomes"
     },
     {
       "id": 55,
-      "code": "MELTING",
-      "emoji": "🫠",
-      "cat": "tactics",
-      "desc": "Overheated / spent"
+      "code": "TRAP",
+      "emoji": "🪤",
+      "cat": "verbs",
+      "desc": "Set or check snare / fish weir"
     },
     {
       "id": 56,
       "code": "SALUTE",
       "emoji": "🫡",
       "cat": "tactics",
-      "desc": "On it / respect"
+      "desc": "Yes / agree / on it"
     },
     {
       "id": 57,
       "code": "SPECTATE",
       "emoji": "🍿",
       "cat": "tactics",
-      "desc": "Watching drama unfold"
+      "desc": "Watching camp drama unfold"
     },
     {
       "id": 58,
       "code": "RED_FLAG",
       "emoji": "🚩",
       "cat": "tactics",
-      "desc": "Taboo / hoarding alert"
+      "desc": "Hoarding / thief alert"
     },
     {
       "id": 59,
@@ -470,21 +470,21 @@
       "code": "MIND_BLOWN",
       "emoji": "🤯",
       "cat": "tactics",
-      "desc": "JEPA surprise spike"
+      "desc": "JEPA surprise spike / awe"
     },
     {
       "id": 61,
       "code": "PLEA",
       "emoji": "🙏",
       "cat": "tactics",
-      "desc": "Please / humble ask"
+      "desc": "Please / humble ask / thanks"
     },
     {
       "id": 62,
-      "code": "HUFF",
-      "emoji": "😤",
-      "cat": "tactics",
-      "desc": "Puffed cheek grudge"
+      "code": "BARTER",
+      "emoji": "⚖️",
+      "cat": "verbs",
+      "desc": "Woven-mat barter of crafted goods"
     },
     {
       "id": 63,
@@ -627,6 +627,66 @@
       "accent": 5
     }
   ],
+  "skills": {
+    "total_cap": 300.0,
+    "max_per_skill": 100.0,
+    "keys": [
+      "botany",
+      "rivercraft",
+      "hunting_trapping",
+      "kiln_hearth",
+      "music_lore",
+      "craft_art"
+    ],
+    "labels": {
+      "botany": "Botany",
+      "rivercraft": "Rivercraft",
+      "hunting_trapping": "Hunt & Trap",
+      "kiln_hearth": "Kiln & Hearth",
+      "music_lore": "Music & Lore",
+      "craft_art": "Craft & Art"
+    },
+    "mastery_titles": {
+      "botany": "Terra Preta Keeper",
+      "rivercraft": "River Ferryman",
+      "hunting_trapping": "Woods Tracker",
+      "kiln_hearth": "Hearth Master",
+      "music_lore": "Moon Cantor",
+      "craft_art": "Master Potter"
+    }
+  },
+  "seasons": [
+    "SPRING",
+    "SUMMER",
+    "AUTUMN",
+    "WINTER"
+  ],
+  "biomes": [
+    {
+      "id": "HOME_HEARTH",
+      "name": "Home Hearth",
+      "specialty": "berries & hearth",
+      "desc": "Main forest clearing, garden beds, shelter & campfire"
+    },
+    {
+      "id": "CLAY_ISLAND",
+      "name": "Clay Island",
+      "specialty": "potter's clay & fish",
+      "desc": "River shoals rich in potter's clay & deep-eddy fish"
+    },
+    {
+      "id": "CEDAR_MARSH",
+      "name": "Cedar Marsh",
+      "specialty": "herbs, pelts & timber",
+      "desc": "Misty marshland rich in medicinal herbs, cedar & game trails"
+    },
+    {
+      "id": "NEIGHBOR_CAMP",
+      "name": "Neighbor Camp",
+      "specialty": "trade mats & tavern songs",
+      "desc": "River trading cove for bartering hand-crafted art & singing"
+    }
+  ],
   "recipes": [
     {
       "id": "berry_stew",
@@ -637,11 +697,24 @@
         "water"
       ],
       "station": "campfire",
-      "chaos_result": "burnt_stew",
-      "effect": {
-        "vitality": 0.35,
-        "thermal": 0.1
-      }
+      "stampable": false,
+      "base_value": 2,
+      "max_uses": 2,
+      "skill": "kiln_hearth"
+    },
+    {
+      "id": "smoked_fish",
+      "name": "Smoked Fish",
+      "emoji": "🐟",
+      "inputs": [
+        "fish",
+        "wood"
+      ],
+      "station": "campfire",
+      "stampable": false,
+      "base_value": 3,
+      "max_uses": 2,
+      "skill": "kiln_hearth"
     },
     {
       "id": "herbal_salve",
@@ -652,11 +725,10 @@
         "water"
       ],
       "station": null,
-      "chaos_result": null,
-      "effect": {
-        "vitality": 0.25,
-        "thermal": -0.35
-      }
+      "stampable": false,
+      "base_value": 2,
+      "max_uses": 2,
+      "skill": "botany"
     },
     {
       "id": "calm_tea",
@@ -667,11 +739,10 @@
         "water"
       ],
       "station": "campfire",
-      "chaos_result": null,
-      "effect": {
-        "vitality": 0.2,
-        "thermal": -0.45
-      }
+      "stampable": false,
+      "base_value": 2,
+      "max_uses": 2,
+      "skill": "kiln_hearth"
     },
     {
       "id": "biochar",
@@ -681,10 +752,10 @@
         "wood"
       ],
       "station": "campfire",
-      "chaos_result": null,
-      "effect": {
-        "soil_boost": 3
-      }
+      "stampable": false,
+      "base_value": 2,
+      "max_uses": 1,
+      "skill": "botany"
     },
     {
       "id": "kula_vessel",
@@ -695,11 +766,422 @@
         "wood"
       ],
       "station": "campfire",
-      "chaos_result": null,
-      "effect": {
-        "kula_gift": 1,
-        "trust_boost": 0.25
-      }
+      "stampable": true,
+      "base_value": 4,
+      "max_uses": 5,
+      "skill": "craft_art"
+    },
+    {
+      "id": "tribal_drum",
+      "name": "Tribal Drum",
+      "emoji": "🥁",
+      "inputs": [
+        "hide",
+        "wood"
+      ],
+      "station": "campfire",
+      "stampable": true,
+      "base_value": 5,
+      "max_uses": 4,
+      "skill": "music_lore"
+    },
+    {
+      "id": "dugout_canoe",
+      "name": "Dugout Canoe",
+      "emoji": "🛶",
+      "inputs": [
+        "wood",
+        "wood"
+      ],
+      "station": null,
+      "stampable": true,
+      "base_value": 6,
+      "max_uses": 8,
+      "skill": "rivercraft"
+    },
+    {
+      "id": "cedar_flute",
+      "name": "Cedar Flute",
+      "emoji": "🪈",
+      "inputs": [
+        "wood",
+        "herb"
+      ],
+      "station": null,
+      "stampable": true,
+      "base_value": 4,
+      "max_uses": 6,
+      "skill": "music_lore"
+    },
+    {
+      "id": "gourd_rattle",
+      "name": "Seed Rattle",
+      "emoji": "🪇",
+      "inputs": [
+        "berry",
+        "wood"
+      ],
+      "station": null,
+      "stampable": true,
+      "base_value": 3,
+      "max_uses": 6,
+      "skill": "music_lore"
+    },
+    {
+      "id": "shell_chimes",
+      "name": "Shell Chimes",
+      "emoji": "🎐",
+      "inputs": [
+        "clay",
+        "fish"
+      ],
+      "station": "campfire",
+      "stampable": true,
+      "base_value": 5,
+      "max_uses": 6,
+      "skill": "music_lore"
+    },
+    {
+      "id": "cedar_drone",
+      "name": "Cedar Drone",
+      "emoji": "🪘",
+      "inputs": [
+        "wood",
+        "clay"
+      ],
+      "station": "campfire",
+      "stampable": true,
+      "base_value": 5,
+      "max_uses": 6,
+      "skill": "music_lore"
+    },
+    {
+      "id": "woven_tunic",
+      "name": "Woven Tunic",
+      "emoji": "👕",
+      "inputs": [
+        "fiber",
+        "berry"
+      ],
+      "station": null,
+      "stampable": true,
+      "wearable": true,
+      "sustainable": true,
+      "base_value": 4,
+      "max_uses": 5,
+      "skill": "craft_art",
+      "perk": "summer_cooling"
+    },
+    {
+      "id": "dyed_cloak",
+      "name": "Dyed Cloak",
+      "emoji": "🧥",
+      "inputs": [
+        "fiber",
+        "herb"
+      ],
+      "station": null,
+      "stampable": true,
+      "wearable": true,
+      "sustainable": true,
+      "base_value": 5,
+      "max_uses": 6,
+      "skill": "craft_art",
+      "perk": "barter_prestige"
+    },
+    {
+      "id": "ceremonial_sash",
+      "name": "Bonfire Sash",
+      "emoji": "🧣",
+      "inputs": [
+        "fiber",
+        "clay"
+      ],
+      "station": null,
+      "stampable": true,
+      "wearable": true,
+      "sustainable": true,
+      "base_value": 5,
+      "max_uses": 6,
+      "skill": "music_lore",
+      "perk": "bonfire_coupling"
+    },
+    {
+      "id": "fur_parka",
+      "name": "Fur Parka",
+      "emoji": "🥼",
+      "inputs": [
+        "pelt",
+        "hide"
+      ],
+      "station": null,
+      "stampable": true,
+      "wearable": true,
+      "sustainable": false,
+      "base_value": 8,
+      "max_uses": 7,
+      "skill": "hunting_trapping",
+      "perk": "winter_warmth"
+    }
+  ],
+  "perishability": {
+    "shelf_life": {
+      "fish": 1,
+      "meat": 1,
+      "berry": 2,
+      "berry_stew": 2,
+      "calm_tea": 5,
+      "herb": 5,
+      "smoked_fish": 6,
+      "herbal_salve": 6,
+      "wood": -1,
+      "clay": -1,
+      "water": -1,
+      "hide": -1,
+      "pelt": -1,
+      "biochar": -1,
+      "kula_vessel": -1,
+      "tribal_drum": -1,
+      "dugout_canoe": -1,
+      "burnt_stew": -1,
+      "spoiled_food": -1,
+      "cedar_flute": -1,
+      "gourd_rattle": -1,
+      "shell_chimes": -1,
+      "cedar_drone": -1,
+      "fiber": -1,
+      "woven_tunic": -1,
+      "dyed_cloak": -1,
+      "ceremonial_sash": -1,
+      "fur_parka": -1
+    },
+    "season_decay": {
+      "SPRING": 1,
+      "SUMMER": 2,
+      "AUTUMN": 1,
+      "WINTER": 0
+    },
+    "edible_items": [
+      "berry_stew",
+      "smoked_fish",
+      "fish",
+      "meat",
+      "berry",
+      "calm_tea"
+    ],
+    "fresh_perishables": [
+      "fish",
+      "meat",
+      "berry",
+      "berry_stew"
+    ]
+  },
+  "instruments": [
+    {
+      "id": "hand_drum",
+      "name": "Frame Drum",
+      "emoji": "🥁",
+      "role": "heartbeat_percussion",
+      "coupling_bonus": 0.14,
+      "upgrade_item": "tribal_drum",
+      "default_holder": "mira",
+      "desc": "Warm low skin thump & rim tap"
+    },
+    {
+      "id": "bamboo_flute",
+      "name": "Cedar Flute",
+      "emoji": "🪈",
+      "role": "pentatonic_melody",
+      "coupling_bonus": 0.12,
+      "upgrade_item": "cedar_flute",
+      "default_holder": "lina",
+      "desc": "Breathy river flute with gentle vibrato"
+    },
+    {
+      "id": "gourd_rattle",
+      "name": "Seed Rattle",
+      "emoji": "🪇",
+      "role": "syncopated_shaker",
+      "coupling_bonus": 0.1,
+      "upgrade_item": "gourd_rattle",
+      "default_holder": "zor",
+      "desc": "Crisp 16th-note shamanic shaker groove"
+    },
+    {
+      "id": "didgeridoo",
+      "name": "Cedar Drone",
+      "emoji": "🪘",
+      "role": "harmonic_drone",
+      "coupling_bonus": 0.15,
+      "upgrade_item": "cedar_drone",
+      "default_holder": "kael",
+      "desc": "Deep resonant overtone drone grounding the fire"
+    },
+    {
+      "id": "bone_chimes",
+      "name": "Shell Chimes",
+      "emoji": "🎐",
+      "role": "shimmer_overtones",
+      "coupling_bonus": 0.12,
+      "upgrade_item": "shell_chimes",
+      "default_holder": null,
+      "desc": "Sparkling pentatonic bells swelling with phase-lock"
+    },
+    {
+      "id": "throat_voice",
+      "name": "Tribe Chant",
+      "emoji": "🎵",
+      "role": "vocal_harmony",
+      "coupling_bonus": 0.1,
+      "upgrade_item": null,
+      "default_holder": null,
+      "desc": "Formant chibi voice shaped by facial expression"
+    }
+  ],
+  "ecology_domains": [
+    {
+      "id": "hearth",
+      "label": "Elder Hearth",
+      "emoji": "🔥"
+    },
+    {
+      "id": "river",
+      "label": "River Spirit",
+      "emoji": "💧"
+    },
+    {
+      "id": "soil",
+      "label": "Living Soil",
+      "emoji": "🌱"
+    },
+    {
+      "id": "woods",
+      "label": "Deep Woods",
+      "emoji": "🌲"
+    }
+  ],
+  "wildlife_guides": [
+    {
+      "id": "crow",
+      "name": "Gossip Crow",
+      "emoji": "🐦",
+      "biome": "HOME_HEARTH",
+      "x": 0.22,
+      "y": 0.14
+    },
+    {
+      "id": "otter",
+      "name": "River Otter",
+      "emoji": "🦦",
+      "biome": "HOME_HEARTH",
+      "x": 0.87,
+      "y": 0.34
+    },
+    {
+      "id": "stag",
+      "name": "Forest Stag",
+      "emoji": "🦌",
+      "biome": "CEDAR_MARSH",
+      "x": 0.2,
+      "y": 0.44
+    },
+    {
+      "id": "fox",
+      "name": "Trickster Fox",
+      "emoji": "🦊",
+      "biome": "CLAY_ISLAND",
+      "x": 0.32,
+      "y": 0.24
+    }
+  ],
+  "natural_dyes": [
+    {
+      "index": 0,
+      "name": "Erase",
+      "hex": "transparent",
+      "resource": null
+    },
+    {
+      "index": 1,
+      "name": "Charcoal",
+      "hex": "#1c130d",
+      "resource": "biochar"
+    },
+    {
+      "index": 2,
+      "name": "Fur Cream",
+      "hex": "#f4efe1",
+      "resource": "hide"
+    },
+    {
+      "index": 3,
+      "name": "Berry Crimson",
+      "hex": "#d94f56",
+      "resource": "berry"
+    },
+    {
+      "index": 4,
+      "name": "Clay Ochre",
+      "hex": "#d88a3d",
+      "resource": "clay"
+    },
+    {
+      "index": 5,
+      "name": "Moss Sage",
+      "hex": "#5ea85b",
+      "resource": "herb"
+    },
+    {
+      "index": 6,
+      "name": "River Teal",
+      "hex": "#57e2c2",
+      "resource": "water"
+    },
+    {
+      "index": 7,
+      "name": "Elder Plum",
+      "hex": "#8b5fbf",
+      "resource": "berry"
+    }
+  ],
+  "optional_atlases": {
+    "glyphs_64": "/assets/glyphs_64.png",
+    "chibi_bodies": "/assets/chibi_bodies.png",
+    "chibi_face_mixer": "/assets/chibi_face_mixer.png"
+  },
+  "ikaro_dye_to_instrument": {
+    "1": "hand_drum",
+    "2": "throat_voice",
+    "3": "gourd_rattle",
+    "4": "didgeridoo",
+    "5": "bamboo_flute",
+    "6": "bone_chimes",
+    "7": "throat_voice"
+  },
+  "cultural_norms": [
+    {
+      "id": "FALLOW_WOODS",
+      "label": "Woods Fallow Taboo",
+      "emoji": "🐾🌙",
+      "desc": "Pause hunting/trapping; Kael guards trail & herd_stock recovers faster"
+    },
+    {
+      "id": "FALLOW_RIVER",
+      "label": "River Rest Taboo",
+      "emoji": "💧🌙",
+      "desc": "Pause fishing; river spirit recovers reciprocity"
+    },
+    {
+      "id": "HEARTH_SHARING",
+      "label": "Hearth Sharing Ethos",
+      "emoji": "🔥🐚",
+      "desc": "NPCs prioritize communal hearth warmth & Social Storage"
+    },
+    {
+      "id": "RENEWABLE_CRAFT",
+      "label": "Renewable Fiber Ethos",
+      "emoji": "🧵🌿",
+      "desc": "NPCs tend fiber beds & favor Steward-grade outfits"
     }
   ]
 }

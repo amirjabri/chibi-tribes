@@ -1,7 +1,7 @@
 [project]
 name = "chibi-tribes"
-version = "0.1.0"
-description = "Tier 3 Chibi Tribes Glyphlang keyboard, crafting, and emergent social drama module"
+version = "0.9.0"
+description = "Tier 3 Chibi Tribes v9 — Cultural shaman ethos & taboo steering, autonomous NPC utility routines, visual ikaro synesthesia, live 2-phone SSE multiplayer, and sustainable outfits"
 requires-python = ">=3.10"
 dependencies = []
 

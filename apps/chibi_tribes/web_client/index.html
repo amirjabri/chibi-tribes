@@ -3,26 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Chibi Tribes — Glyphlang Keyboard</title>
+  <title>Chibi Tribes v9 — Live Tribal Shamanic Sandbox</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div class="phone-shell">
     <header class="topbar">
-      <div class="brand">CHIBI TRIBES</div>
+      <button class="seat-pill" id="seatBtn" title="Switch Tribe Seat for 2-Phone Multiplayer">
+        <span class="live-dot" id="liveDot"></span>
+        <span id="seatLabel">MIRA</span>
+      </button>
       <div class="top-actions">
-        <button class="btn-pill" id="dramaBtn">🎲 Drama</button>
-        <button class="btn-pill" id="comicBtn">📸 Comic</button>
-        <button class="btn-pill" id="logBtn">📊 Log</button>
+        <button class="btn-pill" id="singBtn" title="Full Moon Bonfire Instrument Circle">🌕 Sing</button>
+        <button class="btn-pill" id="tranceBtn" title="Spirit-Sight Trance & Omens">👁 Trance</button>
+        <button class="btn-pill" id="campBtn" title="Camp Skills, Ecology, Trade Mat & Log">🏕️ Camp</button>
+        <button class="btn-pill" id="comicBtn" title="4-Panel Pixel Comic">📸</button>
       </div>
     </header>
 
     <section class="clearing-wrap">
       <canvas id="clearingCanvas" width="360" height="270"></canvas>
+      <div class="biome-pill" id="biomePill" title="Tap to advance Season Cycle">
+        <span id="biomeLeft">SPRING • HOME HEARTH</span>
+        <span id="biomeRight">⏳ Next Cycle</span>
+      </div>
+      <div class="cold-banner" id="coldBanner" style="display:none;">
+        <span id="coldPrompt">🌧️ Cold Hearth: Tap Timber 🪵 -> Spark Hearth 🔥 -> Share Stew 🥣</span>
+        <button class="btn-pill" id="skipColdBtn">Skip</button>
+      </div>
       <div class="status-banner">
-        <span id="bannerText">Tap a prop or companion in the clearing, then weave glyphs.</span>
+        <span id="bannerText">Tap ground to walk, tap props/friends, or tap 🌕 Sing to jam!</span>
       </div>
     </section>
+
+    <section class="bonfire-bar" id="bonfireBar" style="display:none;"></section>
 
     <section class="satchel-bar" id="satchelBar"></section>
 
@@ -38,12 +52,12 @@
     <section class="smart-bar" id="smartBar"></section>
 
     <nav class="tab-row">
-      <button class="tab-btn" data-tab="recents" title="Recents & Slang">⭐</button>
+      <button class="tab-btn" data-tab="recents" title="11-Pillar Quick Bar">⭐</button>
       <button class="tab-btn" data-tab="face" title="Face Mixer">😊</button>
-      <button class="tab-btn active" data-tab="world" title="World & Ecology">🔥</button>
-      <button class="tab-btn" data-tab="verbs" title="Verbs & Links">🤲</button>
-      <button class="tab-btn" data-tab="tactics" title="Tactics & Memes">⚔</button>
-      <button class="tab-btn" data-tab="pad" title="16x16 Custom Pad">🎨</button>
+      <button class="tab-btn active" data-tab="world" title="World, Fish & Boat">🔥</button>
+      <button class="tab-btn" data-tab="verbs" title="Verbs, Trap & Barter">🤲</button>
+      <button class="tab-btn" data-tab="tactics" title="Music, Tactics & Memes">⚔</button>
+      <button class="tab-btn" data-tab="pad" title="16x16 Art, Slang & Outfit Pad">🎨</button>
     </nav>
 
     <section class="keyboard-body" id="keyboardBody"></section>

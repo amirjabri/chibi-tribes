@@ -1,14 +1,19 @@
-# Cline Workspace Rules — apps/chibi_tribes (Tier 3 Module)
+# Cline Workspace Rules — apps/chibi_tribes (Tier 3 Module, v9 — Cultural Shaman Ethos, Ikaro Synesthesia & 2-Phone SSE)
 
 ## Architectural Boundaries
 1. **Strict Tier Separation**: `apps/chibi_tribes` is a Tier 3 application module. NEVER modify Tier 0/1 core `shamanic_engine` invariants directly from this module. All integration flows through `sim_adapter.py`.
-2. **Pure-Stdlib Python Core**: Keep `glyph_ir.py`, `comm_store.py`, `sim_adapter.py`, and `tests/` pure Python 3.10+ standard library (zero mandatory pip dependencies). Optional dependencies (e.g., `websockets`, `fastapi`, `uvicorn`) belong strictly behind guarded imports in `server/`.
-3. **Local-First & Transport Agnostic**: Every client action MUST go through `web_client/transport.js` (`TransportAdapter`). Never hardcode server URLs or auto-incrementing database IDs into gameplay logic. Use peer-generated causal IDs `(author_id, lamport_clock)`.
-4. **Canonical IR Single Source of Truth**: All 64 core symbols, 5 membranes, 12 face presets, and crafting recipes MUST stay synchronized with `assets/atlas_manifest.json` and `glyph_ir.py`.
-5. **Deterministic Simulation**: Every utterance, crafting result, environmental tend action, and comedy trigger must be reproducible from the event log (`comm_events` + `sim_archive.jsonl`).
+2. **Pure-Stdlib Python Core**: Keep `glyph_ir.py`, `comm_store.py`, `sim_adapter.py`, `server/relay.py`, and `tests/` pure Python 3.10+ standard library (zero mandatory pip dependencies). Live room push uses stdlib SSE (`GET /api/stream`) + polling fallback. Must pass `tools/ast_lint.py`.
+3. **Strict 64-Tile Atlas & 22-Byte Wire Budget**: Never expand the core glyph lexicon past 64 IDs (0..63). User-drawn slang, Maker's Marks, 16x16 Outfit Patterns, and Visual Ikaros live in hot-swappable slots 64..127. Keep `pack_utterance_binary()` <= 24 bytes.
+4. **Local-First & Transport Agnostic**: Every client action flows through `web_client/transport.js` (`TransportAdapter`).
+5. **v9 Core Systems to Preserve**:
+   - **Cultural Shaman Norms (`tribal_norms`)**: Multi-shaman ethos/taboos (`FALLOW_WOODS`, `FALLOW_RIVER`, `HEARTH_SHARING`, `RENEWABLE_CRAFT`), autonomous NPC utility loop, and Zor's Sacred Clown hypocrisy audit.
+   - **Visual Ikaro Synesthesia**: 16x16 natural-dye sequencer (`IKARO_PATTERN`), animated 4-fold *kené* filigree, and Hybrid Creole *Ikaro* braiding on $r >= 0.85$.
+   - **Sustainable Outfits & Carrying Capacity**: Logistic `herd_stock` with multi-season collapse below `0.25`, renewable fiber, heirloom mending, and `STEWARD`/`POACHED` provenance.
+   - **Live 2-Phone SSE Sync & Hi-Bit 2D Rendering**: Multi-seat joining (`POST /api/join`), `GET /api/stream` SSE push, `imageSmoothingEnabled = false`, and `>= 44px` touch targets.
 
 ## Workflow Discipline (Plan Mode -> Act Mode)
-- Always inspect existing files before editing.
-- Keep edits minimal, atomic, and covered by `python3 -m unittest discover -s apps/chibi_tribes/tests`.
-- In `web_client/`, preserve crisp nearest-neighbor pixel rendering (`imageSmoothingEnabled = false`) on the clearing canvas and native-DPI touch targets (`>= 44px`) on the portrait Glyph Keyboard.
-- Never break the 1-tap `4-Panel Comic PNG` exporter or the `comm_events` JSON/SQLite logger.
+- Always read `apps/chibi_tribes/CLINE_INSTRUCTIONS.md` first.
+- Inspect existing files before editing; keep diffs minimal and atomic.
+- After EVERY milestone, run:
+  - `python3 -m unittest discover -s apps/chibi_tribes/tests -v`
+  - `python3 tools/ast_lint.py` (when present in parent repo)

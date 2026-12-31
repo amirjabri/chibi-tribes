@@ -1,26 +1,24 @@
 /**
- * 1-Tap 4-Panel Pixel Comic PNG Generator (960x720) + Mobile Share Sheet hook.
+ * 1-Tap 4-Panel Pixel Comic PNG Generator (960x720) + Mobile Share Sheet hook (v3).
  */
 import { drawChibiHead } from "./face_renderer.js";
 
-export function renderFourPanelComic(beats, glyphLookup) {
+export function renderFourPanelComic(beats, glyphLookup, headerStamp = "CHIBI TRIBES • CAMPFIRE CHRONICLE") {
   const canvas = document.createElement("canvas");
   canvas.width = 960;
   canvas.height = 720;
   const ctx = canvas.getContext("2d");
   ctx.imageSmoothingEnabled = false;
 
-  // Frame background
   ctx.fillStyle = "#0e1f17";
   ctx.fillRect(0, 0, 960, 720);
   ctx.strokeStyle = "#d9b25f";
   ctx.lineWidth = 4;
   ctx.strokeRect(10, 10, 940, 700);
 
-  // Title header
   ctx.fillStyle = "#d9b25f";
-  ctx.font = "bold 24px monospace";
-  ctx.fillText("CHIBI TRIBES • CAMPFIRE CHRONICLE", 28, 44);
+  ctx.font = "bold 22px monospace";
+  ctx.fillText(headerStamp, 28, 44);
 
   const recent = beats.slice(-4);
   const panels = [
@@ -45,15 +43,12 @@ export function renderFourPanelComic(beats, glyphLookup) {
       return;
     }
 
-    // Panel header
     ctx.fillStyle = "#d9b25f";
     ctx.font = "bold 15px monospace";
     ctx.fillText(`#${beat.tick || idx + 1}  ${(beat.speaker_id || "mira").toUpperCase()}`, px + 16, py + 26);
 
-    // Big chibi portrait
     drawChibiHead(ctx, px + 95, py + 150, 4.5, beat.speaker_id || "mira", beat.face_spec);
 
-    // Speech bubble
     const bx = px + 175, by = py + 76, bw = 246, bh = 115;
     ctx.fillStyle = "#f4efe1";
     ctx.fillRect(bx, by, bw, bh);
@@ -68,7 +63,6 @@ export function renderFourPanelComic(beats, glyphLookup) {
     ctx.font = "36px sans-serif";
     ctx.fillText(emojis || "✨", bx + 18, by + 70);
 
-    // Outcome caption footer
     ctx.fillStyle = "#57e2c2";
     ctx.font = "bold 14px monospace";
     ctx.fillText(beat.outcome_tag || "SPOKE", px + 16, py + ph - 18);
@@ -76,7 +70,7 @@ export function renderFourPanelComic(beats, glyphLookup) {
 
   ctx.fillStyle = "#a6b9ad";
   ctx.font = "14px monospace";
-  ctx.fillText("GLYPHLANG 4-CHANNEL ARCHIVE • PLAY & REPLY AT CHIBITRIBES", 28, 696);
+  ctx.fillText("GLYPHLANG v3 • LIVING TRIBAL SANDBOX • PLAY & REPLY AT CHIBITRIBES", 28, 696);
   return canvas;
 }
 
@@ -88,7 +82,7 @@ export async function shareOrDownloadComic(canvas) {
       await navigator.share({ title: "Chibi Tribes Chronicle", files: [file] });
       return "shared";
     } catch {
-      // User dismissed or unsupported — fall through to download
+      // Fallback to download
     }
   }
   const url = URL.createObjectURL(blob);

@@ -1,1 +1,1 @@
-"""Chibi Tribes — Tier 3 Glyphlang & Emergent Social JRPG Module."""
+"""Chibi Tribes v9 — Tier 3 Cultural Shaman Ethos & Autonomous Tribal Sandbox."""

@@ -1,9 +1,18 @@
 /**
- * Chibi Tribes — Unified Mobile-Portrait Glyphlang Keyboard, Crafting & Clearing App.
+ * Chibi Tribes v7 — Live 2-Phone Multiplayer, Tactile Micro-Play & Hi-Bit 2D Client.
  */
 import { HttpSyncTransport } from "./transport.js";
-import { playMembraneProsody, playKeyTap } from "./synth.js";
-import { drawChibiHead, drawChibiSprite } from "./face_renderer.js";
+import { loadOptionalAtlases } from "./atlas_loader.js";
+import {
+  playMembraneProsody,
+  playKeyTap,
+  playInstrument,
+  playSpiritSightDrone,
+  previewIkaroPattern,
+  startBonfireCircleLoop,
+  stopBonfireCircleLoop,
+} from "./synth.js";
+import { drawChibiHead, drawChibiSprite, drawPixelProp, PAD_PALETTE } from "./face_renderer.js";
 import { renderFourPanelComic, shareOrDownloadComic } from "./comic_exporter.js";
 
 const transport = new HttpSyncTransport("");
@@ -18,61 +27,194 @@ const MEM_WRAP = {
 };
 const SATCHEL_ICONS = {
   berry: "🍓", herb: "🌿", water: "💧", wood: "🪵", clay: "🧱",
-  berry_stew: "🥣", burnt_stew: "🍲🔥", herbal_salve: "🩹",
-  calm_tea: "🍵", biochar: "🪨", kula_vessel: "⚱️",
+  fish: "🐟", hide: "🦌", pelt: "🦊", meat: "🍖",
+  berry_stew: "🥣", burnt_stew: "🍲🔥", smoked_fish: "🐟🔥",
+  herbal_salve: "🩹", calm_tea: "🍵", biochar: "🪨",
+  kula_vessel: "⚱️", tribal_drum: "🥁", dugout_canoe: "🛶",
+  cedar_flute: "🪈", gourd_rattle: "🪇", shell_chimes: "🎐", cedar_drone: "🪘",
+  spoiled_food: "☠", fiber: "🧵", woven_tunic: "👕", dyed_cloak: "🧥", ceremonial_sash: "🧣", fur_parka: "🥼",
 };
 const PROP_POS = {
-  berry_bush: [0.16, 0.34],
-  herb_patch: [0.84, 0.32],
-  campfire:   [0.50, 0.56],
-  stream:     [0.86, 0.62],
-  woodpile:   [0.14, 0.62],
-  clay_bank:  [0.72, 0.82],
-  tent:       [0.24, 0.24],
+  berry_bush:       [0.14, 0.34],
+  herb_patch:       [0.72, 0.26],
+  campfire:         [0.50, 0.54],
+  stream:           [0.88, 0.52],
+  woodpile:         [0.14, 0.62],
+  clay_bank:        [0.74, 0.84],
+  tent:             [0.24, 0.20],
+  forest_trail:     [0.14, 0.84],
+  canoe_dock:       [0.86, 0.78],
+  petroglyph_stone: [0.50, 0.22],
 };
-const PAD_PALETTE = ["transparent", "#1c130d", "#f4efe1", "#e4665c", "#f0a943", "#6eb567", "#57e2c2", "#8b5fbf"];
+const BIOME_BG = {
+  HOME_HEARTH:   ["#22442e", "#3b4c32", "#3a89a8"],
+  CLAY_ISLAND:   ["#294a3c", "#5e4c3a", "#2f7da3"],
+  CEDAR_MARSH:   ["#1e3b34", "#32473b", "#2d6d82"],
+  NEIGHBOR_CAMP: ["#2b3d4a", "#4b4536", "#357f9e"],
+};
+const LIGHTING_TINT = {
+  DAWN: "rgba(255, 196, 130, 0.10)",
+  NOON: "rgba(0, 0, 0, 0.0)",
+  DUSK: "rgba(180, 82, 46, 0.16)",
+  MOON: "rgba(22, 30, 68, 0.34)",
+};
+const SEASON_EMOJI = { SPRING: "🌱", SUMMER: "☀️", AUTUMN: "🍂", WINTER: "❄️" };
 
 let manifest = null;
+let optionalAtlases = {};
 let glyphLookup = {};
+let instEmojiLookup = {};
+let customPixelLookup = {}; // custom_id -> 256-int array
 let simState = null;
 let commEvents = [];
+let mySeatId = localStorage.getItem("chibi_seat") || "mira";
 let activeTab = "world";
 let selectedMembrane = "AURA_SKIN";
 let selectedTarget = null;
 let selectedPin = null;
+let selectedWorldItemId = null;
+let selectedWildlifeId = null;
 let selectedSatchelItems = [];
 let composeGlyphs = [];
 let composeStartMs = 0;
 let backspaceCount = 0;
 let currentFace = { eye: 0, brow: 0, mouth: 0, accent: 0 };
-let liveBubbles = {}; // actor_id -> { emojis, membrane, until }
+let liveBubbles = {};
 let padPixels = new Array(256).fill(0);
 let padColor = 3;
+let beatPulseStep = 0;
+let ambientEnabled = true;
+
+// Smooth interpolated walking positions + tactile particles + 2-second fishing ripple state
+const renderPos = {}; // actor_id -> { x, y }
+const particles = []; // { x, y, vx, vy, color, size, life, maxLife }
+let fishingMini = null; // { phase: 'waiting'|'bite', x, y, startedAt, biteAt, expiresAt }
 
 const clearingCanvas = document.getElementById("clearingCanvas");
 const clearingCtx = clearingCanvas.getContext("2d");
 const facePreviewCanvas = document.getElementById("facePreviewCanvas");
 const facePreviewCtx = facePreviewCanvas.getContext("2d");
 
+function spawnParticles(nx, ny, color, count = 8, spread = 0.015) {
+  const w = clearingCanvas.width, h = clearingCanvas.height;
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x: nx * w + (Math.random() - 0.5) * 10,
+      y: ny * h + (Math.random() - 0.5) * 10,
+      vx: (Math.random() - 0.5) * spread * w,
+      vy: -0.4 - Math.random() * 1.1,
+      color,
+      size: 2 + Math.floor(Math.random() * 2),
+      life: 24 + Math.floor(Math.random() * 18),
+      maxLife: 42,
+    });
+  }
+}
+
+function indexCustomPixels(state) {
+  (state?.custom_glyphs || []).forEach((g) => {
+    if (g.custom_id && Array.isArray(g.pixels)) {
+      customPixelLookup[g.custom_id] = g.pixels;
+    }
+  });
+  if (state) {
+    const ikId = state.active_ikaro_id || state.actors?.[mySeatId]?.worn_outfit_pattern;
+    state.active_ikaro_pixels = ikId ? (customPixelLookup[ikId] || null) : null;
+  }
+}
+
 async function init() {
   manifest = await (await fetch("/assets/atlas_manifest.json")).json();
   manifest.glyphs.forEach((g) => { glyphLookup[g.code] = g.emoji; });
+  (manifest.instruments || []).forEach((ins) => { instEmojiLookup[ins.id] = ins.emoji; });
+  optionalAtlases = await loadOptionalAtlases(manifest.optional_atlases || {});
 
   const data = await transport.fetchState();
   simState = data.state;
   commEvents = data.events || [];
-  if (simState.actors.mira) currentFace = { ...simState.actors.mira.face_spec };
+  indexCustomPixels(simState);
+
+  // Register seat with relay so other phones see us live
+  if (!simState.actors[mySeatId]) mySeatId = "mira";
+  await transport.joinSeat(mySeatId, mySeatId.toUpperCase());
+  currentFace = { ...simState.actors[mySeatId].face_spec };
+
+  // Seed smooth render coordinates
+  Object.entries(simState.actors).forEach(([id, act]) => {
+    renderPos[id] = { x: act.x, y: act.y };
+  });
 
   bindUI();
+  connectLiveRoomSync();
   renderAll();
   requestAnimationFrame(drawLoop);
+
+  // Gentle 11-second autonomous NPC life heartbeat (paused when 2+ humans are active or singing)
+  window.setInterval(async () => {
+    if (!ambientEnabled || !simState || simState.full_moon_active || simState.cold_hearth_stage > 0) return;
+    if (Object.keys(simState.connected_seats || {}).length >= 2) return;
+    try {
+      const res = await transport.ambientTick();
+      simState = res.state;
+      if (res.banter) pushNpcBubble(res.banter);
+    } catch { /* ignore */ }
+  }, 11000);
+}
+
+function connectLiveRoomSync() {
+  const dot = document.getElementById("liveDot");
+  transport.subscribeSync(
+    () => simState?.state_rev || 0,
+    (msg) => {
+      if (!msg.state) return;
+      const incomingRev = msg.state_rev || msg.state.state_rev || 0;
+      if (simState && incomingRev <= simState.state_rev && msg.kind !== "hello") return;
+      simState = msg.state;
+      indexCustomPixels(simState);
+      if (Array.isArray(msg.events)) commEvents = msg.events;
+
+      // Play live remote peer audio & bubbles!
+      if (msg.kind === "bonfire_jam" && msg.actor_id && msg.actor_id !== mySeatId) {
+        const deg = msg.is_trickster_clunker ? -1 : ((msg.note_glyph || "R").charCodeAt(0) % 7);
+        playInstrument(msg.instrument || "hand_drum", deg, 0, null, 0.9);
+        liveBubbles[msg.actor_id] = {
+          emojis: `${instEmojiLookup[msg.instrument] || "🎵"} ${msg.is_trickster_clunker ? "🤡" : "🎵"}`,
+          membrane: "SANCTUARY_SHELL",
+          until: performance.now() + 2600,
+        };
+        spawnParticles(0.50, 0.54, "#ffe066", 7);
+      } else if (msg.kind === "utterance" && msg.speaker_id && msg.speaker_id !== mySeatId) {
+        const em = (msg.glyph_seq || []).map((c) => glyphLookup[c] || c).join(" ");
+        liveBubbles[msg.speaker_id] = { emojis: em || "✨", membrane: msg.membrane_kind || "AURA_SKIN", until: performance.now() + 4200 };
+        playMembraneProsody(msg.membrane_kind || "AURA_SKIN", null, msg.glyph_seq || []);
+      } else if (msg.kind === "move" && msg.actor_id && msg.actor_id !== mySeatId) {
+        spawnParticles(msg.x, msg.y, "#c9b38c", 4, 0.008);
+      }
+      if (Array.isArray(msg.npc_replies)) {
+        msg.npc_replies.forEach((rep) => pushNpcBubble(rep));
+      }
+      renderAll();
+    },
+    (status) => {
+      dot.classList.toggle("online", status === "LIVE");
+    }
+  );
 }
 
 function bindUI() {
+  document.getElementById("seatBtn").addEventListener("click", openSeatModal);
+  document.getElementById("biomePill").addEventListener("click", advanceSeasonCycle);
+  document.getElementById("skipColdBtn").addEventListener("click", async () => {
+    const res = await transport.startColdHearth(0);
+    simState = res.state;
+    setBanner("Welcome to the full clearing!");
+    renderAll();
+  });
+
   document.getElementById("bubblePreview").addEventListener("click", () => {
     const idx = (MEMBRANES.indexOf(selectedMembrane) + 1) % MEMBRANES.length;
     selectedMembrane = MEMBRANES[idx];
-    playMembraneProsody(selectedMembrane);
+    playMembraneProsody(selectedMembrane, currentFace, composeGlyphs, simState?.actors?.[mySeatId]?.instrument);
     renderComposeBar();
   });
 
@@ -86,59 +228,113 @@ function bindUI() {
   });
 
   document.getElementById("sendBtn").addEventListener("click", () => sendCurrentUtterance(false));
-
   document.getElementById("faceBtn").addEventListener("click", () => {
-    activeTab = "face";
-    renderTabs();
-    renderKeyboardBody();
+    activeTab = "face"; renderTabs(); renderKeyboardBody();
   });
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       activeTab = btn.dataset.tab;
-      playKeyTap();
-      renderTabs();
-      renderKeyboardBody();
+      playKeyTap(); renderTabs(); renderKeyboardBody();
     });
   });
 
-  clearingCanvas.addEventListener("pointerdown", (ev) => {
+  clearingCanvas.addEventListener("pointerdown", async (ev) => {
     if (!simState) return;
     const rect = clearingCanvas.getBoundingClientRect();
     const nx = (ev.clientX - rect.left) / rect.width;
     const ny = (ev.clientY - rect.top) / rect.height;
 
-    // Hit test NPCs first
+    // 0. If tactile Fishing Ripple Mini-Game is active, tapping reels it in!
+    if (fishingMini) {
+      const now = performance.now();
+      const isGolden = fishingMini.phase === "bite" && now <= fishingMini.expiresAt;
+      const fx = fishingMini.x, fy = fishingMini.y;
+      fishingMini = null;
+      const res = await transport.fishRipple({ actor_id: mySeatId, golden_hit: isGolden });
+      simState = res.state;
+      spawnParticles(fx, fy, isGolden ? "#ffe066" : "#8ce4ff", isGolden ? 14 : 8);
+      playInstrument(isGolden ? "bone_chimes" : "bamboo_flute", isGolden ? 4 : 2, 0, currentFace, 0.9);
+      setBanner(isGolden ? `⚡ GOLDEN RIPPLE CATCH! +${res.qty} Fresh Fish!` : `🐟 Caught +${res.qty} Fresh Fish!`);
+      renderAll();
+      return;
+    }
+
+    // 1. Hit test Wildlife Guides (hidden in Cold Hearth intro)
+    if (simState.cold_hearth_stage === 0) {
+      for (const w of simState.wildlife || []) {
+        if (Math.hypot(w.x - nx, w.y - ny) < 0.08) {
+          selectedWildlifeId = w.id;
+          selectedWorldItemId = null; selectedTarget = null; selectedPin = null;
+          playKeyTap(); renderSmartBar();
+          setBanner(`${w.emoji} ${w.name} (${w.mood}) — greet calmly or offer a berry!`);
+          return;
+        }
+      }
+      // 2. Hit test Persistent World Items
+      for (const item of simState.world_items || []) {
+        if (Math.hypot(item.x - nx, item.y - ny) < 0.08) {
+          selectedWorldItemId = item.item_id;
+          selectedWildlifeId = null; selectedTarget = null; selectedPin = null;
+          playKeyTap(); renderSmartBar();
+          setBanner(`${item.locked ? "🔒" : "🔓"} ${item.recipe_id} (owner: ${item.owner_id}, uses: ${item.uses_left})`);
+          return;
+        }
+      }
+    }
+
+    // 3. Hit test Companions / Other Players
     for (const [id, act] of Object.entries(simState.actors)) {
-      if (id === "mira") continue;
-      if (Math.hypot(act.x - nx, act.y - ny) < 0.11) {
-        selectedTarget = id;
-        selectedPin = null;
-        playKeyTap();
-        renderSmartBar();
-        setBanner(`Targeted ${act.name} (${act.role})`);
+      if (id === mySeatId) continue;
+      if (simState.cold_hearth_stage > 0 && id !== "lina") continue;
+      const rx = renderPos[id]?.x ?? act.x;
+      const ry = renderPos[id]?.y ?? act.y;
+      if (Math.hypot(rx - nx, ry - ny) < 0.095) {
+        selectedTarget = id; selectedPin = null; selectedWorldItemId = null; selectedWildlifeId = null;
+        playKeyTap(); renderSmartBar();
+        const isHuman = Boolean(simState.connected_seats?.[id]);
+        const knot = (simState.disharmony_knots || []).find((k) => k.actor_id === id);
+        setBanner(`${act.name}${isHuman ? " [LIVE PLAYER]" : ""} (${instEmojiLookup[act.instrument] || "🎵"})${knot ? " • 🌀 Ritual Care" : ""}`);
         return;
       }
     }
-    // Hit test Props
+
+    // 4. Hit test Props
+    const coldProps = new Set(["campfire", "woodpile"]);
     for (const [pid, [px, py]] of Object.entries(PROP_POS)) {
-      if (Math.hypot(px - nx, py - ny) < 0.11) {
-        selectedPin = pid;
-        selectedTarget = null;
-        playKeyTap();
-        renderSmartBar();
-        setBanner(`Pinned ${simState.props[pid].label} (${simState.props[pid].charges} charges)`);
+      if (simState.cold_hearth_stage > 0 && !coldProps.has(pid)) continue;
+      if (Math.hypot(px - nx, py - ny) < 0.09) {
+        if (pid === "petroglyph_stone") { openPetroglyphModal(); return; }
+        selectedPin = pid; selectedTarget = null; selectedWorldItemId = null; selectedWildlifeId = null;
+        playKeyTap(); renderSmartBar();
+        const p = simState.props[pid];
+        setBanner(`Pinned ${p.label} (Lv.${p.level}${p.trap_armed ? " • SNARE ARMED" : ""})`);
         return;
       }
     }
+
+    // 5. Open Ground -> Smooth Tap-to-Walk for mySeatId!
+    spawnParticles(nx, ny, "#d9c298", 5, 0.008);
+    const moved = await transport.moveActor({ actor_id: mySeatId, x: nx, y: ny });
+    simState = moved.state;
+    playKeyTap();
   });
 
-  document.getElementById("dramaBtn").addEventListener("click", triggerDramaDemo);
+  document.getElementById("singBtn").addEventListener("click", toggleFullMoonBonfire);
+  document.getElementById("tranceBtn").addEventListener("click", toggleTrance);
+  document.getElementById("campBtn").addEventListener("click", openCampModal);
   document.getElementById("comicBtn").addEventListener("click", openComicModal);
-  document.getElementById("logBtn").addEventListener("click", openLogModal);
   document.getElementById("closeModalBtn").addEventListener("click", () => {
     document.getElementById("modalBackdrop").classList.remove("open");
   });
+}
+
+function startFishingRippleMiniGame() {
+  const now = performance.now();
+  fishingMini = { phase: "waiting", x: 0.87, y: 0.50, startedAt: now, biteAt: now + 1150, expiresAt: now + 2850 };
+  playInstrument("bamboo_flute", 0, 0, currentFace, 0.5);
+  spawnParticles(0.87, 0.50, "#8ce4ff", 6, 0.01);
+  setBanner("🎣 Bobber cast... wait for the GOLDEN splash, then tap the water!");
 }
 
 function setBanner(text) {
@@ -149,17 +345,60 @@ function pushGlyph(code) {
   if (!composeStartMs) composeStartMs = performance.now();
   if (composeGlyphs.length >= 4) composeGlyphs.shift();
   composeGlyphs.push(code);
-  playKeyTap();
+  if (simState?.full_moon_active) {
+    playInstrument(simState.actors[mySeatId].instrument, code.charCodeAt(0) % 7, 0, currentFace, 0.85);
+  } else {
+    playKeyTap();
+  }
   renderComposeBar();
+}
+
+async function toggleFullMoonBonfire() {
+  if (!simState.full_moon_active) {
+    const myInst = simState.actors[mySeatId].instrument;
+    const res = await transport.bonfireJam({
+      actor_id: mySeatId, instrument_id: myInst, note_glyph: "RESONANCE", face_spec: currentFace,
+    });
+    simState = res.state;
+    playInstrument(myInst, 0, 0, currentFace, 0.95);
+    spawnParticles(0.50, 0.54, "#ffe066", 12);
+    startBonfireCircleLoop(() => simState, (step) => { beatPulseStep = step; });
+    (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
+    setBanner("🌕 Full Moon Bonfire lit! Pick your instrument & jam live!");
+  } else {
+    simState.full_moon_active = false;
+    stopBonfireCircleLoop();
+    setBanner("Bonfire embers settle gently.");
+  }
+  renderAll();
+}
+
+async function toggleTrance() {
+  const res = await transport.toggleSpiritSight({ consume_tea: true });
+  simState = res.state;
+  if (simState.spirit_sight_active) {
+    playSpiritSightDrone();
+    const omen = (simState.dream_omen || []).map((g) => glyphLookup[g] || g).join(" ");
+    setBanner(`👁 Spirit-Sight Omen: ${omen}`);
+  } else {
+    setBanner("Returned to waking clearing.");
+  }
+  renderAll();
+}
+
+function pushNpcBubble(rep) {
+  const repEmojis = (rep.glyph_seq || []).map((c) => glyphLookup[c] || c).join(" ");
+  liveBubbles[rep.speaker_id] = { emojis: repEmojis, membrane: rep.membrane_kind, until: performance.now() + 4800 };
+  commEvents.push(rep);
 }
 
 async function sendCurrentUtterance(predictiveHit = false) {
   if (!composeGlyphs.length && !selectedPin) return;
   const elapsed = composeStartMs ? Math.round(performance.now() - composeStartMs) : 0;
-  playMembraneProsody(selectedMembrane);
+  playMembraneProsody(selectedMembrane, currentFace, composeGlyphs, simState.actors[mySeatId].instrument);
 
   const res = await transport.sendUtterance({
-    speaker_id: "mira",
+    speaker_id: mySeatId,
     glyph_seq: composeGlyphs.length ? composeGlyphs : ["WORLD_PIN"],
     membrane_kind: selectedMembrane,
     face_spec: currentFace,
@@ -173,26 +412,28 @@ async function sendCurrentUtterance(predictiveHit = false) {
   });
 
   simState = res.state;
+  indexCustomPixels(simState);
   const emojis = (composeGlyphs.length ? composeGlyphs : ["WORLD_PIN"]).map((c) => glyphLookup[c] || c).join(" ");
-  liveBubbles.mira = { emojis, membrane: selectedMembrane, until: performance.now() + 4200 };
+  liveBubbles[mySeatId] = { emojis, membrane: selectedMembrane, until: performance.now() + 4200 };
+
+  // Tactile particle burst based on outcome!
+  const me = simState.actors[mySeatId];
+  if (res.outcome_tag.includes("BURNT_STEW")) spawnParticles(0.50, 0.50, "#3a3a3a", 16, 0.025);
+  else if (res.outcome_tag.includes("CRAFT") || res.outcome_tag.includes("UPGRADED")) spawnParticles(0.50, 0.52, "#ffe066", 12);
+  else if (res.outcome_tag.includes("BLOOM") || res.outcome_tag.includes("HARVEST")) spawnParticles(me.x, me.y, "#67b86d", 10);
+  else if (res.outcome_tag.includes("SHARE") || res.outcome_tag.includes("GIFT")) spawnParticles(me.x, me.y, "#ff99a8", 10);
 
   commEvents.push({
-    tick: res.tick,
-    speaker_id: "mira",
-    glyph_seq: [...composeGlyphs],
-    membrane_kind: selectedMembrane,
-    face_spec: { ...currentFace },
-    outcome_tag: res.outcome_tag,
+    tick: res.tick, speaker_id: mySeatId, glyph_seq: [...composeGlyphs],
+    membrane_kind: selectedMembrane, face_spec: { ...currentFace }, outcome_tag: res.outcome_tag,
   });
+  (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
 
-  (res.npc_replies || []).forEach((rep) => {
-    const repEmojis = (rep.glyph_seq || []).map((c) => glyphLookup[c] || c).join(" ");
-    liveBubbles[rep.speaker_id] = { emojis: repEmojis, membrane: rep.membrane_kind, until: performance.now() + 4800 };
-    commEvents.push(rep);
-  });
-
-  setBanner(`Tick #${res.tick}: ${res.outcome_tag}${res.comedy_highlight ? " ✨ COMIC READY!" : ""}`);
+  setBanner(`${res.outcome_tag}`);
   document.getElementById("comicBtn").classList.toggle("highlight", Boolean(res.comedy_highlight));
+  if (simState.full_moon_active) {
+    startBonfireCircleLoop(() => simState, (step) => { beatPulseStep = step; });
+  }
 
   composeGlyphs = [];
   selectedSatchelItems = [];
@@ -201,17 +442,38 @@ async function sendCurrentUtterance(predictiveHit = false) {
   renderAll();
 }
 
-async function triggerDramaDemo() {
-  // Chaotic Burnt Stew or Hoard Callout showcase
-  currentFace = { eye: 4, brow: 4, mouth: 1, accent: 3 };
-  selectedPin = "campfire";
-  selectedSatchelItems = ["berry", "water"];
-  composeGlyphs = ["CRAFT", "MEAL", "CLOWN"];
-  selectedMembrane = "AURA_SKIN";
-  await sendCurrentUtterance(true);
+async function advanceSeasonCycle() {
+  const res = await transport.advanceSeason();
+  simState = res.state;
+  (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
+  playMembraneProsody("OSMOTIC_VEIL", currentFace, ["CYCLE"]);
+  setBanner(res.notes.join(" • "));
+  document.getElementById("comicBtn").classList.toggle("highlight", Boolean(res.comedy_highlight));
+  renderAll();
 }
 
 function renderAll() {
+  const seatCount = Object.keys(simState.connected_seats || {}).length;
+  document.getElementById("seatLabel").textContent = `${mySeatId.toUpperCase()}${seatCount > 1 ? ` (${seatCount}P)` : ""}`;
+  document.getElementById("biomeLeft").textContent =
+    `${SEASON_EMOJI[simState.season] || ""} D${simState.day} ${simState.day_phase} • ${simState.biome.replace("_", " ")}`;
+  document.getElementById("singBtn").classList.toggle("moon-on", Boolean(simState.full_moon_active));
+  document.getElementById("tranceBtn").classList.toggle("trance-on", Boolean(simState.spirit_sight_active));
+
+  const coldBar = document.getElementById("coldBanner");
+  if (simState.cold_hearth_stage > 0) {
+    coldBar.style.display = "flex";
+    const prompts = {
+      1: "🌧️ Step 1/3: Tap Timber 🪵 & Gather Wood",
+      2: "🔥 Step 2/3: Tap Cold Hearth 🔥 & Upgrade / Spark Fire",
+      3: "🥣 Step 3/3: Tap Shivering Lina & Share Warm Stew",
+    };
+    document.getElementById("coldPrompt").textContent = prompts[simState.cold_hearth_stage] || "";
+  } else {
+    coldBar.style.display = "none";
+  }
+
+  renderBonfireBar();
   renderFaceBadge();
   renderSatchel();
   renderComposeBar();
@@ -220,29 +482,87 @@ function renderAll() {
   renderKeyboardBody();
 }
 
+function renderBonfireBar() {
+  const bar = document.getElementById("bonfireBar");
+  if (!simState.full_moon_active) { bar.style.display = "none"; return; }
+  bar.style.display = "flex";
+  bar.innerHTML = "";
+
+  const myInst = simState.actors[mySeatId].instrument;
+  (manifest.instruments || []).forEach((ins) => {
+    const b = document.createElement("button");
+    b.className = "inst-btn" + (myInst === ins.id ? " active" : "");
+    b.textContent = ins.emoji;
+    b.title = `${ins.name}: ${ins.desc}`;
+    b.addEventListener("click", async () => {
+      playInstrument(ins.id, 1, 0, currentFace, 0.95);
+      const res = await transport.equipInstrument({ actor_id: mySeatId, instrument_id: ins.id });
+      simState = res.state;
+      setBanner(`Playing ${ins.emoji} ${ins.name} around the Full Moon Bonfire!`);
+      renderBonfireBar();
+    });
+    bar.appendChild(b);
+  });
+
+  const jamBtn = document.createElement("button");
+  jamBtn.className = "jam-pad-btn";
+  jamBtn.textContent = "🔥 Jam Beat";
+  jamBtn.addEventListener("click", async () => {
+    const inst = simState.actors[mySeatId].instrument;
+    playInstrument(inst, (simState.sing_bar % 6), 0, currentFace, 1.0);
+    spawnParticles(0.50, 0.54, "#ffe066", 9);
+    const res = await transport.bonfireJam({
+      actor_id: mySeatId, instrument_id: inst, note_glyph: "RESONANCE", face_spec: currentFace,
+    });
+    simState = res.state;
+    (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
+    liveBubbles[mySeatId] = { emojis: `${instEmojiLookup[inst]} 🎵`, membrane: "SANCTUARY_SHELL", until: performance.now() + 2600 };
+    setBanner(`${res.outcome_tag}`);
+    document.getElementById("comicBtn").classList.toggle("highlight", Boolean(res.comedy_highlight));
+    renderAll();
+  });
+  bar.appendChild(jamBtn);
+
+  const clunkBtn = document.createElement("button");
+  clunkBtn.className = "jam-pad-btn";
+  clunkBtn.style.borderColor = "#e4665c";
+  clunkBtn.textContent = "🤡 Clunker";
+  clunkBtn.addEventListener("click", async () => {
+    playInstrument("throat_voice", -1, 0, currentFace, 0.9);
+    const res = await transport.bonfireJam({
+      actor_id: mySeatId, note_glyph: "CLOWN", face_spec: currentFace, is_trickster_clunker: true,
+    });
+    simState = res.state;
+    (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
+    setBanner("🤡 Trickster syncopation wobbled the bonfire!");
+    document.getElementById("comicBtn").classList.add("highlight");
+    renderAll();
+  });
+  bar.appendChild(clunkBtn);
+}
+
 function renderFaceBadge() {
   facePreviewCtx.clearRect(0, 0, 40, 40);
-  drawChibiHead(facePreviewCtx, 20, 22, 1.5, "mira", currentFace);
+  drawChibiHead(facePreviewCtx, 20, 22, 1.45, mySeatId, currentFace);
 }
 
 function renderSatchel() {
   const bar = document.getElementById("satchelBar");
   bar.innerHTML = "";
+  const freshMap = simState.satchel_freshness || {};
   Object.entries(simState.satchel).forEach(([k, qty]) => {
     if (qty <= 0) return;
+    const f = freshMap[k];
+    const isAging = f === 1;
+    const isSpoiled = k === "spoiled_food";
     const btn = document.createElement("button");
-    btn.className = "satchel-item" + (selectedSatchelItems.includes(k) ? " active" : "");
-    btn.textContent = `${SATCHEL_ICONS[k] || "📦"} ${qty}`;
+    btn.className = "satchel-item" + (selectedSatchelItems.includes(k) ? " active" : "") + (isAging ? " aging" : "") + (isSpoiled ? " spoiled" : "");
+    btn.textContent = `${SATCHEL_ICONS[k] || "📦"} ${qty}${isAging ? "🟡" : ""}`;
     btn.title = k;
     btn.addEventListener("click", () => {
-      if (selectedSatchelItems.includes(k)) {
-        selectedSatchelItems = selectedSatchelItems.filter((x) => x !== k);
-      } else {
-        selectedSatchelItems.push(k);
-      }
-      playKeyTap();
-      renderSatchel();
-      renderSmartBar();
+      if (selectedSatchelItems.includes(k)) selectedSatchelItems = selectedSatchelItems.filter((x) => x !== k);
+      else selectedSatchelItems.push(k);
+      playKeyTap(); renderSatchel(); renderSmartBar();
     });
     bar.appendChild(btn);
   });
@@ -260,37 +580,133 @@ function renderComposeBar() {
 function renderSmartBar() {
   const bar = document.getElementById("smartBar");
   bar.innerHTML = "";
-  const suggestions = [];
+  const addActionChip = (label, fn) => {
+    const chip = document.createElement("button");
+    chip.className = "smart-chip";
+    chip.textContent = label;
+    chip.addEventListener("click", fn);
+    bar.appendChild(chip);
+  };
 
+  if (selectedWildlifeId) {
+    const w = (simState.wildlife || []).find((x) => x.id === selectedWildlifeId);
+    if (w) {
+      addActionChip(`${w.emoji} Greet Calmly`, async () => {
+        const res = await transport.interactWildlife({ wildlife_id: w.id, face_spec: { eye: 1, brow: 0, mouth: 0, accent: 2 } });
+        simState = res.state; selectedWildlifeId = null; setBanner(res.outcome_tag); renderAll();
+      });
+      if ((simState.satchel.berry || 0) > 0) {
+        addActionChip(`🍓 Offer Berry`, async () => {
+          const res = await transport.interactWildlife({ wildlife_id: w.id, face_spec: currentFace, offer_item: "berry" });
+          simState = res.state; selectedWildlifeId = null; setBanner(res.outcome_tag); renderAll();
+        });
+      }
+      return;
+    }
+  }
+
+  if (selectedWorldItemId) {
+    const item = (simState.world_items || []).find((w) => w.item_id === selectedWorldItemId);
+    if (item) {
+      addActionChip(item.owner_id === mySeatId ? "✊ Pick Up" : "👀 Swipe (Witnessed)", async () => {
+        const res = await transport.worldItemOp({ actor_id: mySeatId, op: "pickup", item_id: item.item_id, stealth: false });
+        simState = res.state; selectedWorldItemId = null;
+        (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
+        setBanner(res.outcome_tag); renderAll();
+      });
+      if (item.owner_id !== mySeatId && !item.locked) {
+        addActionChip("🫥 Sneak Swipe", async () => {
+          const res = await transport.worldItemOp({ actor_id: mySeatId, op: "pickup", item_id: item.item_id, stealth: true });
+          simState = res.state; selectedWorldItemId = null; setBanner(res.outcome_tag); renderAll();
+        });
+      }
+      if (item.owner_id === mySeatId) {
+        addActionChip(item.locked ? "🔓 Unlock" : "🔒 Lock [Barrier]", async () => {
+          const res = await transport.worldItemOp({ actor_id: mySeatId, op: "toggle_lock", item_id: item.item_id });
+          simState = res.state; setBanner(res.outcome_tag); renderAll();
+        });
+      }
+      return;
+    }
+  }
+
+  if (selectedSatchelItems.length === 1 && !selectedPin && !selectedTarget) {
+    const itemKey = selectedSatchelItems[0];
+    if (["woven_tunic", "dyed_cloak", "ceremonial_sash", "fur_parka"].includes(itemKey)) {
+      addActionChip(`👕 Wear ${SATCHEL_ICONS[itemKey]}`, async () => {
+        const res = await transport.equipOutfit({ actor_id: mySeatId, recipe_id: itemKey });
+        simState = res.state; selectedSatchelItems = []; setBanner(`Wearing custom ${itemKey}!`); renderAll();
+      });
+    }
+    addActionChip(`📍 Place ${SATCHEL_ICONS[itemKey] || itemKey}`, async () => {
+      const res = await transport.worldItemOp({ actor_id: mySeatId, op: "place", recipe_id: itemKey, locked: false });
+      simState = res.state; selectedSatchelItems = []; setBanner(res.outcome_tag); renderAll();
+    });
+    addActionChip(`🔒 Lock`, async () => {
+      const res = await transport.worldItemOp({ actor_id: mySeatId, op: "place", recipe_id: itemKey, locked: true });
+      simState = res.state; selectedSatchelItems = []; setBanner(res.outcome_tag); renderAll();
+    });
+    addActionChip(`⚖️ Trade Mat`, async () => {
+      const res = await transport.postTradeOffer({ seller_id: mySeatId, offer_recipe_id: itemKey, want_item: "fish", want_qty: 2 });
+      simState = res.state; selectedSatchelItems = []; setBanner(res.outcome_tag); renderAll();
+    });
+  }
+
+  if (selectedPin === "stream") {
+    addActionChip("🎣 Cast Fishing Ripple!", startFishingRippleMiniGame);
+  }
+
+  const suggestions = [];
   if (selectedPin === "campfire") {
-    suggestions.push({ label: "🔨 Cook Stew", glyphs: ["CRAFT", "MEAL"], items: ["berry", "water"] });
-    suggestions.push({ label: "🪨 Make Biochar", glyphs: ["CRAFT", "HEARTH"], items: ["wood"] });
+    suggestions.push({ label: "🔨 Stew", glyphs: ["CRAFT", "MEAL"], items: ["berry", "water"] });
+    suggestions.push({ label: "👕 Woven Tunic", glyphs: ["CRAFT", "SPROUT"], items: ["fiber", "berry"] });
+    suggestions.push({ label: "🥁 Craft Drum", glyphs: ["CRAFT", "RESONANCE"], items: ["hide", "wood"] });
+    suggestions.push({ label: "🔥 Upgrade Hearth", glyphs: ["CRAFT", "HEARTH"], items: [] });
+  } else if (selectedPin === "woodpile") {
+    suggestions.push({ label: "✊ Gather Timber", glyphs: ["TAKE", "BREAK"], items: [] });
+  } else if (selectedPin === "tent") {
+    suggestions.push({ label: "⛺ Upgrade Shelter", glyphs: ["CRAFT", "ENCLAVE"], items: [] });
+    suggestions.push({ label: "[🌙] Fallow Rest", glyphs: ["FALLOW"], membrane: "ROOT_BARRIER", items: [] });
+  } else if (selectedPin === "stream") {
+    suggestions.push({ label: "🙏 Thank River", glyphs: ["GIVE", "FLOW"], items: [] });
+    suggestions.push({ label: "✊ Water", glyphs: ["TAKE", "FLOW"], items: [] });
+  } else if (selectedPin === "canoe_dock") {
+    suggestions.push({ label: "🛶 Paddle Biome", glyphs: ["BOAT"], items: [] });
+    suggestions.push({ label: "🔨 Build Canoe", glyphs: ["CRAFT", "BOAT"], items: ["wood", "wood"] });
+  } else if (selectedPin === "forest_trail") {
+    const armed = simState.props.forest_trail.trap_armed;
+    suggestions.push({ label: armed ? "🪤 Check Snare" : "🪤 Set Snare", glyphs: ["TRAP"], items: armed ? [] : ["berry"] });
+    suggestions.push({ label: "🫥🐾 Stealth Hunt", glyphs: ["HIDE", "TRACK"], items: [] });
+    suggestions.push({ label: "🙏 Thank Woods", glyphs: ["GIVE", "SPROUT"], items: [] });
   } else if (selectedPin === "berry_bush" || selectedPin === "herb_patch") {
     suggestions.push({ label: "✊ Harvest", glyphs: ["TAKE", "SPROUT"], items: [] });
     suggestions.push({ label: "💧 Water Bloom", glyphs: ["GIVE", "FLOW"], items: ["water"] });
-    if ((simState.satchel.biochar || 0) > 0) {
-      suggestions.push({ label: "🪨 Enrich Soil", glyphs: ["GIVE", "SPROUT"], items: ["biochar"] });
+    if ((simState.satchel.biochar || 0) > 0) suggestions.push({ label: "🪨 Biochar", glyphs: ["GIVE", "SPROUT"], items: ["biochar"] });
+    if ((simState.satchel.spoiled_food || 0) > 0) suggestions.push({ label: "☠ Compost", glyphs: ["GIVE", "TOXIN"], items: ["spoiled_food"] });
+  } else if (selectedTarget) {
+    const knot = (simState.disharmony_knots || []).find((k) => k.actor_id === selectedTarget);
+    if (knot && knot.knot_kind === "HUBRIS_BURNOUT") {
+      suggestions.push({ label: "{🍵} Soothe Burnout", glyphs: ["MEND", "BREATH"], membrane: "OSMOTIC_VEIL", items: ["calm_tea"] });
     }
-  } else if (selectedPin === "stream") {
-    suggestions.push({ label: "✊ Draw Water", glyphs: ["TAKE", "FLOW"], items: [] });
-  } else if (selectedTarget === "zor") {
-    suggestions.push({ label: "👀🚩 Call Out Hoard", glyphs: ["SIDE_EYE", "KULA", "RED_FLAG"], items: [] });
+    suggestions.push({ label: "⚖️ Barter", glyphs: ["BARTER"], items: selectedSatchelItems.length ? selectedSatchelItems : ["woven_tunic"] });
+    suggestions.push({ label: "🤲 Share Fresh", glyphs: ["GIVE", "MEAL"], items: simState.fresh_surplus?.slice(0, 1) || [] });
+    suggestions.push({ label: "🩹🐚 Mend", glyphs: ["MEND", "KULA"], items: [] });
   } else {
-    suggestions.push({ label: "🤲 Share Meal", glyphs: ["GIVE", "MEAL"], items: [] });
-    suggestions.push({ label: "[🌙] Fallow Rest", glyphs: ["FALLOW"], membrane: "ROOT_BARRIER", items: [] });
+    if ((simState.fresh_surplus || []).length > 0) {
+      const surplus = simState.fresh_surplus[0];
+      suggestions.push({ label: `🤲 Share Fresh ${SATCHEL_ICONS[surplus] || surplus}!`, glyphs: ["GIVE", "MEAL"], items: [surplus] });
+    }
+    suggestions.push({ label: "🛶 Paddle", glyphs: ["BOAT"], items: [] });
+    suggestions.push({ label: "👕 Craft Tunic", glyphs: ["CRAFT", "SPROUT"], items: ["fiber", "berry"] });
   }
 
   suggestions.forEach((s) => {
-    const chip = document.createElement("button");
-    chip.className = "smart-chip";
-    chip.textContent = s.label;
-    chip.addEventListener("click", async () => {
+    addActionChip(s.label, async () => {
       composeGlyphs = [...s.glyphs];
       selectedSatchelItems = [...s.items];
       if (s.membrane) selectedMembrane = s.membrane;
       await sendCurrentUtterance(true);
     });
-    bar.appendChild(chip);
   });
 }
 
@@ -305,18 +721,14 @@ function renderKeyboardBody() {
   body.innerHTML = "";
 
   if (activeTab === "face") {
-    // Presets strip + 4-part mixer
     const presetRow = document.createElement("div");
     presetRow.className = "mixer-row";
     manifest.face_presets.slice(0, 6).forEach((p) => {
       const b = document.createElement("button");
-      b.className = "mixer-btn";
-      b.textContent = p.name;
+      b.className = "mixer-btn"; b.textContent = p.name;
       b.addEventListener("click", () => {
         currentFace = { eye: p.eye, brow: p.brow, mouth: p.mouth, accent: p.accent };
-        playKeyTap();
-        renderFaceBadge();
-        renderKeyboardBody();
+        playKeyTap(); renderFaceBadge(); renderKeyboardBody();
       });
       presetRow.appendChild(b);
     });
@@ -326,18 +738,14 @@ function renderKeyboardBody() {
       const row = document.createElement("div");
       row.className = "mixer-row";
       const tag = document.createElement("span");
-      tag.className = "mixer-label";
-      tag.textContent = lbl;
+      tag.className = "mixer-label"; tag.textContent = lbl;
       row.appendChild(tag);
       manifest.face_layers[listKey].slice(0, 6).forEach((name, idx) => {
         const b = document.createElement("button");
         b.className = "mixer-btn" + (currentFace[key] === idx ? " active" : "");
         b.textContent = name.slice(0, 5);
         b.addEventListener("click", () => {
-          currentFace[key] = idx;
-          playKeyTap();
-          renderFaceBadge();
-          renderKeyboardBody();
+          currentFace[key] = idx; playKeyTap(); renderFaceBadge(); renderKeyboardBody();
         });
         row.appendChild(b);
       });
@@ -352,10 +760,16 @@ function renderKeyboardBody() {
     wrap.innerHTML = `
       <canvas id="pixelPad" width="16" height="16"></canvas>
       <div class="pad-controls">
-        <div><strong>16x16 Custom Slang Pad</strong></div>
+        <div><strong>16x16 Natural Dye Art & Outfit Pad</strong></div>
         <div class="palette-row" id="paletteRow"></div>
-        <input id="slangName" type="text" placeholder="Slang name (e.g. Burnt Stew)" style="padding:4px;background:#0f2018;color:#f4efe1;border:1px solid #8a723d;border-radius:4px;" />
-        <button class="btn-pill" id="saveSlangBtn">Save & Send Slang</button>
+        <input id="slangName" type="text" placeholder="Title (e.g. Berry Weave)" style="padding:4px;background:#0f2018;color:#f4efe1;border:1px solid #8a723d;border-radius:4px;" />
+        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          <button class="btn-pill" id="testIkaroBtn">🎵 Test Ikaro</button>
+          <button class="btn-pill" id="saveIkaroBtn">✨ Save Ikaro</button>
+          <button class="btn-pill" id="saveOutfitBtn">👕 Outfit</button>
+          <button class="btn-pill" id="saveSlangBtn">🎨 Slang</button>
+          <button class="btn-pill" id="saveMarkBtn">🏺 Mark</button>
+        </div>
       </div>`;
     body.appendChild(wrap);
 
@@ -381,40 +795,46 @@ function renderKeyboardBody() {
     let drawing = false;
     pad.addEventListener("pointerdown", (e) => { drawing = true; paintAt(e); });
     pad.addEventListener("pointermove", (e) => { if (drawing) paintAt(e); });
-    window.addEventListener("pointerup", () => { drawing = false; }, { once: false });
+    window.addEventListener("pointerup", () => { drawing = false; });
 
     const palRow = document.getElementById("paletteRow");
     PAD_PALETTE.forEach((col, i) => {
+      const dye = (manifest.natural_dyes || [])[i];
       const sw = document.createElement("div");
       sw.className = "swatch" + (i === padColor ? " active" : "");
+      sw.title = dye ? `${dye.name}${dye.resource ? ` (${dye.resource})` : ""}` : "";
       sw.style.background = i === 0 ? "repeating-conic-gradient(#333 0% 25%, #555 0% 50%) 50%/8px 8px" : col;
       sw.addEventListener("click", () => { padColor = i; renderKeyboardBody(); });
       palRow.appendChild(sw);
     });
 
-    document.getElementById("saveSlangBtn").addEventListener("click", async () => {
-      const label = document.getElementById("slangName").value.trim() || "Tribe Slang";
+    const saveArt = async (kind) => {
+      const label = document.getElementById("slangName").value.trim() || (kind === "OUTFIT_PATTERN" ? "Custom Weave" : (kind === "MAKERS_MARK" ? "Maker Mark" : "Tribe Slang"));
       const res = await transport.saveCustomGlyph({
-        label,
-        author_id: "mira",
-        base_anchors: ["MEAL", "CLOWN"],
-        pixels: padPixels,
+        label, kind, author_id: mySeatId, base_anchors: ["SUMMON", "KULA"], pixels: padPixels,
       });
-      glyphLookup[res.custom_glyph.custom_id] = "🎨";
-      pushGlyph(res.custom_glyph.custom_id);
-      await sendCurrentUtterance(false);
+      if (res.state) { simState = res.state; indexCustomPixels(simState); }
+      glyphLookup[res.custom_glyph.custom_id] = kind === "OUTFIT_PATTERN" ? "👕" : (kind === "MAKERS_MARK" ? "🏺" : "🎨");
+      setBanner(kind === "OUTFIT_PATTERN" ? `Outfit Pattern '${label}' ready — craft a Tunic/Cloak to wear it!` : `Saved '${label}'!`);
+      if (kind === "SLANG") { pushGlyph(res.custom_glyph.custom_id); await sendCurrentUtterance(false); }
+    };
+    document.getElementById("testIkaroBtn").addEventListener("click", () => {
+      previewIkaroPattern(padPixels, currentFace);
+      setBanner("🎵 Listening to your 16x16 Visual Ikaro!");
     });
+    document.getElementById("saveIkaroBtn").addEventListener("click", () => saveArt("IKARO_PATTERN"));
+    document.getElementById("saveSlangBtn").addEventListener("click", () => saveArt("SLANG"));
+    document.getElementById("saveMarkBtn").addEventListener("click", () => saveArt("MAKERS_MARK"));
+    document.getElementById("saveOutfitBtn").addEventListener("click", () => saveArt("OUTFIT_PATTERN"));
     return;
   }
 
   const grid = document.createElement("div");
   grid.className = "key-grid";
-  let items = [];
-  if (activeTab === "recents") {
-    items = manifest.glyphs.slice(0, 12);
-  } else {
-    items = manifest.glyphs.filter((g) => g.cat === activeTab);
-  }
+  const items = activeTab === "recents"
+    ? manifest.glyphs.filter((g) => ["RESONANCE", "FALLOW", "SUMMON", "FISH", "BOAT", "TRAP", "BARTER", "CRAFT", "KULA", "MEAL", "MEND", "GIVE"].includes(g.code))
+    : manifest.glyphs.filter((g) => g.cat === activeTab);
+
   items.forEach((g) => {
     const k = document.createElement("button");
     k.className = "glyph-key";
@@ -430,88 +850,403 @@ function drawLoop(ts) {
     const w = clearingCanvas.width;
     const h = clearingCanvas.height;
     clearingCtx.imageSmoothingEnabled = false;
+    const [grassCol, earthCol, riverCol] = BIOME_BG[simState.biome] || BIOME_BG.HOME_HEARTH;
 
-    // Forest grass clearing
-    clearingCtx.fillStyle = "#22442e";
+    // 1. Ground & Animated River
+    clearingCtx.fillStyle = simState.spirit_sight_active ? "#12132e" : grassCol;
     clearingCtx.fillRect(0, 0, w, h);
-    clearingCtx.fillStyle = "#3b4c32";
+    clearingCtx.fillStyle = simState.spirit_sight_active ? "#1f1d45" : earthCol;
     clearingCtx.beginPath();
-    clearingCtx.ellipse(w * 0.5, h * 0.56, w * 0.34, h * 0.25, 0, 0, Math.PI * 2);
+    clearingCtx.ellipse(w * 0.5, h * 0.54, w * 0.34, h * 0.25, 0, 0, Math.PI * 2);
     clearingCtx.fill();
 
-    // Stream ribbon on right
-    clearingCtx.fillStyle = "#3a89a8";
+    clearingCtx.fillStyle = simState.spirit_sight_active ? "#1e3a6e" : riverCol;
     clearingCtx.fillRect(w * 0.80, 0, w * 0.20, h);
-
-    // Draw props
-    Object.entries(PROP_POS).forEach(([pid, [px, py]]) => {
-      const prop = simState.props[pid];
-      const cx = px * w, cy = py * h;
-      if (selectedPin === pid) {
-        clearingCtx.strokeStyle = "#57e2c2";
-        clearingCtx.lineWidth = 2;
-        clearingCtx.strokeRect(cx - 18, cy - 18, 36, 36);
-      }
-      clearingCtx.font = "22px sans-serif";
-      clearingCtx.textAlign = "center";
-      clearingCtx.fillText(prop.emoji, cx, cy + 7);
-      if (prop.enriched) {
-        clearingCtx.fillStyle = "#ffe066";
-        clearingCtx.fillRect(cx + 10, cy - 14, 4, 4);
-      }
-    });
-
-    // Pointer tether beam
-    if (selectedPin && PROP_POS[selectedPin]) {
-      const m = simState.actors.mira;
-      const [px, py] = PROP_POS[selectedPin];
-      clearingCtx.strokeStyle = "#57e2c2";
-      clearingCtx.setLineDash([5, 4]);
-      clearingCtx.beginPath();
-      clearingCtx.moveTo(m.x * w, m.y * h);
-      clearingCtx.lineTo(px * w, py * h);
-      clearingCtx.stroke();
-      clearingCtx.setLineDash([]);
+    // Gentle river shore foam pixels
+    clearingCtx.fillStyle = "rgba(210, 245, 255, 0.35)";
+    for (let ry = 10; ry < h; ry += 26) {
+      const off = Math.sin(ts / 500 + ry) * 2;
+      clearingCtx.fillRect(w * 0.80 + 2 + off, ry, 3, 8);
     }
 
-    // Draw chibi actors
-    const bob = Math.sin(ts / 260) > 0 ? 1 : 0;
-    Object.entries(simState.actors).forEach(([id, act]) => {
-      const ax = act.x * w, ay = act.y * h;
-      const face = id === "mira" ? currentFace : act.face_spec;
-      if (selectedTarget === id) {
-        clearingCtx.strokeStyle = "#d9b25f";
+    // 2. Full Moon Bonfire Beat Ring & Swirling Fireflies
+    if (simState.full_moon_active) {
+      const pulse = beatPulseStep % 2 === 0 ? 4 : 0;
+      const r = simState.kuramoto_r || 0.35;
+      clearingCtx.strokeStyle = `rgba(203, 216, 255, ${0.35 + 0.55 * r})`;
+      clearingCtx.lineWidth = 2.5;
+      clearingCtx.beginPath();
+      clearingCtx.arc(w * 0.5, h * 0.54, 62 + pulse, 0, Math.PI * 2);
+      clearingCtx.stroke();
+      const radius = 85 - r * 36;
+      for (let i = 0; i < 8; i++) {
+        const ang = (ts / 900) + (i * Math.PI * 2) / 8;
+        clearingCtx.fillStyle = r >= 0.85 ? "#ffe985" : "#8ce8ff";
+        clearingCtx.fillRect(Math.round(w * 0.5 + Math.cos(ang) * radius), Math.round(h * 0.54 + Math.sin(ang) * radius * 0.68), 3, 3);
+      }
+    }
+
+    // 2b. Animated 4-Fold Symmetric Kene Visual Ikaro Weave (Bonfire or Spirit-Sight)
+    if ((simState.full_moon_active || simState.spirit_sight_active) && Array.isArray(simState.active_ikaro_pixels)) {
+      const ikPix = simState.active_ikaro_pixels;
+      const r = simState.kuramoto_r || 0.4;
+      const activeCol = simState.full_moon_active ? (beatPulseStep % 16) : Math.floor((ts / 180) % 16);
+      const cx0 = w * 0.5, cy0 = h * 0.54;
+      const wobble = (1.0 - r) * 5.0;
+      clearingCtx.save();
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const ci = ikPix[y * 16 + x];
+          if (ci === 0 || !PAD_PALETTE[ci]) continue;
+          const isBeatCol = (x === activeCol);
+          const rad = 18 + (15 - y) * 3.2 + (isBeatCol ? 4 : 0);
+          const baseAng = (x / 16) * (Math.PI / 2) + (ts / 4500);
+          clearingCtx.fillStyle = isBeatCol ? "#fff6b8" : PAD_PALETTE[ci];
+          clearingCtx.globalAlpha = isBeatCol ? 0.95 : (0.35 + r * 0.45);
+          // 4-fold radial kene symmetry
+          for (let q = 0; q < 4; q++) {
+            const ang = baseAng + q * (Math.PI / 2);
+            const wx = Math.sin(ts / 300 + y) * wobble;
+            const px = cx0 + Math.cos(ang) * (rad + wx);
+            const py = cy0 + Math.sin(ang) * (rad * 0.72 + wx);
+            const sz = isBeatCol ? 4 : 2;
+            clearingCtx.fillRect(Math.round(px), Math.round(py), sz, sz);
+          }
+        }
+      }
+      clearingCtx.restore();
+    }
+
+    // 3. Spirit-Sight Cords & Dream Omen
+    if (simState.spirit_sight_active) {
+      const me = renderPos[mySeatId] || simState.actors[mySeatId];
+      (simState.reciprocity_credits || []).forEach((c) => {
+        const other = renderPos[c.debtor_id] || simState.actors[c.debtor_id];
+        if (!other || c.credit <= 0) return;
+        clearingCtx.strokeStyle = `rgba(255, 224, 102, ${Math.min(0.9, 0.3 + c.credit * 0.25)})`;
         clearingCtx.lineWidth = 2;
         clearingCtx.beginPath();
-        clearingCtx.arc(ax, ay + 6, 22, 0, Math.PI * 2);
+        clearingCtx.moveTo(me.x * w, me.y * h);
+        clearingCtx.lineTo(other.x * w, other.y * h);
         clearingCtx.stroke();
-      }
-      drawChibiSprite(clearingCtx, ax, ay, 1.4, id, face, bob);
-      clearingCtx.fillStyle = "#f4efe1";
-      clearingCtx.font = "bold 10px monospace";
+      });
+      const omenText = (simState.dream_omen || []).map((g) => glyphLookup[g] || g).join(" ");
+      clearingCtx.fillStyle = "rgba(183, 140, 255, 0.95)";
+      clearingCtx.font = "16px sans-serif";
       clearingCtx.textAlign = "center";
-      clearingCtx.fillText(act.name, ax, ay + 31);
+      clearingCtx.fillText(`✨ ${omenText} ✨`, w * 0.5, 42);
+    }
 
-      // Active speech bubble
+    // 4. Hi-Bit Pixel Props (filtered during Cold Hearth intro)
+    const coldProps = new Set(["campfire", "woodpile"]);
+    Object.entries(PROP_POS).forEach(([pid, [px, py]]) => {
+      if (simState.cold_hearth_stage > 0 && !coldProps.has(pid)) return;
+      const prop = simState.props[pid];
+      if (!prop) return;
+      const cx = px * w, cy = py * h;
+      if (selectedPin === pid) {
+        clearingCtx.strokeStyle = "#57e2c2"; clearingCtx.lineWidth = 2;
+        clearingCtx.strokeRect(cx - 17, cy - 17, 34, 34);
+      }
+      drawPixelProp(clearingCtx, pid, prop, cx, cy, ts, simState.full_moon_active, simState.cold_hearth_stage === 1 && pid === "campfire");
+    });
+
+    // 5. Tactile Fishing Ripple Bobber
+    if (fishingMini) {
+      const fx = fishingMini.x * w, fy = fishingMini.y * h;
+      if (fishingMini.phase === "waiting" && ts >= fishingMini.biteAt) {
+        fishingMini.phase = "bite";
+        playInstrument("bone_chimes", 5, 0, currentFace, 0.85);
+        setBanner("⚡ GOLDEN SPLASH! TAP THE WATER NOW!");
+      } else if (ts > fishingMini.expiresAt) {
+        // Gentle cozy auto-catch if player didn't tap in time
+        const done = fishingMini;
+        fishingMini = null;
+        transport.fishRipple({ actor_id: mySeatId, golden_hit: false }).then((res) => {
+          simState = res.state;
+          setBanner(`🐟 Reeled in +${res.qty} fish.`);
+          renderAll();
+        });
+      }
+      const isBite = fishingMini && fishingMini.phase === "bite";
+      clearingCtx.strokeStyle = isBite ? "#ffe066" : "#8ce4ff";
+      clearingCtx.lineWidth = isBite ? 2.5 : 1.5;
+      clearingCtx.beginPath();
+      clearingCtx.arc(fx, fy, isBite ? 12 + Math.sin(ts / 60) * 4 : 7, 0, Math.PI * 2);
+      clearingCtx.stroke();
+      clearingCtx.fillStyle = "#e84a5f";
+      clearingCtx.fillRect(fx - 2, fy - 3, 4, 4);
+    }
+
+    // 6. Wildlife Guides & Persistent World Items
+    if (simState.cold_hearth_stage === 0) {
+      (simState.wildlife || []).forEach((wl) => {
+        const wx = wl.x * w + Math.sin(ts / 850 + wl.x * 10) * 4;
+        const wy = wl.y * h;
+        if (selectedWildlifeId === wl.id) {
+          clearingCtx.strokeStyle = "#ffe066"; clearingCtx.lineWidth = 2;
+          clearingCtx.beginPath(); clearingCtx.arc(wx, wy, 14, 0, Math.PI * 2); clearingCtx.stroke();
+        }
+        clearingCtx.font = "17px sans-serif"; clearingCtx.textAlign = "center";
+        clearingCtx.fillText(wl.emoji, wx, wy + 5);
+      });
+
+      (simState.world_items || []).forEach((item) => {
+        const ix = item.x * w, iy = item.y * h;
+        const isSpoiled = item.recipe_id === "spoiled_food";
+        clearingCtx.fillStyle = isSpoiled ? "rgba(121,184,81,0.45)" : (item.locked ? "rgba(228,102,92,0.28)" : "rgba(87,226,194,0.22)");
+        clearingCtx.fillRect(ix - 13, iy - 13, 26, 26);
+        clearingCtx.strokeStyle = selectedWorldItemId === item.item_id ? "#ffe066" : (item.locked ? "#e4665c" : "#57e2c2");
+        clearingCtx.lineWidth = selectedWorldItemId === item.item_id ? 2.5 : 1.5;
+        clearingCtx.strokeRect(ix - 13, iy - 13, 26, 26);
+        clearingCtx.font = "15px sans-serif"; clearingCtx.textAlign = "center";
+        clearingCtx.fillText(SATCHEL_ICONS[item.recipe_id] || "📦", ix, iy + 5);
+        clearingCtx.font = "9px sans-serif";
+        clearingCtx.fillText(item.locked ? "🔒" : "🔓", ix + 9, iy - 6);
+        if (item.freshness >= 2) {
+          clearingCtx.fillStyle = "rgba(255,255,255,0.55)";
+          clearingCtx.fillRect(ix - 2, iy - 18 - Math.floor((ts / 180) % 6), 2, 4);
+        } else if (isSpoiled) {
+          clearingCtx.fillStyle = "rgba(148, 224, 96, 0.8)";
+          clearingCtx.fillRect(ix + 1, iy - 18 - Math.floor((ts / 150) % 8), 3, 3);
+        }
+      });
+    }
+
+    // 7. Smoothly Interpolated Chibi Actors + Real 16x16 Custom Outfit Patterns
+    Object.entries(simState.actors).forEach(([id, act]) => {
+      if (simState.cold_hearth_stage > 0 && id !== mySeatId && id !== "lina") return;
+      if (!renderPos[id]) renderPos[id] = { x: act.x, y: act.y };
+      const rp = renderPos[id];
+      const dx = act.x - rp.x, dy = act.y - rp.y;
+      const moving = Math.hypot(dx, dy) > 0.004;
+      rp.x += dx * 0.14;
+      rp.y += dy * 0.14;
+
+      const ax = rp.x * w, ay = rp.y * h;
+      const face = id === mySeatId ? currentFace : act.face_spec;
+      const bob = Math.sin(ts / (moving ? 95 : (simState.full_moon_active ? 155 : 240)) + (act.phase || 0)) > 0 ? (moving ? 2 : 1) : 0;
+
+      if (selectedTarget === id) {
+        clearingCtx.strokeStyle = "#d9b25f"; clearingCtx.lineWidth = 2;
+        clearingCtx.beginPath(); clearingCtx.arc(ax, ay + 6, 21, 0, Math.PI * 2); clearingCtx.stroke();
+      }
+      const outfitPixels = act.worn_outfit_pattern ? customPixelLookup[act.worn_outfit_pattern] : null;
+      drawChibiSprite(clearingCtx, ax, ay, 1.35, id, face, bob, act.worn_outfit_id, outfitPixels);
+
+      if (simState.full_moon_active && act.instrument) {
+        clearingCtx.font = "13px sans-serif"; clearingCtx.textAlign = "center";
+        clearingCtx.fillText(instEmojiLookup[act.instrument] || "🎵", ax + 16, ay + 10 - bob);
+      }
+      if (simState.spirit_sight_active && (simState.disharmony_knots || []).some((k) => k.actor_id === id)) {
+        clearingCtx.font = "15px sans-serif"; clearingCtx.textAlign = "center";
+        clearingCtx.fillText("🌀", ax - 16, ay - 16);
+      }
+
+      const isHuman = Boolean(simState.connected_seats?.[id]);
+      clearingCtx.fillStyle = id === mySeatId ? "#ffe985" : (isHuman ? "#57e2c2" : "#f4efe1");
+      clearingCtx.font = "bold 10px monospace"; clearingCtx.textAlign = "center";
+      clearingCtx.fillText(act.name, ax, ay + 30);
+
       const b = liveBubbles[id];
       if (b && b.until > ts) {
         const bw = Math.max(54, b.emojis.length * 14);
         clearingCtx.fillStyle = "#f4efe1";
-        clearingCtx.fillRect(ax - bw / 2, ay - 56, bw, 26);
+        clearingCtx.fillRect(ax - bw / 2, ay - 54, bw, 24);
         clearingCtx.strokeStyle = b.membrane === "ROOT_BARRIER" ? "#e4665c" : "#173024";
         clearingCtx.lineWidth = 2;
-        clearingCtx.strokeRect(ax - bw / 2, ay - 56, bw, 26);
-        clearingCtx.fillStyle = "#111";
-        clearingCtx.font = "15px sans-serif";
-        clearingCtx.fillText(b.emojis, ax, ay - 38);
+        clearingCtx.strokeRect(ax - bw / 2, ay - 54, bw, 24);
+        clearingCtx.fillStyle = "#111"; clearingCtx.font = "14px sans-serif";
+        clearingCtx.fillText(b.emojis, ax, ay - 37);
       }
     });
+
+    // 8. Rain streaks during Cold Hearth + Tactile Particle FX
+    if (simState.cold_hearth_stage > 0) {
+      clearingCtx.strokeStyle = "rgba(170, 210, 255, 0.35)";
+      clearingCtx.lineWidth = 1;
+      for (let i = 0; i < 18; i++) {
+        const rx = ((i * 53 + ts * 0.12) % w);
+        const ry = ((i * 37 + ts * 0.28) % h);
+        clearingCtx.beginPath(); clearingCtx.moveTo(rx, ry); clearingCtx.lineTo(rx - 3, ry + 8); clearingCtx.stroke();
+      }
+    }
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx; p.y += p.vy; p.life -= 1;
+      if (p.life <= 0) { particles.splice(i, 1); continue; }
+      clearingCtx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      clearingCtx.fillStyle = p.color;
+      clearingCtx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+    }
+    clearingCtx.globalAlpha = 1.0;
+
+    // 9. Day/Dusk/Moon Lighting Mood Wash
+    if (!simState.spirit_sight_active) {
+      const tint = simState.cold_hearth_stage > 0 ? "rgba(20, 32, 56, 0.28)" : LIGHTING_TINT[simState.day_phase];
+      if (tint) { clearingCtx.fillStyle = tint; clearingCtx.fillRect(0, 0, w, h); }
+    }
   }
   requestAnimationFrame(drawLoop);
 }
 
+function openSeatModal() {
+  const seats = ["mira", "kael", "lina", "zor"];
+  const btns = seats.map((id) => {
+    const a = simState.actors[id];
+    const active = id === mySeatId ? " (YOU)" : (simState.connected_seats?.[id] ? " [LIVE]" : "");
+    return `<button class="btn-pill seat-pick" data-seat="${id}" style="padding:8px;text-align:left;">${a.name} — ${a.role} ${instEmojiLookup[a.instrument] || ""}${active}</button>`;
+  }).join("");
+  document.getElementById("modalBody").innerHTML = `
+    <div class="camp-section">
+      <strong>2-Phone Live Clearing • Pick Your Tribe Seat</strong>
+      <div style="color:var(--muted)">Open this URL on a second phone on the same Wi-Fi and choose another companion to walk, craft, trade outfits, and jam on the Full Moon Bonfire together!</div>
+      ${btns}
+    </div>`;
+  document.getElementById("modalTitle").textContent = "👥 Switch Tribe Seat";
+  document.getElementById("modalBackdrop").classList.add("open");
+  document.querySelectorAll(".seat-pick").forEach((b) => {
+    b.addEventListener("click", async () => {
+      mySeatId = b.dataset.seat;
+      localStorage.setItem("chibi_seat", mySeatId);
+      const res = await transport.joinSeat(mySeatId, mySeatId.toUpperCase());
+      simState = res.state;
+      currentFace = { ...simState.actors[mySeatId].face_spec };
+      document.getElementById("modalBackdrop").classList.remove("open");
+      setBanner(`Playing live as ${simState.actors[mySeatId].name}!`);
+      renderAll();
+    });
+  });
+}
+
+function openPetroglyphModal() {
+  const stones = simState.petroglyphs || [];
+  const rows = stones.length
+    ? stones.map((s) => `<div class="camp-section"><strong>${s.kind}: ${s.title}</strong><div>${(s.glyph_sig || []).map((g) => glyphLookup[g] || g).join(" ")} • ${s.season_stamp}</div><div style="color:var(--muted)">Ensemble: ${(s.instruments_used || []).map((i) => instEmojiLookup[i] || i).join(" ")}</div></div>`).join("")
+    : `<div class="camp-section">No carvings yet. Lock a Full Moon Bonfire Anthem or hold a Winter Fool's Tribunal!</div>`;
+  document.getElementById("modalBody").innerHTML = `${rows}<button class="btn-pill" id="runTribunalBtn">🎭 Hold Winter Fool's Tribunal</button>`;
+  document.getElementById("modalTitle").textContent = "🗿 Camp Petroglyph Wall";
+  document.getElementById("modalBackdrop").classList.add("open");
+  document.getElementById("runTribunalBtn").addEventListener("click", async () => {
+    const res = await transport.runTribunal();
+    simState = res.state;
+    (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
+    setBanner("🎭 Fool's Tribunal pardoned old grudges & carved a new Petroglyph!");
+    renderAll(); openPetroglyphModal();
+  });
+}
+
+function openCampModal() {
+  const sk = simState.skills[mySeatId] || simState.skills.mira;
+  const labels = manifest.skills.labels;
+  const skillRows = manifest.skills.keys.map((k) => {
+    const val = sk.skills[k];
+    return `<div class="skill-bar-row"><span style="width:82px;">${labels[k]}</span><div class="skill-bar-track"><div class="skill-bar-fill" style="width:${val}%"></div></div><span style="width:32px;text-align:right;">${val.toFixed(0)}</span></div>`;
+  }).join("");
+
+  const ecoRows = Object.values(simState.ecology_relations || {}).map((e) =>
+    `${e.domain_id.toUpperCase()}: <strong>${e.mood}</strong> (${Math.round((e.herd_stock ?? 0.75) * 100)}%)`
+  ).join(" • ");
+
+  const zoneRows = simState.camp_zones.map((z) => {
+    const tiers = ["PUBLIC", "FRIEND", "OWNER"];
+    const nextTier = tiers[(tiers.indexOf(z.access_tier) + 1) % tiers.length];
+    return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+      <span>${z.label} (${z.access_tier})${z.locked_out_actors.length ? " ⛔" : ""}</span>
+      <button class="btn-pill zone-toggle" data-zone="${z.zone_id}" data-next="${nextTier}">-> ${nextTier}</button>
+    </div>`;
+  }).join("");
+
+  const offerRows = (simState.trade_offers || []).slice(0, 4).map((o) =>
+    `<div>${o.status}: ${SATCHEL_ICONS[o.offer_recipe_id] || o.offer_recipe_id}${o.mark_custom_id ? "🏺" : ""} for ${o.want_qty}×${SATCHEL_ICONS[o.want_item] || o.want_item}</div>`
+  ).join("") || "<div style='color:var(--muted)'>Tap a Satchel item to list it on Lina's Trade Mat.</div>";
+
+  const activeNormMap = {};
+  (simState.tribal_norms || []).forEach((n) => { activeNormMap[n.norm_id] = n; });
+  const normRows = (manifest.cultural_norms || []).map((n) => {
+    const cur = activeNormMap[n.id];
+    const isOn = Boolean(cur && cur.active);
+    return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+      <span>${n.emoji} ${n.label}${isOn ? ` (by ${cur.set_by})` : ""}</span>
+      <button class="btn-pill norm-toggle" data-norm="${n.id}" data-next="${isOn ? "0" : "1"}">${isOn ? "Lift" : "Set"}</button>
+    </div>`;
+  }).join("");
+
+  const body = document.getElementById("modalBody");
+  body.innerHTML = `
+    <div class="camp-section">
+      <strong>Shamanic Cultural Norms & Taboos (Multi-Shaman)</strong>
+      ${normRows}
+    </div>
+    <div class="camp-section">
+      <strong>Animistic Ecology & Carrying Capacity</strong>
+      <div>${ecoRows}</div>
+    </div>
+    <div class="camp-section">
+      <strong>Social Storage • Reciprocity Credits (Spoil: -${simState.season_decay}/cycle)</strong>
+      <div>${(simState.reciprocity_credits || []).length ? simState.reciprocity_credits.map((c) => `${c.debtor_id.toUpperCase()}: +${c.credit.toFixed(1)} 💞`).join(" • ") : "Share fresh food before it spoils to bank durable goodwill!"}</div>
+    </div>
+    <div class="camp-section">
+      <strong>${mySeatId.toUpperCase()} Skills (${sk.total.toFixed(1)} / ${sk.cap}) • ${sk.reputation_title}</strong>
+      ${skillRows}
+    </div>
+    <div class="camp-section">
+      <strong>Homestead Zone Membranes</strong>
+      ${zoneRows}
+    </div>
+    <div class="camp-section">
+      <strong>Hearth Keeper Trade Mat & Camp Controls</strong>
+      ${offerRows}
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">
+        <button class="btn-pill" id="runOvernightBtn">🛶 Visitors</button>
+        <button class="btn-pill" id="coldHearthBtn">🌧️ Cold Hearth</button>
+        <button class="btn-pill" id="toggleAmbientBtn">${ambientEnabled ? "⏸ Banter" : "▶ Banter"}</button>
+        <button class="btn-pill" id="openLogBtn">📊 Research Log</button>
+      </div>
+    </div>`;
+
+  document.getElementById("modalTitle").textContent = "🏕️ Camp Spirits, Skills & Trade";
+  document.getElementById("modalBackdrop").classList.add("open");
+
+  body.querySelectorAll(".norm-toggle").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await transport.setCulturalNorm({
+        actor_id: mySeatId, norm_id: btn.dataset.norm, active: btn.dataset.next === "1",
+      });
+      simState = res.state;
+      setBanner(res.outcome_tag);
+      openCampModal();
+    });
+  });
+  body.querySelectorAll(".zone-toggle").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await transport.updateZonePolicy({ zone_id: btn.dataset.zone, access_tier: btn.dataset.next });
+      simState = res.state; openCampModal();
+    });
+  });
+  document.getElementById("runOvernightBtn").addEventListener("click", async () => {
+    const res = await transport.simulateOvernight();
+    simState = res.state;
+    (res.visitor_beats || []).forEach((b) => pushNpcBubble(b));
+    setBanner(`Overnight: ${res.outcome_tag}`);
+    renderAll(); openCampModal();
+  });
+  document.getElementById("coldHearthBtn").addEventListener("click", async () => {
+    const res = await transport.startColdHearth();
+    simState = res.state;
+    (res.npc_replies || []).forEach((b) => pushNpcBubble(b));
+    document.getElementById("modalBackdrop").classList.remove("open");
+    renderAll();
+  });
+  document.getElementById("toggleAmbientBtn").addEventListener("click", () => {
+    ambientEnabled = !ambientEnabled; openCampModal();
+  });
+  document.getElementById("openLogBtn").addEventListener("click", openLogModal);
+}
+
 function openComicModal() {
-  const canvas = renderFourPanelComic(commEvents, glyphLookup);
+  const stamp = `DAY ${simState.day} ${simState.season} • ${simState.biome.replace("_", " ")}`;
+  const canvas = renderFourPanelComic(commEvents, glyphLookup, stamp);
   const body = document.getElementById("modalBody");
   body.innerHTML = `<img src="${canvas.toDataURL("image/png")}" alt="4-Panel Pixel Comic" />
     <button class="btn-pill" id="shareComicAction">Share / Save PNG</button>`;
@@ -522,8 +1257,14 @@ function openComicModal() {
 
 function openLogModal() {
   const body = document.getElementById("modalBody");
-  body.innerHTML = `<pre class="log-box">${JSON.stringify(commEvents.slice(-15), null, 2)}</pre>`;
-  document.getElementById("modalTitle").textContent = `comm_events Telemetry (${commEvents.length})`;
+  body.innerHTML = `<pre class="log-box">${JSON.stringify({
+    state_rev: simState.state_rev,
+    connected_seats: simState.connected_seats,
+    season: simState.season, day: simState.day, day_phase: simState.day_phase,
+    ensemble: simState.ensemble, kuramoto_r: simState.kuramoto_r,
+    ecology: simState.ecology_relations, events: commEvents.slice(-8),
+  }, null, 2)}</pre>`;
+  document.getElementById("modalTitle").textContent = `📊 comm_events & Live Sync (${commEvents.length})`;
   document.getElementById("modalBackdrop").classList.add("open");
 }
 

@@ -1,218 +1,23 @@
-"""Tier 3 Simulation Adapter for Chibi Tribes.
+"""Tier 3 Simulation Adapter for Chibi Tribes v9 (Tribal Shamanic Sandbox & Full Moon Bonfire Ensemble).
 
-Decouples the Chibi Tribes game & UI from core Tier 0/1 `shamanic_engine`.
-If `shamanic_engine` is importable in the parent harness, hooks can delegate
-homeostatic/Kula invariants to it; otherwise runs a clean deterministic
-standalone clearing simulation (3 NPCs, satchel crafting, environmental tending,
-and comedy highlight detection).
+Integrates:
+  - Playable 6-instrument Full Moon Bonfire Singing Circle ensemble (hand_drum, bamboo_flute,
+    gourd_rattle, didgeridoo, bone_chimes, throat_voice) with Kuramoto phase-lock (r)
+  - Spirit-Sight Trance mode (`(* 🌙 + ✨ *)`) revealing Social Storage cords, `🌀` disharmony knots,
+    rotting locked hoards, and 3-glyph Dream Omens
+  - 3-Beat Ritual Healing of disharmony knots (`HUBRIS_BURNOUT`, `ECHO_GRIEF`, `TRICKSTER_TANGLE`)
+  - Animistic Ecology (`hearth`, `river`, `soil`, `woods` -> GENEROUS / WARY / SILENT) & roaming Animal Guides
+  - Petroglyph Stone archive, Annual Winter Fool's Tribunal, Tap-to-Walk, Ambient NPC Banter, & Cold Hearth Opening
+  - Full v4 Social Storage demurrage + UO persistent world_items + 6-skill soft cap + Hearth Keeper trade mat
 """
 from __future__ import annotations
 
-import math
-import sys
 from dataclasses import dataclass, field, asdict
-from pathlib import Path
-from typing import Any, Mapping, Optional
+import math
+from typing import Any, Optional
 
-from .comm_store import CommStore
+from .comm_store import CommStore, SHELF_LIFE
 from .glyph_ir import MANIFEST
-
-TOTAL_KULA = 12.0
-KULA_WORLD_COMMONS = "world_commons"
-CORE_KULA_ACTORS = (
-    "player",
-    "harbor_keeper",
-    "tide_weaver",
-    "seat6_trickster",
-    KULA_WORLD_COMMONS,
-)
-CHIBI_TO_CORE_KULA = {
-    "mira": "player",
-    "kael": "harbor_keeper",
-    "lina": "tide_weaver",
-    "zor": "seat6_trickster",
-}
-CORE_TO_CHIBI_KULA = {value: key for key, value in CHIBI_TO_CORE_KULA.items()}
-
-
-def _clamp01(value: Any, default: float = 0.0) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        number = float(default)
-    if not math.isfinite(number):
-        number = float(default)
-    return max(0.0, min(1.0, number))
-
-
-def _ensure_local_core_paths() -> None:
-    root = Path(__file__).resolve().parents[2]
-    for candidate in (root, root / "apps" / "edu-commons" / "src"):
-        if candidate.is_dir() and str(candidate) not in sys.path:
-            sys.path.append(str(candidate))
-
-
-class _FallbackFallowThresholds:
-    """Standalone copy of the core FALLOW hysteresis defaults."""
-
-    enter_reserves = 0.30
-    enter_heat = 0.75
-    release_reserves = 0.72
-    release_heat = 0.35
-
-
-class _StandaloneKulaLedger:
-    """Deterministic local Kula ledger used only when edu_commons is absent."""
-
-    def __init__(self, balances: Optional[Mapping[str, float]] = None) -> None:
-        raw = dict(balances or {})
-        self.balances: dict[str, float] = {
-            actor: round(max(0.0, float(raw.get(actor, 0.0))), 4)
-            for actor in CORE_KULA_ACTORS
-        }
-        self.last_demurrage_events: list[dict[str, Any]] = []
-        self.history: list[dict[str, Any]] = []
-        self._assert_conservation()
-
-    def _assert_conservation(self) -> None:
-        if round(sum(self.balances.values()), 4) != TOTAL_KULA:
-            raise ValueError("Kula conservation violated: %r" % (self.balances,))
-
-    def total(self) -> float:
-        return round(sum(self.balances.values()), 4)
-
-    def transfer(self, sender: str, receiver: str, amount: float) -> float:
-        if sender not in self.balances or receiver not in self.balances:
-            raise KeyError("unknown Kula actor")
-        if sender == receiver:
-            self._assert_conservation()
-            return 0.0
-        actual = round(max(0.0, min(float(amount), self.balances[sender])), 4)
-        if actual <= 0.0:
-            self._assert_conservation()
-            return 0.0
-        self.balances[sender] = round(self.balances[sender] - actual, 4)
-        self.balances[receiver] = round(self.balances[receiver] + actual, 4)
-        self.history.append({"amount": actual, "from": sender, "to": receiver})
-        self._assert_conservation()
-        return actual
-
-    def apply_demurrage(self) -> list[dict[str, Any]]:
-        events: list[dict[str, Any]] = []
-        for actor in ("player", "harbor_keeper", "tide_weaver", "seat6_trickster"):
-            balance = self.balances[actor]
-            if balance <= 4.0:
-                continue
-            amount = round((balance - 4.0) * 0.15, 4)
-            receiver = min(
-                (name for name in CORE_KULA_ACTORS if name != actor),
-                key=lambda name: (
-                    self.balances[name],
-                    0 if name == KULA_WORLD_COMMONS else 1,
-                    CORE_KULA_ACTORS.index(name),
-                ),
-            )
-            actual = self.transfer(actor, receiver, amount)
-            if actual > 0.0:
-                events.append(
-                    {
-                        "amount": actual,
-                        "from": actor,
-                        "kind": "demurrage",
-                        "to": receiver,
-                    }
-                )
-        self.last_demurrage_events = list(events)
-        self._assert_conservation()
-        return events
-
-    def snapshot(self) -> dict[str, Any]:
-        circulating = sum(
-            self.balances[actor]
-            for actor in ("player", "harbor_keeper", "tide_weaver", "seat6_trickster")
-        )
-        top_actor = max(
-            ("player", "harbor_keeper", "tide_weaver", "seat6_trickster"),
-            key=lambda actor: (self.balances[actor], -CORE_KULA_ACTORS.index(actor)),
-        )
-        share = self.balances[top_actor] / circulating if circulating > 0.0 else 0.0
-        return {
-            "balances": {
-                actor: round(self.balances[actor], 4) for actor in CORE_KULA_ACTORS
-            },
-            "demurrage_events": [
-                dict(event) for event in self.last_demurrage_events
-            ],
-            "hoard_share": {"actor": top_actor, "share": round(share, 4)},
-            "total": self.total(),
-        }
-
-
-def _load_core_symbols(prefer_core: bool = True) -> dict[str, Any]:
-    symbols: dict[str, Any] = {
-        "backend": "standalone",
-        "components": [],
-        "EduEvent": None,
-        "EduKipuReducer": None,
-        "FallowThresholds": None,
-        "GLYPH_SCOPES": {},
-        "GlyphBus": None,
-        "GlyphDecree": None,
-        "HearthConfig": None,
-        "KulaLedger": None,
-        "verify_glyph_decree": None,
-    }
-    if not prefer_core:
-        return symbols
-    components: list[str] = []
-    try:
-        from core.harness.edu_grammar_ext import FallowThresholds
-
-        symbols["FallowThresholds"] = FallowThresholds
-        components.append("core.harness")
-    except Exception:
-        pass
-    _ensure_local_core_paths()
-    try:
-        from edu_commons.edu_kipu_reducer import (
-            EduEvent,
-            EduKipuReducer,
-            HearthConfig,
-        )
-
-        symbols["EduEvent"] = EduEvent
-        symbols["EduKipuReducer"] = EduKipuReducer
-        symbols["HearthConfig"] = HearthConfig
-        components.append("edu_commons")
-    except Exception:
-        pass
-    try:
-        from edu_commons.tribal_circle import KulaLedger
-
-        symbols["KulaLedger"] = KulaLedger
-        if "edu_commons" not in components:
-            components.append("edu_commons")
-    except Exception:
-        pass
-    try:
-        from edu_commons.glyph_bus import (
-            GLYPH_SCOPES,
-            GlyphBus,
-            GlyphDecree,
-            verify_glyph_decree,
-        )
-
-        symbols["GLYPH_SCOPES"] = GLYPH_SCOPES
-        symbols["GlyphBus"] = GlyphBus
-        symbols["GlyphDecree"] = GlyphDecree
-        symbols["verify_glyph_decree"] = verify_glyph_decree
-        if "edu_commons" not in components:
-            components.append("edu_commons")
-    except Exception:
-        pass
-    symbols["components"] = components
-    symbols["backend"] = "+".join(dict.fromkeys(components)) or "standalone"
-    return symbols
 
 
 @dataclass
@@ -224,13 +29,14 @@ class ActorState:
     y: float
     vitality: float = 0.80
     thermal: float = 0.25
-    kula: float = 1.0
+    kula: int = 1
     pose_id: str = "IDLE"
-    face_spec: dict[str, int] = field(
-        default_factory=lambda: {"eye": 0, "brow": 0, "mouth": 0, "accent": 0}
-    )
+    face_spec: dict[str, int] = field(default_factory=lambda: {"eye": 0, "brow": 0, "mouth": 0, "accent": 0})
     trust: dict[str, float] = field(default_factory=dict)
-    fallow_locked: bool = False
+    phase: float = 0.0
+    instrument: str = "throat_voice"
+    worn_outfit_id: Optional[str] = None
+    worn_outfit_pattern: Optional[str] = None
 
 
 @dataclass
@@ -240,433 +46,932 @@ class PropState:
     emoji: str
     charges: int
     max_charges: int
+    level: int = 1
     enriched: bool = False
+    trap_armed: bool = False
+    trap_ready_tick: int = 0
 
 
-class CoreEngineBridge:
-    """Tier 3 seam to optional local core FALLOW/KIPU/KULA/Seat-6 systems."""
+ROAMING_EVENTS_BY_SEASON = {
+    "SPRING": ("STORYTELLER_CANOE", "🛶 Upriver Storyteller Canoe brings new slang!"),
+    "SUMMER": ("DRY_SPELL", "☀️ Dry Spell — fast food spoilage (-2/cycle) & hearth smoke!"),
+    "AUTUMN": ("SALMON_RUN", "🐟 Autumn Salmon Run — share fresh fish surplus before it spoils!"),
+    "WINTER": ("WINTER_FEAST", "❄️ Winter Cold Storage — perishables freeze; Fool's Tribunal & Bonfire Song!"),
+}
 
-    def __init__(
-        self,
-        actors: Optional[Mapping[str, ActorState]] = None,
-        *,
-        prefer_core: bool = True,
-    ) -> None:
-        self.actors: dict[str, ActorState] = dict(actors or {})
-        self._symbols = _load_core_symbols(prefer_core)
-        self.components = list(self._symbols.get("components") or [])
-        self.backend = str(self._symbols.get("backend") or "standalone")
-        self.uses_core = bool(self.components)
-        self.thresholds = self._resolve_thresholds()
-        self.fallow_locked: dict[str, bool] = {
-            actor_id: False for actor_id in self.actors
-        }
-        self.kula_ledger = self._build_kula_ledger()
-        self.kipu_reducers = self._build_kipu_reducers()
-        self.glyph_bus = self._build_glyph_bus()
-        self.vitals: dict[str, dict[str, Any]] = {}
-        self.last_kula_transfer: Optional[dict[str, Any]] = None
-        self.last_seat6_decree: Optional[dict[str, Any]] = None
-        self.seat6_punctures = 0
-        if self.actors:
-            self.attach_actors(self.actors)
+SEASON_OMENS = {
+    "SPRING": ["HEAT", "MEAL", "FLOW"],         # Foreshadows Summer Dry Spell
+    "SUMMER": ["FISH", "FLOW", "PHASE_BRAID"],  # Foreshadows Autumn Salmon Run
+    "AUTUMN": ["FALLOW", "HEARTH", "RESONANCE"],# Foreshadows Winter Bonfire Feast
+    "WINTER": ["BOAT", "SPROUT", "SUMMON"],     # Foreshadows Spring Storyteller Canoe
+}
 
-    def _resolve_thresholds(self) -> Any:
-        hearth_cls = self._symbols.get("HearthConfig")
-        if hearth_cls is not None:
-            try:
-                return hearth_cls().thresholds
-            except Exception:
-                pass
-        fallow_cls = self._symbols.get("FallowThresholds")
-        if fallow_cls is not None:
-            try:
-                return fallow_cls()
-            except Exception:
-                pass
-        return _FallbackFallowThresholds()
-
-    def _kula_balances(self) -> dict[str, float]:
-        balances = {actor: 0.0 for actor in CORE_KULA_ACTORS}
-        if self.actors:
-            for actor_id, actor in self.actors.items():
-                core_name = CHIBI_TO_CORE_KULA.get(actor_id)
-                if core_name:
-                    balances[core_name] = round(max(0.0, float(actor.kula)), 4)
-        else:
-            for actor in ("player", "harbor_keeper", "tide_weaver", "seat6_trickster"):
-                balances[actor] = 3.0
-        circulating_total = sum(balances.values())
-        if circulating_total > TOTAL_KULA:
-            scale = TOTAL_KULA / circulating_total
-            for actor in balances:
-                if actor != KULA_WORLD_COMMONS:
-                    balances[actor] = round(balances[actor] * scale, 4)
-            balances[KULA_WORLD_COMMONS] = 0.0
-        else:
-            balances[KULA_WORLD_COMMONS] = round(
-                TOTAL_KULA - sum(balances.values()), 4
-            )
-        return balances
-
-    def _build_kula_ledger(self) -> Any:
-        balances = self._kula_balances()
-        ledger_cls = self._symbols.get("KulaLedger")
-        if ledger_cls is not None:
-            try:
-                return ledger_cls(balances=balances)
-            except Exception:
-                pass
-        return _StandaloneKulaLedger(balances=balances)
-
-    def _build_kipu_reducers(self) -> dict[str, Any]:
-        reducer_cls = self._symbols.get("EduKipuReducer")
-        if reducer_cls is None or not self.actors:
-            return {}
-        reducers: dict[str, Any] = {}
-        for actor_id, actor in self.actors.items():
-            try:
-                reducers[actor_id] = reducer_cls(
-                    initial_nodes={
-                        "desk": 0.5,
-                        "thermal_core": _clamp01(actor.thermal),
-                        "solar_plant": _clamp01(actor.vitality),
-                        "lora_radio": _clamp01(actor.thermal),
-                        "memory_jar": _clamp01(actor.vitality),
-                    }
-                )
-            except Exception:
-                return {}
-        return reducers
-
-    def _build_glyph_bus(self) -> Any:
-        bus_cls = self._symbols.get("GlyphBus")
-        if bus_cls is None:
-            return None
-        try:
-            return bus_cls()
-        except Exception:
-            return None
-
-    def attach_actors(self, actors: Mapping[str, ActorState]) -> None:
-        self.actors = dict(actors)
-        self.fallow_locked = {
-            actor_id: bool(self.fallow_locked.get(actor_id, False))
-            for actor_id in self.actors
-        }
-        if not self.vitals:
-            self.vitals = {}
-        for actor in self.actors.values():
-            self.sync_actor(actor)
-        self.sync_kula_to_actors()
-
-    def sync_actor(self, actor: ActorState) -> dict[str, Any]:
-        """Reconcile one actor's vitals/FALLOW state with the core bridge."""
-        actor_id = actor.actor_id
-        reserves = _clamp01(actor.vitality)
-        heat = _clamp01(actor.thermal)
-        posture = "NOMINAL"
-        if actor_id in self.kipu_reducers:
-            reducer = self.kipu_reducers[actor_id]
-            reducer.nodes["solar_plant"] = reserves
-            reducer.nodes["memory_jar"] = reserves
-            reducer.nodes["thermal_core"] = heat
-            reducer.nodes["lora_radio"] = heat
-            event_cls = self._symbols.get("EduEvent")
-            if event_cls is not None:
-                try:
-                    outcome = reducer.apply(
-                        event_cls(
-                            kind="idle",
-                            magnitude=0.0,
-                            peer_count=max(1, len(self.actors)),
-                        )
-                    )
-                    posture = str(outcome.posture)
-                    reserves = _clamp01(outcome.reserves)
-                    heat = _clamp01(outcome.heat)
-                except Exception:
-                    posture = str(getattr(reducer, "posture", "NOMINAL"))
-            else:
-                posture = str(getattr(reducer, "posture", "NOMINAL"))
-            locked = posture == "FALLOW_LOCK"
-        else:
-            thresholds = self.thresholds
-            locked = bool(self.fallow_locked.get(actor_id, False))
-            if locked:
-                if (
-                    reserves >= float(thresholds.release_reserves)
-                    and heat <= float(thresholds.release_heat)
-                ):
-                    locked = False
-            elif (
-                reserves <= float(thresholds.enter_reserves)
-                or heat >= float(thresholds.enter_heat)
-            ):
-                locked = True
-            posture = "FALLOW_LOCK" if locked else "NOMINAL"
-        self.fallow_locked[actor_id] = locked
-        actor.fallow_locked = locked
-        self.vitals[actor_id] = {
-            "heat": round(heat, 4),
-            "posture": posture,
-            "reserves": round(reserves, 4),
-        }
-        return dict(self.vitals[actor_id])
-
-    def set_actor_vitals(
-        self,
-        actor_id: str,
-        *,
-        vitality: Optional[float] = None,
-        thermal: Optional[float] = None,
-    ) -> dict[str, Any]:
-        actor = self.actors.get(actor_id)
-        if actor is None:
-            raise KeyError("unknown actor %r" % (actor_id,))
-        if vitality is not None:
-            actor.vitality = _clamp01(vitality)
-        if thermal is not None:
-            actor.thermal = _clamp01(thermal)
-        return self.sync_actor(actor)
-
-    def sync_kula_to_actors(self) -> None:
-        balances = getattr(self.kula_ledger, "balances", {})
-        for actor_id, actor in self.actors.items():
-            core_name = CHIBI_TO_CORE_KULA.get(actor_id)
-            if core_name and core_name in balances:
-                actor.kula = round(float(balances[core_name]), 4)
-
-    def transfer_kula(
-        self, sender_id: str, target_id: str, amount: float = 0.5
-    ) -> float:
-        sender_core = CHIBI_TO_CORE_KULA.get(sender_id) or (
-            sender_id if sender_id in CORE_KULA_ACTORS else None
-        )
-        target_core = CHIBI_TO_CORE_KULA.get(target_id) or (
-            target_id if target_id in CORE_KULA_ACTORS else None
-        )
-        if sender_core is None or target_core is None:
-            return 0.0
-        try:
-            actual = float(
-                self.kula_ledger.transfer(sender_core, target_core, float(amount))
-            )
-        except Exception:
-            return 0.0
-        demurrage: list[dict[str, Any]] = []
-        apply_demurrage = getattr(self.kula_ledger, "apply_demurrage", None)
-        if callable(apply_demurrage):
-            try:
-                demurrage = list(apply_demurrage())
-            except Exception:
-                demurrage = []
-        self.sync_kula_to_actors()
-        self.last_kula_transfer = {
-            "amount": round(actual, 4),
-            "core_from": sender_core,
-            "core_to": target_core,
-            "demurrage_events": len(demurrage),
-            "from": sender_id,
-            "to": target_id,
-        }
-        return actual
-
-    def kula_total(self) -> float:
-        total_fn = getattr(self.kula_ledger, "total", None)
-        if callable(total_fn):
-            try:
-                return round(float(total_fn()), 4)
-            except Exception:
-                pass
-        return round(
-            sum(float(value) for value in self.kula_ledger.balances.values()), 4
-        )
-
-    def kula_snapshot(self) -> dict[str, Any]:
-        snapshot_fn = getattr(self.kula_ledger, "snapshot", None)
-        if callable(snapshot_fn):
-            try:
-                return dict(snapshot_fn())
-            except Exception:
-                pass
-        return {
-            "balances": {
-                actor: round(float(value), 4)
-                for actor, value in self.kula_ledger.balances.items()
-            },
-            "total": self.kula_total(),
-        }
-
-    def seat6_puncture(
-        self,
-        subject_id: str = "zor",
-        *,
-        cause: str = "hoard_callout",
-        witness_id: Optional[str] = None,
-    ) -> dict[str, Any]:
-        """Run the Seat-6 trickster puncture hook through core GlyphBus if present."""
-        subject = self.actors.get(subject_id)
-        core_target = CHIBI_TO_CORE_KULA.get(subject_id, "player")
-        params = {"coupling": -0.65, "intensity": 0.85, "kula_delta": 0.0}
-        scope = str(
-            (self._symbols.get("GLYPH_SCOPES") or {}).get(
-                "SEAT6_DAMP", "world.phase"
-            )
-        )
-        decree_dict: Optional[dict[str, Any]] = None
-        decree_cls = self._symbols.get("GlyphDecree")
-        verify = self._symbols.get("verify_glyph_decree")
-        if decree_cls is not None and verify is not None and self.glyph_bus is not None:
-            try:
-                raw = decree_cls(
-                    seq=0,
-                    glyph="SEAT6_DAMP",
-                    issuer="seat6_trickster",
-                    target=core_target,
-                    scope=scope,
-                    params=dict(params),
-                    shamanic_role="SEAT6_AUDIT",
-                    cbf_proof="PASS",
-                    cbf_reason="",
-                    legacy_action="TRICKSTER_BUMP",
-                )
-                kipu_state = {
-                    "fallow_locked": bool(subject.fallow_locked)
-                    if subject is not None
-                    else False,
-                    "heat": float(subject.thermal) if subject is not None else 0.0,
-                    "posture": (
-                        "FALLOW_LOCK" if subject and subject.fallow_locked else "NOMINAL"
-                    ),
-                    "reserves": float(subject.vitality)
-                    if subject is not None
-                    else 0.0,
-                }
-                issuer_balance = float(
-                    self.kula_ledger.balances.get("seat6_trickster", 0.0)
-                )
-                verified = verify(raw, kipu_state, issuer_balance)
-                stored = self.glyph_bus.publish(verified)
-                to_dict = getattr(stored, "to_dict", None)
-                decree_dict = (
-                    dict(to_dict()) if callable(to_dict) else dict(verified.to_dict())
-                )
-            except Exception:
-                decree_dict = None
-        if decree_dict is None:
-            decree_dict = {
-                "cbf_proof": "PASS",
-                "cbf_reason": "",
-                "glyph": "SEAT6_DAMP",
-                "issuer": "seat6_trickster",
-                "legacy_action": "TRICKSTER_BUMP",
-                "params": dict(params),
-                "scope": scope,
-                "seq": self.seat6_punctures + 1,
-                "shamanic_role": "SEAT6_AUDIT",
-                "target": core_target,
-            }
-        self.seat6_punctures += 1
-        self.last_seat6_decree = dict(decree_dict)
-        if subject is not None:
-            subject.thermal = _clamp01(subject.thermal + 0.05)
-            self.sync_actor(subject)
-        return dict(decree_dict)
-
-    def snapshot(self) -> dict[str, Any]:
-        return {
-            "backend": self.backend,
-            "components": sorted(set(self.components)),
-            "fallow_locked": {
-                actor_id: bool(self.fallow_locked.get(actor_id, False))
-                for actor_id in sorted(self.actors)
-            },
-            "kula": self.kula_snapshot(),
-            "kula_total": self.kula_total(),
-            "last_kula_transfer": (
-                dict(self.last_kula_transfer)
-                if isinstance(self.last_kula_transfer, dict)
-                else None
-            ),
-            "last_seat6_decree": (
-                dict(self.last_seat6_decree)
-                if isinstance(self.last_seat6_decree, dict)
-                else None
-            ),
-            "seat6_punctures": int(self.seat6_punctures),
-            "uses_core": bool(self.uses_core),
-            "vitals": {
-                actor_id: dict(values)
-                for actor_id, values in sorted(self.vitals.items())
-            },
-        }
+SEASON_DECAY: dict[str, int] = MANIFEST["perishability"]["season_decay"]
+EDIBLE_ITEMS: list[str] = list(MANIFEST["perishability"]["edible_items"])
+FRESH_PERISHABLES: list[str] = list(MANIFEST["perishability"]["fresh_perishables"])
+INSTRUMENTS_BY_ID: dict[str, dict[str, Any]] = {ins["id"]: ins for ins in MANIFEST["instruments"]}
+DAY_PHASES = ["DAWN", "NOON", "DUSK", "MOON"]
 
 
 class ChibiTribesSim:
-    """Deterministic single-clearing simulation with unified Glyphlang + Crafting + Tending."""
+    """Deterministic Tribal Shamanic Sandbox Simulation (v5)."""
 
-    def __init__(
-        self,
-        store: Optional[CommStore] = None,
-        *,
-        core_bridge: Optional[CoreEngineBridge] = None,
-        enable_core: bool = True,
-    ):
+    def __init__(self, store: Optional[CommStore] = None):
         self.store = store or CommStore(":memory:")
         self.tick = 0
-        self.satchel: dict[str, int] = {"berry": 2, "herb": 1, "water": 2, "wood": 1, "clay": 1}
+        self.state_rev = 1
+        self.connected_seats: dict[str, str] = {}
+        self.day = 1
+        self.seasons: list[str] = list(MANIFEST["seasons"])
+        self.season_idx = 0
+        self.active_roaming_event: str = "STORYTELLER_CANOE"
+        self.active_roaming_banner: str = ROAMING_EVENTS_BY_SEASON["SPRING"][1]
+        self.biome = "HOME_HEARTH"
+        self.full_moon_active = False
+        self.spirit_sight_active = False
+        self.dream_omen: list[str] = list(SEASON_OMENS["SPRING"])
+        self.cold_hearth_stage = 0  # 0=normal sandbox, 1..3=guided wordless opening
+        self.sing_bar = 0
+        self.kuramoto_r = 0.35
+        self.active_mark_id: Optional[str] = None
+        self.active_outfit_pattern_id: Optional[str] = None
+        self.active_ikaro_id: Optional[str] = None
+        self.banter_cursor = 0
+
+        self.satchel: dict[str, int] = {}
+        self.satchel_freshness: dict[str, int] = {}
+        starter_items = {
+            "berry": 2, "herb": 2, "water": 2, "wood": 3, "clay": 2,
+            "fish": 1, "hide": 1, "fiber": 2, "berry_stew": 1, "calm_tea": 1,
+        }
+        existing_totals, _ = self.store.get_satchel_totals_and_freshness("mira")
+        if not existing_totals:
+            for k, q in starter_items.items():
+                self.store.add_satchel_lot("mira", k, q)
+        self._sync_satchel_cache()
+
         self.actors: dict[str, ActorState] = {
-            "mira": ActorState("mira", "Mira", "Shaman", 0.34, 0.56, vitality=0.78, thermal=0.30, kula=2,
-                               trust={"kael": 0.65, "zor": 0.40, "lina": 0.80}),
-            "kael": ActorState("kael", "Kael", "Guardian", 0.66, 0.48, vitality=0.70, thermal=0.62, kula=1,
-                               trust={"mira": 0.65, "zor": 0.35, "lina": 0.70}),
-            "zor": ActorState("zor", "Zor", "Trickster", 0.76, 0.68, vitality=0.85, thermal=0.35, kula=3,
-                              trust={"mira": 0.40, "kael": 0.35, "lina": 0.50}),
-            "lina": ActorState("lina", "Lina", "Forager", 0.22, 0.72, vitality=0.45, thermal=0.22, kula=1,
-                               trust={"mira": 0.80, "kael": 0.70, "zor": 0.50}),
+            "mira": ActorState("mira", "Mira", "Shaman", 0.36, 0.56, vitality=0.78, thermal=0.30, kula=2,
+                               trust={"kael": 0.65, "zor": 0.40, "lina": 0.80}, phase=0.0, instrument="hand_drum"),
+            "kael": ActorState("kael", "Kael", "Guardian", 0.58, 0.48, vitality=0.70, thermal=0.78, kula=1,
+                               trust={"mira": 0.65, "zor": 0.35, "lina": 0.70}, phase=1.4, instrument="didgeridoo"),
+            "zor": ActorState("zor", "Zor", "Trickster", 0.72, 0.68, vitality=0.85, thermal=0.35, kula=3,
+                              trust={"mira": 0.40, "kael": 0.35, "lina": 0.50}, phase=3.1, instrument="gourd_rattle"),
+            "lina": ActorState("lina", "Lina", "Hearth Keeper", 0.28, 0.68, vitality=0.55, thermal=0.22, kula=1,
+                               trust={"mira": 0.80, "kael": 0.70, "zor": 0.50}, phase=4.5, instrument="bamboo_flute"),
         }
         self.props: dict[str, PropState] = {
-            "berry_bush": PropState("berry_bush", "Berry Bush", "🍓", charges=2, max_charges=3),
+            "berry_bush": PropState("berry_bush", "Berry Bed", "🍓", charges=2, max_charges=3),
             "herb_patch": PropState("herb_patch", "Herb Patch", "🌿", charges=2, max_charges=3),
-            "stream": PropState("stream", "Stream", "💧", charges=99, max_charges=99),
-            "campfire": PropState("campfire", "Campfire", "🔥", charges=5, max_charges=5),
-            "woodpile": PropState("woodpile", "Woodpile", "🪵", charges=3, max_charges=4),
+            "stream": PropState("stream", "River Eddy", "💧", charges=99, max_charges=99),
+            "campfire": PropState("campfire", "Elder Hearth", "🔥", charges=5, max_charges=5, level=1),
+            "woodpile": PropState("woodpile", "Timber", "🪵", charges=3, max_charges=4),
             "clay_bank": PropState("clay_bank", "Clay Bank", "🧱", charges=2, max_charges=3),
-            "tent": PropState("tent", "Tent", "⛺", charges=99, max_charges=99),
+            "tent": PropState("tent", "Shelter", "⛺", charges=99, max_charges=99, level=1),
+            "forest_trail": PropState("forest_trail", "Hunt Trail", "🐾", charges=3, max_charges=3),
+            "canoe_dock": PropState("canoe_dock", "Canoe Dock", "🛶", charges=99, max_charges=99),
+            "petroglyph_stone": PropState("petroglyph_stone", "Petroglyph", "🗿", charges=99, max_charges=99),
         }
+        self.wildlife: list[dict[str, Any]] = [dict(w, mood="CURIOUS") for w in MANIFEST["wildlife_guides"]]
         self.recipes = {r["id"]: r for r in MANIFEST["recipes"]}
-        self.core_bridge = core_bridge or CoreEngineBridge(
-            self.actors, prefer_core=enable_core
-        )
-        if core_bridge is not None:
-            self.core_bridge.attach_actors(self.actors)
+        self.biomes = [b["id"] for b in MANIFEST["biomes"]]
 
-    def set_actor_vitals(
-        self,
-        actor_id: str,
-        *,
-        vitality: Optional[float] = None,
-        thermal: Optional[float] = None,
-    ) -> dict[str, Any]:
-        """Update actor vitals and run them through the core FALLOW bridge."""
-        return self.core_bridge.set_actor_vitals(
-            actor_id, vitality=vitality, thermal=thermal
-        )
+        # Seed skills, zones, animistic ecology domains, starter disharmony knot, starter world_items
+        self.store.ensure_actor_skills("mira", {"botany": 35.0, "craft_art": 40.0, "kiln_hearth": 30.0, "music_lore": 35.0, "rivercraft": 20.0, "hunting_trapping": 15.0})
+        self.store.ensure_actor_skills("kael", {"hunting_trapping": 70.0, "kiln_hearth": 45.0, "rivercraft": 40.0, "botany": 15.0, "music_lore": 20.0, "craft_art": 20.0})
+        self.store.ensure_actor_skills("zor", {"hunting_trapping": 55.0, "rivercraft": 50.0, "music_lore": 45.0, "craft_art": 20.0, "botany": 10.0, "kiln_hearth": 15.0})
+        self.store.ensure_actor_skills("lina", {"botany": 70.0, "kiln_hearth": 65.0, "craft_art": 40.0, "music_lore": 35.0, "rivercraft": 20.0, "hunting_trapping": 10.0})
+
+        self.store.upsert_camp_zone("dock_trade", "HOME_HEARTH", "Sanctuary Dock & Trade Mat", "SANCTUARY_SHELL", "PUBLIC")
+        self.store.upsert_camp_zone("garden_kiln", "HOME_HEARTH", "Garden & Kiln Commons", "OSMOTIC_VEIL", "FRIEND")
+        self.store.upsert_camp_zone("shelter_vault", "HOME_HEARTH", "Shelter Inner Stash", "ROOT_BARRIER", "OWNER")
+        self.store.upsert_camp_zone("neighbor_hearth", "NEIGHBOR_CAMP", "Neighbor Camp Hearth", "OSMOTIC_VEIL", "FRIEND")
+
+        for dom in MANIFEST["ecology_domains"]:
+            self.store.ensure_ecology_domain(dom["id"], 0.72)
+
+        if not self.store.list_disharmony_knots():
+            self.store.set_disharmony_knot("kael", "HUBRIS_BURNOUT", ["HEAT", "THIS_IS_FINE", "HEARTH"], tick=0)
+            self.store.set_disharmony_knot("lina", "ECHO_GRIEF", ["ECHO_LOOP", "FALLOW", "RESONANCE"], tick=0)
+
+        if not any(g.get("kind") == "IKARO_PATTERN" for g in self.store.list_custom_glyphs()):
+            starter_ikaro = [0] * 256
+            # Symmetric Shipibo-inspired kene pattern: drum base (1), flute mid (5), chimes high (6), rattle accents (3)
+            for x in range(16):
+                if x % 4 == 0:
+                    starter_ikaro[14 * 16 + x] = 1  # Charcoal -> Frame Drum
+                if x % 4 == 2:
+                    starter_ikaro[11 * 16 + x] = 3  # Crimson -> Seed Rattle
+                if x in (1, 3, 5, 9, 11, 13):
+                    y_flute = 6 + (x % 4)
+                    starter_ikaro[y_flute * 16 + x] = 5  # Sage -> Cedar Flute
+                if x in (0, 6, 8, 14):
+                    starter_ikaro[2 * 16 + x] = 6  # Teal -> Shell Chimes
+            rec = self.store.register_custom_glyph(
+                label="Hearth Spiral Ikaro",
+                author_id="mira",
+                created_tick=0,
+                base_anchors=["RESONANCE", "HEARTH", "FALLOW"],
+                pixels=starter_ikaro,
+                meaning_hint="Starter river-hearth visual ikaro",
+                kind="IKARO_PATTERN",
+                origin_tribe_id="home_hearth",
+            )
+            self.active_ikaro_id = rec["custom_id"]
+        else:
+            existing_ik = next((g for g in self.store.list_custom_glyphs() if g.get("kind") == "IKARO_PATTERN"), None)
+            self.active_ikaro_id = existing_ik["custom_id"] if existing_ik else None
+
+        if not self.store.list_world_items():
+            self.store.place_world_item("HOME_HEARTH", 0.44, 0.58, "berry_stew", owner_id="kael", locked=False, uses_left=2, freshness=2, created_tick=0)
+            self.store.place_world_item("HOME_HEARTH", 0.30, 0.30, "kula_vessel", owner_id="lina", locked=True, uses_left=5, freshness=-1, created_tick=0)
+
+    def _sync_satchel_cache(self) -> None:
+        totals, min_fresh = self.store.get_satchel_totals_and_freshness("mira")
+        self.satchel = totals
+        self.satchel_freshness = min_fresh
+
+    def _add_item(self, item_key: str, qty: int = 1, freshness: Optional[int] = None) -> None:
+        self.store.add_satchel_lot("mira", item_key, qty=qty, freshness=freshness)
+        self._sync_satchel_cache()
+
+    def _take_item(self, item_key: str, qty: int = 1, prefer_freshest: bool = False) -> tuple[bool, int]:
+        ok, fresh = self.store.take_satchel_lot("mira", item_key, qty=qty, prefer_freshest=prefer_freshest)
+        self._sync_satchel_cache()
+        return ok, fresh
+
+    @property
+    def season(self) -> str:
+        return self.seasons[self.season_idx]
+
+    @property
+    def day_phase(self) -> str:
+        if self.full_moon_active:
+            return "MOON"
+        return DAY_PHASES[self.tick % len(DAY_PHASES)]
 
     def snapshot(self) -> dict[str, Any]:
+        self._sync_satchel_cache()
+        aging_keys = [k for k, f in self.satchel_freshness.items() if f == 1]
+        fresh_surplus = [k for k in FRESH_PERISHABLES if self.satchel.get(k, 0) > 0]
         return {
             "tick": self.tick,
+            "state_rev": self.state_rev,
+            "connected_seats": dict(self.connected_seats),
+            "day": self.day,
+            "day_phase": self.day_phase,
+            "season": self.season,
+            "season_decay": SEASON_DECAY[self.season],
+            "roaming_event": self.active_roaming_event,
+            "roaming_banner": self.active_roaming_banner,
+            "biome": self.biome,
+            "full_moon_active": self.full_moon_active,
+            "spirit_sight_active": self.spirit_sight_active,
+            "dream_omen": list(self.dream_omen),
+            "cold_hearth_stage": self.cold_hearth_stage,
+            "sing_bar": self.sing_bar,
+            "kuramoto_r": round(self.kuramoto_r, 3),
+            "active_mark_id": self.active_mark_id,
+            "active_outfit_pattern_id": self.active_outfit_pattern_id,
+            "active_ikaro_id": self.active_ikaro_id,
+            "ensemble": {aid: a.instrument for aid, a in self.actors.items()},
             "satchel": dict(self.satchel),
+            "satchel_freshness": dict(self.satchel_freshness),
+            "aging_warning": aging_keys,
+            "fresh_surplus": fresh_surplus,
             "actors": {k: asdict(v) for k, v in self.actors.items()},
             "props": {k: asdict(v) for k, v in self.props.items()},
+            "wildlife": [] if self.store.ensure_ecology_domain("woods").get("mood") == "COLLAPSED" else [w for w in self.wildlife if w["biome"] == self.biome],
+            "ecology_relations": self.store.list_ecology_relations(),
+            "disharmony_knots": self.store.list_disharmony_knots(),
+            "petroglyphs": self.store.list_petroglyphs(),
+            "tribal_norms": self.store.list_tribal_norms(),
+            "world_items": self.store.list_world_items(biome=self.biome),
+            "all_world_items": self.store.list_world_items(),
+            "skills": self.store.list_all_skills(),
+            "reciprocity_credits": self.store.list_reciprocity_credits(creditor_id="mira"),
+            "camp_zones": self.store.list_camp_zones(),
+            "trade_offers": self.store.list_trade_offers(),
             "motifs": self.store.list_motifs(),
             "custom_glyphs": self.store.list_custom_glyphs(),
-            "core_engine": self.core_bridge.snapshot(),
+            "crafted_goods": self.store.list_crafted_goods(),
         }
 
-    def _witnesses_all(self) -> list[str]:
-        return list(self.actors.keys())
+    def _witnesses_all(self, stealth: bool = False) -> list[str]:
+        return ["mira"] if stealth else list(self.actors.keys())
+
+    def _is_soft_grouped(self, speaker_id: str, membrane_kind: str) -> bool:
+        if membrane_kind == "DASHED_SHELL":
+            return True
+        s = self.actors[speaker_id]
+        return any(
+            aid != speaker_id and math.hypot(s.x - o.x, s.y - o.y) <= 0.28
+            for aid, o in self.actors.items()
+        )
+
+    def _award_skill(self, actor_id: str, skill_key: str, base_pts: float, soft_grouped: bool) -> dict[str, Any]:
+        return self.store.train_skill(actor_id, skill_key, base_pts * (1.25 if soft_grouped else 1.0))
+
+    # ------------------------------------------------------------------
+    # Tap-to-Walk, Ambient Banter, Cold Hearth Opening, Wildlife, Instruments, Spirit-Sight, Tribunal
+    # ------------------------------------------------------------------
+
+    def bump_rev(self) -> int:
+        self.state_rev += 1
+        return self.state_rev
+
+    def set_cultural_norm(self, actor_id: str, norm_id: str, active: bool = True) -> dict[str, Any]:
+        """Set or lift a shared cultural norm/taboo as an active shaman (supports multi-shaman tribes)."""
+        self.tick += 1
+        norm_meta = next((n for n in MANIFEST.get("cultural_norms", []) if n["id"] == norm_id), None)
+        label = norm_meta["label"] if norm_meta else norm_id.replace("_", " ").title()
+        rec = self.store.set_tribal_norm(norm_id, label, set_by=actor_id, active=active, tick=self.tick)
+        outcome = f"NORM_{norm_id}_{'SET' if active else 'LIFTED'}"
+        self.store.record_event({
+            "tick": self.tick, "speaker_id": actor_id, "target_id": norm_id,
+            "location_tag": f"{self.biome}:ETHOS", "speaker_state": {"norm_active": active},
+            "witness_ids": self._witnesses_all(), "pose_id": "DECREE",
+            "face_spec": self.actors[actor_id].face_spec,
+            "membrane_kind": "ROOT_BARRIER" if active else "AURA_SKIN",
+            "glyph_seq": ["FALLOW", "HOLD"] if active else ["FALLOW", "FLOW"],
+            "outcome_tag": outcome, "jepa_surprise": 0.48,
+        })
+        self.bump_rev()
+        return {"norm": rec, "outcome_tag": outcome, "state": self.snapshot()}
+
+    def set_active_ikaro(self, custom_id: str) -> dict[str, Any]:
+        rec = self.store.get_custom_glyph(custom_id)
+        if not rec:
+            raise ValueError(f"Unknown ikaro/pattern: {custom_id}")
+        self.active_ikaro_id = rec["custom_id"]
+        self.bump_rev()
+        return {"active_ikaro_id": self.active_ikaro_id, "custom_glyph": rec, "state": self.snapshot()}
+
+    def join_seat(self, actor_id: str, client_name: str = "Player") -> dict[str, Any]:
+        if actor_id not in self.actors:
+            raise ValueError(f"Unknown tribe seat: {actor_id}")
+        self.connected_seats[actor_id] = client_name[:24] or actor_id.title()
+        self.bump_rev()
+        return {
+            "actor_id": actor_id,
+            "client_name": self.connected_seats[actor_id],
+            "state": self.snapshot(),
+        }
+
+    def set_cold_hearth_stage(self, stage: int) -> dict[str, Any]:
+        self.cold_hearth_stage = max(0, min(3, int(stage)))
+        self.bump_rev()
+        self.bump_rev()
+        return {"cold_hearth_stage": self.cold_hearth_stage, "state": self.snapshot()}
+
+    def resolve_fishing_ripple(self, actor_id: str = "mira", golden_hit: bool = False) -> dict[str, Any]:
+        """Tactile 2-second fishing ripple catch (golden timing grants +1 bonus fish, never punishing)."""
+        self.tick += 1
+        river = self.store.ensure_ecology_domain("river")
+        if river["mood"] == "SILENT":
+            self.bump_rev()
+            return {"outcome_tag": "RIVER_SPIRIT_SILENT_NEEDS_REST", "golden_hit": False, "qty": 0, "state": self.snapshot()}
+        qty = 2 if golden_hit else 1
+        if self.biome == "CLAY_ISLAND" or self.active_roaming_event == "SALMON_RUN":
+            qty += 1
+        self._add_item("fish", qty)
+        self.store.shift_ecology("river", -0.10 if golden_hit else -0.14, self.tick)
+        self._award_skill(actor_id, "rivercraft", 7.0 if golden_hit else 4.5, soft_grouped=self._is_soft_grouped(actor_id, "AURA_SKIN"))
+        outcome = "GOLDEN_RIPPLE_FISH_CATCH" if golden_hit else "CAUGHT_FISH"
+        self.store.record_event({
+            "tick": self.tick, "speaker_id": actor_id, "target_id": "stream",
+            "location_tag": f"{self.biome}:STREAM", "speaker_state": {"golden_hit": golden_hit, "qty": qty},
+            "witness_ids": self._witnesses_all(), "pose_id": "FISH",
+            "face_spec": self.actors[actor_id].face_spec, "membrane_kind": "AURA_SKIN",
+            "glyph_seq": ["FISH", "SUMMON"] if golden_hit else ["FISH"],
+            "outcome_tag": outcome, "jepa_surprise": 0.55 if golden_hit else 0.30,
+        })
+        self.bump_rev()
+        return {"outcome_tag": outcome, "golden_hit": golden_hit, "qty": qty, "comedy_highlight": False, "state": self.snapshot()}
+
+    def move_actor(self, actor_id: str, x: float, y: float) -> dict[str, Any]:
+        act = self.actors[actor_id]
+        act.x = round(max(0.10, min(0.78, float(x))), 3)
+        act.y = round(max(0.18, min(0.86, float(y))), 3)
+        self.bump_rev()
+        return {"actor_id": actor_id, "x": act.x, "y": act.y, "state": self.snapshot()}
+
+    def equip_instrument(self, actor_id: str, instrument_id: str) -> dict[str, Any]:
+        if instrument_id not in INSTRUMENTS_BY_ID:
+            raise ValueError(f"Unknown instrument: {instrument_id}")
+        self.actors[actor_id].instrument = instrument_id
+        self.bump_rev()
+        return {"actor_id": actor_id, "instrument": instrument_id, "state": self.snapshot()}
+
+    def equip_outfit(self, actor_id: str, recipe_id: str, pattern_id: Optional[str] = None) -> dict[str, Any]:
+        if recipe_id not in ("woven_tunic", "dyed_cloak", "ceremonial_sash", "fur_parka"):
+            raise ValueError(f"Not a wearable outfit: {recipe_id}")
+        act = self.actors[actor_id]
+        act.worn_outfit_id = recipe_id
+        act.worn_outfit_pattern = pattern_id or self.active_outfit_pattern_id
+        # Functional perk feedback
+        if recipe_id == "woven_tunic":
+            act.thermal = max(0.1, act.thermal - 0.12)
+        elif recipe_id == "fur_parka" and self.season == "WINTER":
+            act.vitality = min(1.0, act.vitality + 0.15)
+        self.bump_rev()
+        return {"actor_id": actor_id, "worn_outfit_id": act.worn_outfit_id, "worn_outfit_pattern": act.worn_outfit_pattern, "state": self.snapshot()}
+
+    def mend_outfit(self, actor_id: str, good_id: str) -> dict[str, Any]:
+        self.tick += 1
+        ok, _ = self._take_item("fiber", 1)
+        if not ok:
+            ok, _ = self._take_item("herb", 1)
+        if not ok:
+            return {"outcome_tag": "MEND_NEEDS_FIBER_OR_HERB", "state": self.snapshot()}
+        updated = self.store.mend_crafted_good(good_id, max_uses=6)
+        if not updated:
+            return {"outcome_tag": "OUTFIT_NOT_FOUND", "state": self.snapshot()}
+        self._award_skill(actor_id, "craft_art", 4.0, soft_grouped=False)
+        self.bump_rev()
+        return {"outcome_tag": "OUTFIT_MENDED_HEIRLOOM", "good": updated, "state": self.snapshot()}
+
+    def play_bonfire_jam_beat(
+        self,
+        actor_id: str = "mira",
+        instrument_id: Optional[str] = None,
+        note_glyph: str = "RESONANCE",
+        face_spec: Optional[dict[str, int]] = None,
+        is_trickster_clunker: bool = False,
+    ) -> dict[str, Any]:
+        """Play a live instrument beat together around the Full Moon Shamanic Bonfire."""
+        self.tick += 1
+        self.full_moon_active = True
+        self.sing_bar += 1
+        actor = self.actors[actor_id]
+        if instrument_id and instrument_id in INSTRUMENTS_BY_ID:
+            actor.instrument = instrument_id
+        if face_spec:
+            actor.face_spec = dict(face_spec)
+
+        inst_info = INSTRUMENTS_BY_ID[actor.instrument]
+        replies: list[dict[str, Any]] = []
+        comedy = False
+
+        if is_trickster_clunker or note_glyph == "CLOWN":
+            self.actors["zor"].phase += 1.85
+            self.kuramoto_r = self._compute_kuramoto_r()
+            kael = self.actors["kael"]
+            kael.face_spec = {"eye": 5, "brow": 3, "mouth": 2, "accent": 1}
+            replies.append(self._emit_npc_reply(
+                "kael", actor_id, ["SIDE_EYE", "RESONANCE", "CLOWN"], "AURA_SKIN", kael.face_spec, "BONFIRE_OFFBEAT_CLUNKER"
+            ))
+            comedy = True
+            outcome = "BONFIRE_TRICKSTER_SYNCOPATION"
+        else:
+            # Count distinct instruments active in the bonfire circle for ensemble harmony bonus
+            active_instruments = {a.instrument for a in self.actors.values()}
+            ensemble_diversity = 0.05 * len(active_instruments)
+            upgrade_bonus = 0.10 if (inst_info.get("upgrade_item") and self.satchel.get(inst_info["upgrade_item"], 0) > 0) else 0.0
+            hearth_bonus = 0.10 * (self.props["campfire"].level - 1)
+            k_gain = 0.42 + inst_info["coupling_bonus"] + ensemble_diversity + upgrade_bonus + hearth_bonus
+
+            mean_phase = math.atan2(
+                sum(math.sin(a.phase) for a in self.actors.values()),
+                sum(math.cos(a.phase) for a in self.actors.values()),
+            )
+            for a in self.actors.values():
+                a.phase += k_gain * math.sin(mean_phase - a.phase)
+                a.thermal = max(0.1, a.thermal - 0.12)
+                a.vitality = min(1.0, a.vitality + 0.10)
+
+            self.kuramoto_r = self._compute_kuramoto_r()
+            self._award_skill(actor_id, "music_lore", 5.5, soft_grouped=True)
+            self.store.shift_ecology("hearth", +0.06, self.tick)
+
+            # Companion chimes in with their own instrument
+            partner_id = ["lina", "kael", "zor"][self.sing_bar % 3]
+            partner = self.actors[partner_id]
+            partner.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 3}
+            replies.append(self._emit_npc_reply(
+                partner_id, actor_id, ["RESONANCE", "PHASE_BRAID", note_glyph], "SANCTUARY_SHELL",
+                partner.face_spec, f"ENSEMBLE_{partner.instrument.upper()}"
+            ))
+
+            if self.kuramoto_r >= 0.85:
+                # Resolve ECHO_GRIEF knots in the Triad Singing Circle!
+                grief_healed = self.store.resolve_disharmony_knot("lina")
+                # Braid active Ikaro with worn outfit pattern (or river shimmer) into a new Hybrid Creole Ikaro!
+                cur_ik = self.store.get_custom_glyph(self.active_ikaro_id) if self.active_ikaro_id else None
+                pat_b_id = actor.worn_outfit_pattern or self.active_outfit_pattern_id
+                pat_b = self.store.get_custom_glyph(pat_b_id) if pat_b_id else None
+                pix_a = cur_ik["pixels"] if cur_ik else [0] * 256
+                pix_b = pat_b["pixels"] if pat_b else [6 if (i % 19 == 0) else 0 for i in range(256)]
+                hybrid = self.store.braid_hybrid_ikaro(
+                    pixels_a=pix_a,
+                    pixels_b=pix_b,
+                    label=f"Moon Braid D{self.day}",
+                    author_id=actor_id,
+                    created_tick=self.tick,
+                    origin_tribe_id=self.biome.lower(),
+                    parent_hash=cur_ik["content_hash"] if cur_ik else "",
+                )
+                self.active_ikaro_id = hybrid["custom_id"]
+                stone = self.store.carve_petroglyph(
+                    kind="ANTHEM",
+                    title=f"Full Moon {inst_info['name']} Anthem",
+                    glyph_sig=["FALLOW", "RESONANCE", note_glyph],
+                    season_stamp=f"D{self.day} {self.season}",
+                    tick=self.tick,
+                    instruments_used=sorted(active_instruments),
+                )
+                self.store.upsert_motif(
+                    motif_id=stone["stone_id"],
+                    label=stone["title"],
+                    origin_tick=self.tick,
+                    glyph_sig=stone["glyph_sig"],
+                    norm_kind="ANTHEM",
+                    salience=1.0,
+                )
+                outcome = "BONFIRE_ANTHEM_HEALED_GRIEF" if grief_healed else "FULL_MOON_BONFIRE_ANTHEM"
+                comedy = True
+            else:
+                outcome = f"BONFIRE_JAM_{actor.instrument.upper()}"
+
+        self.store.record_event({
+            "tick": self.tick, "speaker_id": actor_id, "target_id": "campfire",
+            "location_tag": f"{self.biome}:BONFIRE_CIRCLE",
+            "speaker_state": {"instrument": actor.instrument, "kuramoto_r": round(self.kuramoto_r, 3), "bar": self.sing_bar},
+            "witness_ids": self._witnesses_all(), "pose_id": "PLAY_INSTRUMENT",
+            "face_spec": actor.face_spec, "membrane_kind": "SANCTUARY_SHELL",
+            "glyph_seq": ["RESONANCE", note_glyph], "outcome_tag": outcome,
+            "jepa_surprise": 0.78 if comedy else 0.42,
+        })
+        self.bump_rev()
+        return {
+            "outcome_tag": outcome,
+            "instrument": actor.instrument,
+            "kuramoto_r": round(self.kuramoto_r, 3),
+            "comedy_highlight": comedy,
+            "npc_replies": replies,
+            "state": self.snapshot(),
+        }
+
+    def toggle_spirit_sight(self, active: Optional[bool] = None, consume_tea: bool = False) -> dict[str, Any]:
+        self.tick += 1
+        self.spirit_sight_active = (not self.spirit_sight_active) if active is None else bool(active)
+        if self.spirit_sight_active:
+            if consume_tea and self.satchel.get("calm_tea", 0) > 0:
+                self._take_item("calm_tea", 1)
+            self.dream_omen = list(SEASON_OMENS[self.season])
+            self._award_skill("mira", "music_lore", 4.0, soft_grouped=False)
+            outcome = "ENTERED_SPIRIT_SIGHT_OMEN"
+        else:
+            outcome = "RETURNED_TO_WAKING_CLEARING"
+        self.bump_rev()
+        return {
+            "spirit_sight_active": self.spirit_sight_active,
+            "dream_omen": list(self.dream_omen),
+            "outcome_tag": outcome,
+            "state": self.snapshot(),
+        }
+
+    def interact_wildlife(self, wildlife_id: str, face_spec: Optional[dict[str, int]] = None, offer_item: Optional[str] = None) -> dict[str, Any]:
+        self.tick += 1
+        guide = next((w for w in self.wildlife if w["id"] == wildlife_id), None)
+        if not guide:
+            raise ValueError(f"Unknown wildlife guide: {wildlife_id}")
+        face = face_spec or self.actors["mira"].face_spec
+        self.actors["mira"].face_spec = dict(face)
+        comedy = False
+
+        if face.get("brow") in (2, 5) or face.get("eye") == 5:
+            guide["mood"] = "SPOOKED"
+            outcome = f"WILDLIFE_{wildlife_id.upper()}_SPOOKED"
+            comedy = True
+        elif offer_item and self.satchel.get(offer_item, 0) > 0:
+            self._take_item(offer_item, 1)
+            guide["mood"] = "BLESSED"
+            self.actors["mira"].kula += 1
+            self.store.shift_ecology("woods" if wildlife_id in ("crow", "stag") else "river", +0.18, self.tick)
+            self._add_item("herb" if wildlife_id == "stag" else "clay", 1)
+            outcome = f"WILDLIFE_{wildlife_id.upper()}_KULA_GIFT"
+        elif face.get("eye") in (1, 3):  # Warm or Fallow calm face
+            guide["mood"] = "FRIENDLY"
+            self.store.shift_ecology("woods", +0.12, self.tick)
+            self.actors["mira"].vitality = min(1.0, self.actors["mira"].vitality + 0.15)
+            outcome = f"WILDLIFE_{wildlife_id.upper()}_CALM_BLESSING"
+        else:
+            guide["mood"] = "CURIOUS"
+            outcome = f"WILDLIFE_{wildlife_id.upper()}_WATCHES"
+
+        self.store.record_event({
+            "tick": self.tick, "speaker_id": "mira", "target_id": wildlife_id,
+            "location_tag": f"{self.biome}:EDGE", "speaker_state": {"wildlife_mood": guide["mood"]},
+            "witness_ids": self._witnesses_all(), "pose_id": "GESTURE",
+            "face_spec": face, "membrane_kind": "AURA_SKIN",
+            "glyph_seq": ["SUMMON", "KULA"] if guide["mood"] == "BLESSED" else ["WITNESS"],
+            "outcome_tag": outcome, "jepa_surprise": 0.65 if comedy else 0.45,
+        })
+        self.bump_rev()
+        return {"wildlife": guide, "outcome_tag": outcome, "comedy_highlight": comedy, "state": self.snapshot()}
+
+    def run_ambient_heartbeat(self) -> dict[str, Any]:
+        """Autonomous NPC Utility Loop: companions follow active shamanic norms, ecology, & needs."""
+        self.banter_cursor += 1
+        woods = self.store.ensure_ecology_domain("woods")
+        river = self.store.ensure_ecology_domain("river")
+        fallow_woods = self.store.is_norm_active("FALLOW_WOODS")
+        fallow_river = self.store.is_norm_active("FALLOW_RIVER")
+        hearth_sharing = self.store.is_norm_active("HEARTH_SHARING")
+        renewable_craft = self.store.is_norm_active("RENEWABLE_CRAFT")
+
+        # Rotate which autonomous NPC takes a utility action (skip human-claimed seats)
+        candidates = [cid for cid in ("kael", "lina", "zor") if cid not in self.connected_seats]
+        if not candidates:
+            candidates = ["lina"]
+        actor_id = candidates[self.banter_cursor % len(candidates)]
+        act = self.actors[actor_id]
+
+        # 1. Kael: obeys FALLOW_WOODS taboo (guards trail & heals herd_stock), or warns if woods strained
+        if actor_id == "kael":
+            if fallow_woods or woods["mood"] in ("WARY", "COLLAPSED"):
+                act.x, act.y = 0.22, 0.78
+                self.store.shift_herd_stock("woods", +0.05, self.tick)
+                act.face_spec = {"eye": 0, "brow": 0, "mouth": 0, "accent": 0}
+                ev = self._emit_npc_reply("kael", "mira", ["TRACK", "FALLOW", "HOLD"], "ROOT_BARRIER", act.face_spec, "NPC_OBEYED_FALLOW_WOODS")
+            elif act.thermal >= 0.70:
+                act.x, act.y = 0.62, 0.46
+                act.thermal = max(0.2, act.thermal - 0.12)
+                act.face_spec = {"eye": 5, "brow": 0, "mouth": 5, "accent": 1}
+                ev = self._emit_npc_reply("kael", "mira", ["HEAT", "THIS_IS_FINE"], "AURA_SKIN", act.face_spec, "NPC_KAEL_COOLING")
+            else:
+                act.x = round(max(0.20, min(0.72, act.x + 0.03)), 3)
+                act.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 0}
+                ev = self._emit_npc_reply("kael", "lina", ["HEARTH", "SALUTE"], "AURA_SKIN", act.face_spec, "NPC_KAEL_PATROL")
+
+        # 2. Lina: obeys HEARTH_SHARING / RENEWABLE_CRAFT / FALLOW_RIVER norms
+        elif actor_id == "lina":
+            if hearth_sharing:
+                act.x, act.y = 0.42, 0.58
+                for a in self.actors.values():
+                    a.vitality = min(1.0, a.vitality + 0.05)
+                act.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 2}
+                ev = self._emit_npc_reply("lina", "mira", ["HEARTH", "MEAL", "UMBILICAL"], "AURA_SKIN", act.face_spec, "NPC_OBEYED_HEARTH_SHARING")
+            elif renewable_craft:
+                act.x, act.y = 0.22, 0.36
+                self.props["berry_bush"].charges = min(self.props["berry_bush"].max_charges, self.props["berry_bush"].charges + 1)
+                act.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 3}
+                ev = self._emit_npc_reply("lina", "mira", ["SPROUT", "FLOW", "CRAFT"], "AURA_SKIN", act.face_spec, "NPC_OBEYED_RENEWABLE_CRAFT")
+            elif fallow_river or river["mood"] in ("WARY", "SILENT"):
+                act.x, act.y = 0.76, 0.52
+                self.store.shift_ecology("river", +0.08, self.tick)
+                act.face_spec = {"eye": 3, "brow": 0, "mouth": 0, "accent": 6}
+                ev = self._emit_npc_reply("lina", "mira", ["FLOW", "FALLOW", "RESONANCE"], "SANCTUARY_SHELL", act.face_spec, "NPC_OBEYED_FALLOW_RIVER")
+            else:
+                act.x = round(max(0.18, min(0.68, act.x - 0.03)), 3)
+                act.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 2}
+                ev = self._emit_npc_reply("lina", "mira", ["SPROUT", "FLOW"], "DASHED_SHELL", act.face_spec, "NPC_LINA_TENDING")
+
+        # 3. Zor (Sacred Clown): tests unlocked stew pots or teases the camp
+        else:
+            unlocked_food = next(
+                (w for w in self.store.list_world_items(biome=self.biome) if not w["locked"] and w["recipe_id"] in EDIBLE_ITEMS and w["owner_id"] != "zor"),
+                None,
+            )
+            if unlocked_food and self.banter_cursor % 2 == 0:
+                act.x, act.y = unlocked_food["x"], unlocked_food["y"]
+                act.face_spec = {"eye": 0, "brow": 4, "mouth": 1, "accent": 3}
+                ev = self._emit_npc_reply("zor", unlocked_food["owner_id"], ["SIDE_EYE", "MEAL", "TRICKSTER"], "AURA_SKIN", act.face_spec, "NPC_ZOR_EYES_UNLOCKED_STEW")
+            else:
+                act.x = round(max(0.24, min(0.74, act.x + (0.03 if self.banter_cursor % 2 == 0 else -0.03))), 3)
+                act.face_spec = {"eye": 0, "brow": 4, "mouth": 1, "accent": 3}
+                ev = self._emit_npc_reply("zor", "kael", ["TRICKSTER", "RESONANCE", "CLOWN"], "AURA_SKIN", act.face_spec, "NPC_ZOR_JEST")
+
+        self.bump_rev()
+        return {"banter": ev, "state": self.snapshot()}
+
+    def run_winter_fools_tribunal(self) -> dict[str, Any]:
+        """Annual Sacred Clown Tribunal: replay highest-surprise blunder, pardon grudges, carve Petroglyph."""
+        self.tick += 1
+        recent = self.store.query_recent(limit=40)
+        top_blunder = max(recent, key=lambda e: float(e.get("jepa_surprise") or 0.0), default=None)
+        blunder_tag = top_blunder["outcome_tag"] if top_blunder else "CAMPFIRE_LAUGHS"
+        blunder_sig = (top_blunder["glyph_seq"][:3] if top_blunder and top_blunder.get("glyph_seq") else ["MEAL", "HEARTH", "CLOWN"])
+
+        # Reset stale grudges & notoriety through communal laughter
+        self.store.adjust_notoriety("mira", -10)
+        self.store.set_zone_lockout("neighbor_hearth", "mira", False)
+        self.store.resolve_disharmony_knot("zor")
+
+        stone = self.store.carve_petroglyph(
+            kind="TRIBUNAL",
+            title=f"Fool's Tribunal: {blunder_tag}",
+            glyph_sig=blunder_sig,
+            season_stamp=f"D{self.day} {self.season}",
+            tick=self.tick,
+            instruments_used=[a.instrument for a in self.actors.values()],
+        )
+        zor = self.actors["zor"]
+        zor.face_spec = {"eye": 0, "brow": 4, "mouth": 1, "accent": 3}
+        rep = self._emit_npc_reply(
+            "zor", "mira", ["TRICKSTER", "CLOWN", "TRIBAL_PACT"], "SANCTUARY_SHELL", zor.face_spec, "FOOLS_TRIBUNAL_PARDON"
+        )
+        self.bump_rev()
+        return {
+            "petroglyph": stone,
+            "outcome_tag": "WINTER_FOOLS_TRIBUNAL_CARVED",
+            "comedy_highlight": True,
+            "npc_replies": [rep],
+            "state": self.snapshot(),
+        }
+
+    def start_cold_hearth_intro(self) -> dict[str, Any]:
+        """Wordless 3-tap guided onboarding: cold fire, timber, shivering companion."""
+        self.cold_hearth_stage = 1
+        self.actors["lina"].face_spec = {"eye": 4, "brow": 1, "mouth": 3, "accent": 1}
+        rep = self._emit_npc_reply(
+            "lina", "mira", ["HEARTH", "PLEA"], "DASHED_SHELL", self.actors["lina"].face_spec, "COLD_HEARTH_SHIVER"
+        )
+        return {"cold_hearth_stage": self.cold_hearth_stage, "npc_replies": [rep], "outcome_tag": "COLD_HEARTH_BEGINS", "state": self.snapshot()}
+
+    # ------------------------------------------------------------------
+    # Persistent world_items & Hearth Keeper Trade Mat (preserved from v4)
+    # ------------------------------------------------------------------
+    def place_item_in_world(self, actor_id: str, recipe_id: str, locked: bool = False, x: Optional[float] = None, y: Optional[float] = None) -> dict[str, Any]:
+        self.tick += 1
+        ok, taken_fresh = self._take_item(recipe_id, 1, prefer_freshest=False)
+        if not ok:
+            raise ValueError(f"Item '{recipe_id}' not in satchel")
+        actor = self.actors[actor_id]
+        px = x if x is not None else min(0.75, max(0.15, actor.x + 0.08))
+        py = y if y is not None else min(0.84, max(0.20, actor.y + 0.05))
+        recipe = self.recipes.get(recipe_id, {})
+        uses = int(recipe.get("max_uses", 2))
+        mark_id = self.active_mark_id if recipe.get("stampable") else None
+        item = self.store.place_world_item(
+            biome=self.biome, x=px, y=py, recipe_id=recipe_id, owner_id=actor_id,
+            locked=locked, mark_custom_id=mark_id, uses_left=uses, freshness=taken_fresh, created_tick=self.tick,
+        )
+        outcome = f"PLACED_{recipe_id.upper()}_" + ("LOCKED" if locked else "OPEN")
+        self.store.record_event({
+            "tick": self.tick, "speaker_id": actor_id, "target_id": item["item_id"],
+            "location_tag": f"{self.biome}:TILE", "speaker_state": {"biome": self.biome, "freshness": taken_fresh},
+            "witness_ids": self._witnesses_all(), "pose_id": "PLACE",
+            "face_spec": actor.face_spec,
+            "membrane_kind": "ROOT_BARRIER" if locked else "AURA_SKIN",
+            "glyph_seq": ["HOLD" if locked else "GIVE", "WORLD_PIN"],
+            "outcome_tag": outcome, "jepa_surprise": 0.25,
+        })
+        self.bump_rev()
+        return {"item": item, "outcome_tag": outcome, "state": self.snapshot()}
+
+    def interact_world_item(self, actor_id: str, item_id: str, action: str = "pickup", stealth: bool = False) -> dict[str, Any]:
+        self.tick += 1
+        item = self.store.get_world_item(item_id)
+        if not item:
+            raise ValueError(f"World item '{item_id}' not found")
+        actor = self.actors[actor_id]
+
+        if action == "toggle_lock":
+            updated = self.store.toggle_world_item_lock(item_id, actor_id)
+            if not updated:
+                return {"outcome_tag": "ONLY_OWNER_CAN_LOCK", "comedy_highlight": False, "npc_replies": [], "state": self.snapshot()}
+            tag = "ITEM_LOCKED_ROOT_BARRIER" if updated["locked"] else "ITEM_UNLOCKED_AURA"
+            return {"item": updated, "outcome_tag": tag, "comedy_highlight": False, "npc_replies": [], "state": self.snapshot()}
+
+        if item["owner_id"] != actor_id and item["locked"]:
+            return {"item": item, "outcome_tag": "LOCKED_BY_ROOT_BARRIER", "comedy_highlight": False, "npc_replies": [], "state": self.snapshot()}
+
+        npc_replies: list[dict[str, Any]] = []
+        comedy = False
+        if item["owner_id"] != actor_id:
+            consumed = self.store.consume_or_remove_world_item(item_id, remove_all=(action == "pickup"))
+            if action == "pickup":
+                self._add_item(item["recipe_id"], 1, freshness=item["freshness"] if item["freshness"] != 0 else -1)
+            else:
+                actor.vitality = min(1.0, actor.vitality + 0.25)
+
+            witnesses = self._witnesses_all(stealth=stealth)
+            if len(witnesses) > 1:
+                self.store.adjust_notoriety(actor_id, +1)
+                self.store.set_zone_lockout("neighbor_hearth", actor_id, True)
+                owner = self.actors.get(item["owner_id"], self.actors["kael"])
+                owner.face_spec = {"eye": 4, "brow": 3, "mouth": 4, "accent": 4}
+                comedy = True
+                npc_replies.append(self._emit_npc_reply(
+                    owner.actor_id, actor_id, ["SIDE_EYE", "MEAL", "RED_FLAG"], "ROOT_BARRIER", owner.face_spec, "CAUGHT_STEW_SWIPE"
+                ))
+                outcome = "SWIPED_UNLOCKED_WITNESSED"
+            else:
+                outcome = "SWIPED_UNLOCKED_UNSEEN"
+            self.store.record_event({
+                "tick": self.tick, "speaker_id": actor_id, "target_id": item["owner_id"],
+                "location_tag": f"{self.biome}:TILE", "speaker_state": {"stealth": stealth},
+                "witness_ids": witnesses, "pose_id": "SNEAK" if stealth else "GRAB",
+                "face_spec": actor.face_spec, "membrane_kind": "AURA_SKIN",
+                "glyph_seq": ["HIDE", "TAKE"] if stealth else ["TAKE", "MEAL"],
+                "outcome_tag": outcome, "jepa_surprise": 0.85 if comedy else 0.45,
+            })
+            self.bump_rev(); return {"item": consumed, "outcome_tag": outcome, "comedy_highlight": comedy, "npc_replies": npc_replies, "state": self.snapshot()}
+
+        consumed = self.store.consume_or_remove_world_item(item_id, remove_all=(action == "pickup"))
+        if action == "pickup":
+            self._add_item(item["recipe_id"], 1, freshness=item["freshness"] if item["freshness"] != 0 else -1)
+            outcome = f"PICKED_UP_{item['recipe_id'].upper()}"
+        else:
+            if item["recipe_id"] == "spoiled_food":
+                actor.vitality = max(0.1, actor.vitality - 0.15)
+                actor.face_spec = {"eye": 4, "brow": 1, "mouth": 3, "accent": 5}
+                return {"item": consumed, "outcome_tag": "ATE_SPOILED_WRECKED", "comedy_highlight": True, "npc_replies": [], "state": self.snapshot()}
+            actor.vitality = min(1.0, actor.vitality + 0.25)
+            outcome = f"USED_{item['recipe_id'].upper()}"
+        self.bump_rev(); return {"item": consumed, "outcome_tag": outcome, "comedy_highlight": False, "npc_replies": [], "state": self.snapshot()}
+
+    def post_hearth_keeper_offer(self, seller_id: str, offer_recipe_id: str, want_item: str, want_qty: int = 2) -> dict[str, Any]:
+        self.tick += 1
+        ok, _ = self._take_item(offer_recipe_id, 1, prefer_freshest=True)
+        if not ok:
+            raise ValueError(f"Cannot list '{offer_recipe_id}': not in satchel")
+        goods = self.store.list_crafted_goods(owner_id=seller_id)
+        matching_good = next((g for g in goods if g["recipe_id"] == offer_recipe_id), None)
+        mark_id = matching_good["mark_custom_id"] if matching_good else self.active_mark_id
+        offer = self.store.post_trade_offer(
+            seller_id=seller_id, keeper_id="lina", biome="HOME_HEARTH",
+            offer_recipe_id=offer_recipe_id, want_item=want_item, want_qty=want_qty,
+            mark_custom_id=mark_id, created_tick=self.tick,
+        )
+        self.bump_rev()
+        return {"offer": offer, "outcome_tag": "LISTED_ON_TRADE_MAT", "state": self.snapshot()}
+
+    def simulate_overnight_visitors(self) -> dict[str, Any]:
+        self.tick += 1
+        visitor_beats: list[dict[str, Any]] = []
+        dock = self.store.get_camp_zone("dock_trade")
+        open_offers = self.store.list_trade_offers(status="OPEN")
+
+        if dock and dock["access_tier"] == "OWNER":
+            ev = self._emit_npc_reply(
+                "kael", "mira", ["BOAT", "THRESHOLD", "NEGATE"], "ROOT_BARRIER",
+                {"eye": 4, "brow": 3, "mouth": 2, "accent": 1}, "VISITOR_DOCK_CLOSED"
+            )
+            visitor_beats.append(ev)
+            return {"outcome_tag": "DOCK_SEALED_NO_VISITORS", "visitor_beats": visitor_beats, "state": self.snapshot()}
+
+        if open_offers:
+            offer = open_offers[0]
+            guest_glyphs = ["PLEA", "KULA", "SUMMON"] if offer["mark_custom_id"] else ["TRIBAL_PACT", "BARTER", "SALUTE"]
+            filled = self.store.fill_trade_offer(offer["offer_id"], buyer_id="river_guest_nora", guestbook_glyphs=guest_glyphs)
+            self._add_item(offer["want_item"], offer["want_qty"])
+            self.store.transfer_crafted_good(offer["offer_recipe_id"], offer["seller_id"], "river_guest_nora", self.tick)
+            self._award_skill(offer["seller_id"], "craft_art", 6.0, soft_grouped=False)
+            ev = self._emit_npc_reply(
+                "lina", "mira", guest_glyphs, "SANCTUARY_SHELL",
+                {"eye": 1, "brow": 0, "mouth": 1, "accent": 3},
+                f"OVERNIGHT_SALE_{offer['offer_recipe_id'].upper()}",
+            )
+            visitor_beats.append(ev)
+            self.bump_rev(); return {"outcome_tag": "OVERNIGHT_TRADE_FILLED", "filled_offer": filled, "visitor_beats": visitor_beats, "comedy_highlight": True, "state": self.snapshot()}
+
+        ev = self._emit_npc_reply(
+            "lina", "mira", ["BOAT", "HEARTH", "RESONANCE"], "SANCTUARY_SHELL",
+            {"eye": 1, "brow": 0, "mouth": 1, "accent": 2}, "OVERNIGHT_HEARTH_GUEST",
+        )
+        visitor_beats.append(ev)
+        self.bump_rev(); return {"outcome_tag": "OVERNIGHT_VISITOR_GUESTBOOK", "visitor_beats": visitor_beats, "comedy_highlight": False, "state": self.snapshot()}
+
+    # ------------------------------------------------------------------
+    # World Clock: Demurrage, Communal Feast, Ecology Fallow Regen & Social Storage Payback
+    # ------------------------------------------------------------------
+    def advance_cycle(self) -> dict[str, Any]:
+        self.tick += 1
+        self.day += 1
+        self.season_idx = (self.season_idx + 1) % len(self.seasons)
+        ev_code, ev_banner = ROAMING_EVENTS_BY_SEASON[self.season]
+        self.active_roaming_event = ev_code
+        self.active_roaming_banner = ev_banner
+        self.dream_omen = list(SEASON_OMENS[self.season])
+        decay = SEASON_DECAY[self.season]
+
+        notes: list[str] = [f"Day {self.day} ({self.season})"]
+        npc_replies: list[dict[str, Any]] = []
+        comedy = False
+
+        # Natural fallow recovery for animistic domains
+        for dom_id in ("hearth", "river", "soil", "woods"):
+            self.store.shift_ecology(dom_id, +0.08, self.tick)
+            r_rate = 0.55 if (dom_id == "woods" and self.store.is_norm_active("FALLOW_WOODS")) else 0.35
+            self.store.logistic_regen_herd_stock(dom_id, r=r_rate)
+
+        # 1. Communal Hearth Feast for Mira's UNLOCKED fresh food
+        for w in self.store.list_world_items(biome="HOME_HEARTH"):
+            if w["owner_id"] == "mira" and not w["locked"] and w["recipe_id"] in EDIBLE_ITEMS and w["freshness"] > 0:
+                self.store.consume_or_remove_world_item(w["item_id"], remove_all=False)
+                for cid in ("kael", "zor", "lina"):
+                    c = self.actors[cid]
+                    c.vitality = min(1.0, c.vitality + 0.20)
+                    c.thermal = max(0.1, c.thermal - 0.10)
+                    self.actors["mira"].trust[cid] = min(1.0, self.actors["mira"].trust.get(cid, 0.5) + 0.12)
+                    self.store.add_reciprocity_credit("mira", cid, 1.5, self.tick)
+                lina = self.actors["lina"]
+                lina.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 2}
+                npc_replies.append(self._emit_npc_reply(
+                    "lina", "mira", ["MEAL", "UMBILICAL", "RESONANCE"], "AURA_SKIN", lina.face_spec, "COMMUNAL_HEARTH_FEAST"
+                ))
+                notes.append("Communal Hearth Feast fed everyone (+Social Storage credit)!")
+
+        # 2. Age perishable world_items (Locked hoards rot into stink-cloud comedy!)
+        for w in self.store.list_world_items():
+            if w["freshness"] > 0 and decay > 0:
+                aged, just_spoiled = self.store.age_world_item(w["item_id"], decay)
+                if just_spoiled and aged and aged["locked"]:
+                    comedy = True
+                    self.store.upsert_motif(
+                        motif_id="motif_hoarder_stink", label="Rotten Locked Stash",
+                        origin_tick=self.tick, glyph_sig=["SIDE_EYE", "FISH", "TOXIN", "CLOWN"],
+                        norm_kind="INSIDE_JOKE", salience=0.92,
+                    )
+                    zor = self.actors["zor"]
+                    zor.face_spec = {"eye": 0, "brow": 4, "mouth": 1, "accent": 3}
+                    npc_replies.append(self._emit_npc_reply(
+                        "zor", w["owner_id"], ["SIDE_EYE", "FISH", "TOXIN", "CLOWN"], "AURA_SKIN", zor.face_spec, "HOARD_ROTTED_STINK_COMEDY"
+                    ))
+                    notes.append(f"Locked {w['recipe_id']} rotted into a stink cloud (Zor is roasting you)!")
+
+        # 3. Age satchel perishable lots
+        spoil_report = self.store.age_satchel_lots("mira", decay)
+        self._sync_satchel_cache()
+        if spoil_report["spoiled_total"] > 0:
+            notes.append(f"{spoil_report['spoiled_total']} fresh item(s) spoiled into compostable ☠!")
+
+        # 4. Seasonal ecology & roaming events
+        if self.season == "SPRING":
+            self.props["berry_bush"].charges = self.props["berry_bush"].max_charges
+            self.props["herb_patch"].charges = self.props["herb_patch"].max_charges
+            self.store.register_custom_glyph(
+                label=f"River Song D{self.day}", author_id="storyteller_canoe",
+                created_tick=self.tick, base_anchors=["BOAT", "RESONANCE"],
+                pixels=[6 if (i % 17 == 0) else 0 for i in range(256)],
+                meaning_hint="Upriver travelling canoe motif", kind="SLANG",
+            )
+            notes.append("Storyteller Canoe shared upriver slang!")
+        elif self.season == "SUMMER":
+            for w in self.store.list_world_items(biome="HOME_HEARTH"):
+                if w["recipe_id"] == "berry_stew" and not w["locked"]:
+                    self.store.consume_or_remove_world_item(w["item_id"], remove_all=True)
+                    self.store.upsert_motif("motif_dry_spell_smoke", "Smoked Out Stew", self.tick, ["HEAT", "MEAL", "CLOWN"])
+                    notes.append("Dry Spell smoked an unlocked stew by the hearth!")
+                    comedy = True
+        elif self.season == "AUTUMN":
+            self.props["woodpile"].charges = self.props["woodpile"].max_charges
+            notes.append("Salmon Run boosted river fishing!")
+        elif self.season == "WINTER":
+            for act in self.actors.values():
+                act.thermal = max(0.1, act.thermal - 0.1)
+            notes.append("Winter Cold Storage preserved fresh food! Fool's Tribunal ready!")
+
+        if self.props["berry_bush"].enriched and not self.props["herb_patch"].enriched:
+            self.props["herb_patch"].enriched = True
+            self.props["herb_patch"].charges = self.props["herb_patch"].max_charges
+            notes.append("Biochar soil richness spread to Herb Patch!")
+
+        # 5. Hard-Times Social Storage Payback
+        edible_count = sum(self.satchel.get(k, 0) for k in EDIBLE_ITEMS)
+        mira = self.actors["mira"]
+        if mira.vitality <= 0.45 or edible_count == 0:
+            for rec in self.store.list_reciprocity_credits(creditor_id="mira"):
+                debtor_id = rec["debtor_id"]
+                if rec["credit"] >= 1.5 and mira.trust.get(debtor_id, 0.0) >= 0.70:
+                    self.store.spend_reciprocity_credit("mira", debtor_id, 1.5, self.tick)
+                    gift_item = "smoked_fish" if self.season == "WINTER" else "berry_stew"
+                    self._add_item(gift_item, 1)
+                    mira.vitality = min(1.0, mira.vitality + 0.25)
+                    helper = self.actors[debtor_id]
+                    helper.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 2}
+                    npc_replies.append(self._emit_npc_reply(
+                        debtor_id, "mira", ["GIVE", "MEAL", "UMBILICAL"], "AURA_SKIN", helper.face_spec, "SOCIAL_STORAGE_PAYBACK"
+                    ))
+                    notes.append(f"{helper.name} repaid your generosity with fresh {gift_item}!")
+                    break
+
+        self.store.record_event({
+            "tick": self.tick, "speaker_id": "mira", "target_id": self.season,
+            "location_tag": f"{self.biome}:CLOCK",
+            "speaker_state": {"day": self.day, "season": self.season, "spoiled": spoil_report["spoiled_total"]},
+            "witness_ids": self._witnesses_all(), "pose_id": "CYCLE",
+            "face_spec": mira.face_spec, "membrane_kind": "AURA_SKIN",
+            "glyph_seq": ["CYCLE", "FALLOW"], "outcome_tag": f"SEASON_{self.season}_{ev_code}",
+            "jepa_surprise": 0.75 if comedy else 0.35,
+        })
+        self.bump_rev()
+        return {
+            "day": self.day, "season": self.season, "roaming_event": ev_code,
+            "spoil_report": spoil_report, "notes": notes, "npc_replies": npc_replies,
+            "comedy_highlight": comedy, "outcome_tag": f"SEASON_{self.season}", "state": self.snapshot(),
+        }
+
+    # ------------------------------------------------------------------
+    # Unified Glyphlang Turn Handler (v5 — adds Spirit-Sight, Ritual Healing, Animistic Ecology)
+    # ------------------------------------------------------------------
+    def _compute_kuramoto_r(self) -> float:
+        re_sum = sum(math.cos(a.phase) for a in self.actors.values())
+        im_sum = sum(math.sin(a.phase) for a in self.actors.values())
+        return math.hypot(re_sum, im_sum) / len(self.actors)
 
     def handle_utterance(
         self,
@@ -682,7 +987,6 @@ class ChibiTribesSim:
         predictive_hit: bool = False,
         backspace_count: int = 0,
     ) -> dict[str, Any]:
-        """Process a unified Glyphlang + Environment + Crafting turn deterministically."""
         self.tick += 1
         speaker = self.actors[speaker_id]
         face = face_spec or dict(speaker.face_spec)
@@ -690,212 +994,519 @@ class ChibiTribesSim:
         speaker.pose_id = pose_id
 
         items_used = list(items_used or [])
+        soft_grouped = self._is_soft_grouped(speaker_id, membrane_kind)
         outcome_tag = "SPOKE"
         comedy_highlight = False
         jepa_surprise = 0.15
         npc_replies: list[dict[str, Any]] = []
 
-        # 1. Environmental Tending & Gathering
-        if "TAKE" in glyph_seq and pin_prop in self.props:
+        # 0a. Spirit-Sight Trance (`(* 🌙 + ✨ *)`)
+        if membrane_kind == "SANCTUARY_SHELL" and "SUMMON" in glyph_seq and "FALLOW" in glyph_seq:
+            tr = self.toggle_spirit_sight(active=True, consume_tea=("calm_tea" in items_used))
+            return {
+                "event_id": self.store.next_event_id(speaker_id),
+                "tick": self.tick, "outcome_tag": tr["outcome_tag"],
+                "soft_grouped": soft_grouped, "comedy_highlight": False,
+                "jepa_surprise": 0.55, "npc_replies": [], "state": tr["state"],
+            }
+
+        # 0b. Ritual Healing of Disharmony Knots (e.g. Kael HUBRIS_BURNOUT via `{ }` + calm_tea)
+        if target_id in self.actors and self.store.get_disharmony_knot(target_id):
+            knot = self.store.get_disharmony_knot(target_id)
+            if knot and knot["knot_kind"] == "HUBRIS_BURNOUT" and membrane_kind == "OSMOTIC_VEIL" and (
+                "calm_tea" in items_used or "MEND" in glyph_seq
+            ):
+                if "calm_tea" in items_used:
+                    self._take_item("calm_tea", 1)
+                self.store.resolve_disharmony_knot(target_id)
+                t_act = self.actors[target_id]
+                t_act.thermal = 0.25
+                t_act.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 2}
+                speaker.trust[target_id] = min(1.0, speaker.trust.get(target_id, 0.5) + 0.25)
+                npc_replies.append(self._emit_npc_reply(
+                    target_id, speaker_id, ["SOUL_BUD", "BREATH", "UMBILICAL"], "AURA_SKIN", t_act.face_spec, "RITUAL_HEALED_BURNOUT"
+                ))
+                outcome_tag = "RITUAL_HEALED_HUBRIS_BURNOUT"
+                comedy_highlight = True
+                jepa_surprise = 0.78
+
+        # 0c. Osmotic Veil Apology / Conflict Repair (`MEND` + `KULA`)
+        if outcome_tag == "SPOKE" and "MEND" in glyph_seq and "KULA" in glyph_seq:
+            self.store.adjust_notoriety(speaker_id, -2)
+            self.store.set_zone_lockout("neighbor_hearth", speaker_id, False)
+            outcome_tag = "APOLOGY_ACCEPTED_LOCKOUT_CLEARED"
+            jepa_surprise = 0.62
+            kael = self.actors["kael"]
+            kael.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 2}
+            npc_replies.append(self._emit_npc_reply(
+                "kael", speaker_id, ["TRIBAL_PACT", "MEND", "SALUTE"], "AURA_SKIN", kael.face_spec, "FORGIVEN"
+            ))
+
+        # 1. Full Moon Bonfire Singing Circle (delegates to ensemble beat!)
+        elif outcome_tag == "SPOKE" and (
+            (membrane_kind == "SANCTUARY_SHELL" and ("RESONANCE" in glyph_seq or "FALLOW" in glyph_seq))
+            or (self.full_moon_active and ("RESONANCE" in glyph_seq or "CLOWN" in glyph_seq or "PUNCTURE" in glyph_seq))
+        ):
+            jam = self.play_bonfire_jam_beat(
+                actor_id=speaker_id,
+                note_glyph=glyph_seq[0] if glyph_seq else "RESONANCE",
+                face_spec=face,
+                is_trickster_clunker=("CLOWN" in glyph_seq or "PUNCTURE" in glyph_seq),
+            )
+            return {
+                "event_id": self.store.next_event_id(speaker_id),
+                "tick": self.tick, "outcome_tag": jam["outcome_tag"],
+                "soft_grouped": True, "comedy_highlight": jam["comedy_highlight"],
+                "jepa_surprise": 0.75 if jam["comedy_highlight"] else 0.45,
+                "npc_replies": jam["npc_replies"], "state": jam["state"],
+            }
+
+        # 2. Boating Between 4 Scarce Biomes
+        elif outcome_tag == "SPOKE" and ("BOAT" in glyph_seq or pin_prop == "canoe_dock") and not any(v in glyph_seq for v in ("CRAFT", "GIVE", "BARTER")):
+            next_idx = (self.biomes.index(self.biome) + 1) % len(self.biomes)
+            target_biome = self.biomes[next_idx]
+            neighbor_zone = self.store.get_camp_zone("neighbor_hearth")
+            if target_biome == "NEIGHBOR_CAMP" and neighbor_zone and speaker_id in neighbor_zone["locked_out_actors"]:
+                outcome_tag = "BOUNCED_BY_OSMOTIC_VEIL_LOCKOUT"
+                comedy_highlight = True
+                jepa_surprise = 0.80
+                kael = self.actors["kael"]
+                kael.face_spec = {"eye": 4, "brow": 3, "mouth": 4, "accent": 4}
+                npc_replies.append(self._emit_npc_reply(
+                    "kael", speaker_id, ["RED_FLAG", "MEND", "KULA"], "OSMOTIC_VEIL", kael.face_spec, "APOLOGIZE_FIRST"
+                ))
+            else:
+                self.biome = target_biome
+                if self.biome == "CLAY_ISLAND":
+                    self.props["clay_bank"].charges = self.props["clay_bank"].max_charges
+                elif self.biome == "CEDAR_MARSH":
+                    self.props["herb_patch"].charges = self.props["herb_patch"].max_charges
+                    self.props["woodpile"].charges = self.props["woodpile"].max_charges
+                self._award_skill(speaker_id, "rivercraft", 6.0, soft_grouped)
+                outcome_tag = f"PADDLED_TO_{self.biome}"
+                jepa_surprise = 0.42
+                lina = self.actors["lina"]
+                lina.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 3}
+                npc_replies.append(self._emit_npc_reply(
+                    "lina", speaker_id, ["BOAT", "FLOW", "SALUTE"], "AURA_SKIN", lina.face_spec, f"ARRIVED_{self.biome}"
+                ))
+
+        # 3. Fishing (Respects Animistic River Spirit mood!)
+        elif outcome_tag == "SPOKE" and ("FISH" in glyph_seq or (pin_prop == "stream" and "PHASE_BRAID" in glyph_seq)) and not any(v in glyph_seq for v in ("CRAFT", "GIVE", "BARTER")) and target_id not in self.actors:
+            river = self.store.ensure_ecology_domain("river")
+            if river["mood"] == "SILENT":
+                outcome_tag = "RIVER_SPIRIT_SILENT_NEEDS_REST"
+                jepa_surprise = 0.65
+            else:
+                qty = 1
+                if membrane_kind == "DASHED_SHELL" or self.biome == "CLAY_ISLAND":
+                    qty += 1
+                if self.active_roaming_event == "SALMON_RUN":
+                    qty += 1
+                self._add_item("fish", qty)
+                self.store.shift_ecology("river", -0.14, self.tick)
+                self._award_skill(speaker_id, "rivercraft", 5.0, soft_grouped)
+                outcome_tag = "COOP_FISH_HAUL" if qty > 1 else "CAUGHT_FISH"
+                jepa_surprise = 0.35
+
+        # 4. Trapping (Respects Animistic Woods Spirit mood!)
+        elif outcome_tag == "SPOKE" and "TRAP" in glyph_seq and not any(v in glyph_seq for v in ("GIVE", "BARTER")):
+            woods = self.store.ensure_ecology_domain("woods")
+            trail = self.props["forest_trail"]
+            if woods["mood"] in ("SILENT", "COLLAPSED") and not trail.trap_armed:
+                outcome_tag = "WOODS_COLLAPSED_NO_WILDLIFE"
+                comedy_highlight = True
+                jepa_surprise = 0.80
+            elif not trail.trap_armed:
+                self._take_item("berry", 1)
+                trail.trap_armed = True
+                trail.trap_ready_tick = self.tick + 1
+                self.store.shift_ecology("woods", -0.16, self.tick)
+                self.store.shift_herd_stock("woods", -0.18, self.tick)
+                self._award_skill(speaker_id, "hunting_trapping", 4.0, soft_grouped)
+                outcome_tag = "SNARE_SET"
+            else:
+                trail.trap_armed = False
+                if "CLOWN" in glyph_seq or face.get("brow") == 4:
+                    outcome_tag = "ZOR_STEPPED_IN_SNARE"
+                    comedy_highlight = True
+                    jepa_surprise = 0.88
+                    zor = self.actors["zor"]
+                    zor.face_spec = {"eye": 5, "brow": 1, "mouth": 3, "accent": 5}
+                    npc_replies.append(self._emit_npc_reply(
+                        "zor", speaker_id, ["TRAP", "PUNCTURE", "THIS_IS_FINE"], "AURA_SKIN", zor.face_spec, "SNARE_MISHAP"
+                    ))
+                else:
+                    qty = 2 if self.biome == "CEDAR_MARSH" else 1
+                    self._add_item("pelt", qty)
+                    self._award_skill(speaker_id, "hunting_trapping", 6.0, soft_grouped)
+                    outcome_tag = "SNARE_CAUGHT_PELT"
+
+        # 5. Hunting
+        elif outcome_tag == "SPOKE" and ("TRACK" in glyph_seq or "HIDE" in glyph_seq or "THREAT" in glyph_seq) and (pin_prop == "forest_trail" or "TRACK" in glyph_seq):
+            if face.get("eye") == 5 or "PUNCTURE" in glyph_seq:
+                outcome_tag = "HUNT_SPOOKED_COMEDY"
+                comedy_highlight = True
+                jepa_surprise = 0.76
+                kael = self.actors["kael"]
+                kael.face_spec = {"eye": 4, "brow": 3, "mouth": 2, "accent": 1}
+                npc_replies.append(self._emit_npc_reply(
+                    "kael", speaker_id, ["SIDE_EYE", "THREAT", "CLOWN"], "AURA_SKIN", kael.face_spec, "SPOOKED_GAME"
+                ))
+            else:
+                woods = self.store.ensure_ecology_domain("woods")
+                if woods["mood"] in ("SILENT", "COLLAPSED"):
+                    outcome_tag = "WOODS_COLLAPSED_NO_GAME"
+                    comedy_highlight = True
+                    jepa_surprise = 0.82
+                else:
+                    qty = 2 if (membrane_kind == "DASHED_SHELL" or self.biome == "CEDAR_MARSH") else 1
+                    self._add_item("hide", qty)
+                    self._add_item("meat", qty)
+                    self.store.shift_ecology("woods", -0.15, self.tick)
+                    st = self.store.shift_herd_stock("woods", -0.18 * qty, self.tick)
+                    self._award_skill(speaker_id, "hunting_trapping", 6.0, soft_grouped)
+                    if st["mood"] == "COLLAPSED":
+                        outcome_tag = "OVERPOACHED_WOODS_COLLAPSED"
+                        comedy_highlight = True
+                        jepa_surprise = 0.94
+                    elif self.store.is_norm_active("FALLOW_WOODS"):
+                        outcome_tag = "TABOO_BROKEN_ZOR_HYPOCRISY_ROAST"
+                        comedy_highlight = True
+                        jepa_surprise = 0.90
+                        zor = self.actors["zor"]
+                        zor.face_spec = {"eye": 0, "brow": 4, "mouth": 1, "accent": 3}
+                        npc_replies.append(self._emit_npc_reply(
+                            "zor", speaker_id, ["SIDE_EYE", "TRICKSTER", "CLOWN", "RED_FLAG"], "AURA_SKIN", zor.face_spec, "SHAMAN_BROKE_OWN_TABOO"
+                        ))
+                    else:
+                        outcome_tag = "COOP_HUNT_SUCCESS" if qty > 1 else "HUNT_SUCCESS"
+
+        # 6. Bartering
+        elif outcome_tag == "SPOKE" and "BARTER" in glyph_seq:
+            outcome_tag, comedy_highlight, jepa_surprise, barter_reply = self._resolve_barter(
+                speaker, target_id or "kael", items_used, face, soft_grouped
+            )
+            if barter_reply:
+                npc_replies.append(barter_reply)
+
+        # 7. Shelter & Hearth Upgrades
+        elif outcome_tag == "SPOKE" and "CRAFT" in glyph_seq and (pin_prop in ("tent", "campfire") and ("ENCLAVE" in glyph_seq or ("HEARTH" in glyph_seq and not items_used))):
+            target_prop = self.props["tent"] if ("ENCLAVE" in glyph_seq or pin_prop == "tent") else self.props["campfire"]
+            if self.satchel.get("wood", 0) >= 1 and target_prop.level < 3:
+                self._take_item("wood", 1)
+                target_prop.level += 1
+                self.store.shift_ecology("hearth", +0.18, self.tick)
+                self._award_skill(speaker_id, "kiln_hearth", 7.0, soft_grouped)
+                outcome_tag = f"UPGRADED_{target_prop.prop_id.upper()}_LV{target_prop.level}"
+                if self.cold_hearth_stage == 2:
+                    self.cold_hearth_stage = 3
+                jepa_surprise = 0.55
+            else:
+                outcome_tag = "UPGRADE_NEEDS_WOOD_OR_MAX"
+
+        # 8. Environmental Gathering, Gardening, Composting & Animistic Offerings
+        elif outcome_tag == "SPOKE" and "TAKE" in glyph_seq and pin_prop in self.props:
             prop = self.props[pin_prop]
             if pin_prop == "stream":
-                self.satchel["water"] = self.satchel.get("water", 0) + 1
+                self._add_item("water", 1)
+                self._award_skill(speaker_id, "rivercraft", 3.0, soft_grouped)
                 outcome_tag = "GATHERED_WATER"
             elif prop.charges > 0:
                 prop.charges -= 1
                 item_map = {"berry_bush": "berry", "herb_patch": "herb", "woodpile": "wood", "clay_bank": "clay"}
                 gained = item_map.get(pin_prop)
                 if gained:
-                    qty = 2 if prop.enriched else 1
-                    self.satchel[gained] = self.satchel.get(gained, 0) + qty
+                    qty = 2 if (prop.enriched or (pin_prop == "clay_bank" and self.biome == "CLAY_ISLAND")) else 1
+                    self._add_item(gained, qty)
+                    if gained in ("berry", "herb"):
+                        self._add_item("fiber", 1)
+                        self.store.shift_ecology("soil", -0.08, self.tick)
+                    if self.cold_hearth_stage == 1 and gained == "wood":
+                        self.cold_hearth_stage = 2
+                    self._award_skill(speaker_id, "botany" if gained in ("berry", "herb") else "craft_art", 4.0, soft_grouped)
                     outcome_tag = f"HARVESTED_{gained.upper()}"
             else:
                 outcome_tag = "PROP_DEPLETED"
                 jepa_surprise = 0.45
 
-        elif ("GIVE" in glyph_seq or "FLOW" in glyph_seq) and pin_prop in ("berry_bush", "herb_patch"):
-            prop = self.props[pin_prop]
-            if "biochar" in items_used and self.satchel.get("biochar", 0) > 0:
-                self.satchel["biochar"] -= 1
-                prop.enriched = True
-                prop.charges = min(prop.max_charges + 1, prop.charges + 3)
-                outcome_tag = "TERRA_PRETA_SUPER_BLOOM"
-                jepa_surprise = 0.65
-            elif self.satchel.get("water", 0) > 0:
-                self.satchel["water"] -= 1
-                prop.charges = min(prop.max_charges, prop.charges + 2)
-                outcome_tag = "TENDED_BLOOM"
+        elif outcome_tag == "SPOKE" and ("GIVE" in glyph_seq or "FLOW" in glyph_seq) and pin_prop in ("berry_bush", "herb_patch", "stream", "forest_trail"):
+            if pin_prop == "stream":
+                self.store.shift_ecology("river", +0.22, self.tick)
+                outcome_tag = "RIVER_SPIRIT_THANKED"
+            elif pin_prop == "forest_trail":
+                self.store.shift_ecology("woods", +0.22, self.tick)
+                outcome_tag = "WOODS_SPIRIT_THANKED"
+            else:
+                prop = self.props[pin_prop]
+                if "biochar" in items_used and self.satchel.get("biochar", 0) > 0:
+                    self._take_item("biochar", 1)
+                    prop.enriched = True
+                    prop.charges = min(prop.max_charges + 1, prop.charges + 3)
+                    self.store.shift_ecology("soil", +0.28, self.tick)
+                    self._award_skill(speaker_id, "botany", 8.0, soft_grouped)
+                    outcome_tag = "TERRA_PRETA_SUPER_BLOOM"
+                    jepa_surprise = 0.65
+                elif ("spoiled_food" in items_used or "TOXIN" in glyph_seq) and self.satchel.get("spoiled_food", 0) > 0:
+                    self._take_item("spoiled_food", 1)
+                    prop.charges = min(prop.max_charges, prop.charges + 1)
+                    self.store.shift_ecology("soil", +0.14, self.tick)
+                    self._award_skill(speaker_id, "botany", 3.0, soft_grouped)
+                    outcome_tag = "COMPOSTED_SPOILED_FOOD"
+                    jepa_surprise = 0.30
+                elif self.satchel.get("water", 0) > 0:
+                    self._take_item("water", 1)
+                    prop.charges = min(prop.max_charges, prop.charges + 2)
+                    self.store.shift_ecology("soil", +0.16, self.tick)
+                    self._award_skill(speaker_id, "botany", 5.0, soft_grouped)
+                    outcome_tag = "TENDED_BLOOM"
 
-        # 2. Unified Crafting (Solo, Co-op via < >, or Chaotic Blunder)
-        elif "CRAFT" in glyph_seq:
+        # 9. Unified Crafting (including all 4 new craftable tribal instruments!)
+        elif outcome_tag == "SPOKE" and "CRAFT" in glyph_seq:
             outcome_tag, comedy_highlight, jepa_surprise, craft_reply = self._resolve_craft(
-                speaker, glyph_seq, membrane_kind, face, pin_prop, items_used
+                speaker, glyph_seq, membrane_kind, face, pin_prop, items_used, soft_grouped
             )
             if craft_reply:
                 npc_replies.append(craft_reply)
 
-        # 3. Social Kula / Care / Accusation Beats
-        elif "RED_FLAG" in glyph_seq or "SUS" in glyph_seq:
+        # 10. Social Storage Sharing
+        elif outcome_tag == "SPOKE" and "GIVE" in glyph_seq and (target_id in self.actors or any(i in EDIBLE_ITEMS or i == "spoiled_food" for i in items_used)):
+            recipient_id = target_id if target_id in self.actors else "kael"
+            outcome_tag, comedy_highlight, jepa_surprise, share_reply = self._resolve_social_share(
+                speaker, recipient_id, glyph_seq, items_used, soft_grouped
+            )
+            if self.cold_hearth_stage == 3:
+                self.cold_hearth_stage = 0
+            if share_reply:
+                npc_replies.append(share_reply)
+
+        # 11. Hoard Callout & Fallow Recovery
+        elif outcome_tag == "SPOKE" and "RED_FLAG" in glyph_seq:
             outcome_tag = "HOARD_CALLOUT"
             comedy_highlight = True
             jepa_surprise = 0.78
             zor = self.actors["zor"]
             zor.face_spec = {"eye": 5, "brow": 1, "mouth": 4, "accent": 1}
-            zor.pose_id = "JUMP_BACK"
-            self.core_bridge.seat6_puncture(
-                target_id or "zor",
-                cause="hoard_callout",
-                witness_id=speaker_id,
-            )
             npc_replies.append(self._emit_npc_reply(
                 "zor", speaker_id, ["KULA", "THIS_IS_FINE"], "DASHED_SHELL", zor.face_spec, "CAUGHT_NERVOUS"
             ))
 
-        elif "GIVE" in glyph_seq and target_id in self.actors:
-            target = self.actors[target_id]
-            target.vitality = min(1.0, target.vitality + 0.25)
-            speaker.trust[target_id] = min(1.0, speaker.trust.get(target_id, 0.5) + 0.12)
-            outcome_tag = "GIFT_SHARED"
-            self.core_bridge.transfer_kula(speaker_id, target_id, 0.5)
-            target.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 2}
-            npc_replies.append(self._emit_npc_reply(
-                target_id, speaker_id, ["VITALITY", "RESONANCE"], "AURA_SKIN", target.face_spec, "GRATEFUL_REPLY"
-            ))
+        elif outcome_tag == "SPOKE" and "FALLOW" in glyph_seq and membrane_kind == "ROOT_BARRIER":
+            if pin_prop == "forest_trail":
+                self.store.set_tribal_norm("FALLOW_WOODS", "Woods Fallow Taboo", set_by=speaker_id, active=True, tick=self.tick)
+                outcome_tag = "NORM_FALLOW_WOODS_SET"
+            elif pin_prop == "stream":
+                self.store.set_tribal_norm("FALLOW_RIVER", "River Rest Taboo", set_by=speaker_id, active=True, tick=self.tick)
+                outcome_tag = "NORM_FALLOW_RIVER_SET"
+            else:
+                bonus = 0.1 * (self.props["tent"].level - 1)
+                speaker.vitality = min(1.0, speaker.vitality + 0.30 + bonus)
+                speaker.thermal = max(0.1, speaker.thermal - 0.35 - bonus)
+                for dom in ("hearth", "river", "soil", "woods"):
+                    self.store.shift_ecology(dom, +0.10, self.tick)
+                outcome_tag = "FALLOW_RECOVERY"
 
-        elif "FALLOW" in glyph_seq and membrane_kind == "ROOT_BARRIER":
-            speaker.vitality = min(1.0, speaker.vitality + 0.30)
-            speaker.thermal = max(0.1, speaker.thermal - 0.35)
-            outcome_tag = "FALLOW_RECOVERY"
-
-        # Detect channel dissonance comedy (e.g., THIS_IS_FINE while overheated)
         if "THIS_IS_FINE" in glyph_seq and speaker.thermal >= 0.75:
             comedy_highlight = True
             jepa_surprise = max(jepa_surprise, 0.82)
 
-        self.core_bridge.sync_actor(speaker)
-        if target_id in self.actors and target_id != speaker_id:
-            self.core_bridge.sync_actor(self.actors[target_id])
-        self.core_bridge.sync_kula_to_actors()
-
         pair_trust = speaker.trust.get(target_id) if target_id else None
         event_id = self.store.record_event({
-            "tick": self.tick,
-            "speaker_id": speaker_id,
-            "target_id": target_id or pin_prop,
-            "location_tag": (pin_prop or "CLEARING").upper(),
+            "tick": self.tick, "speaker_id": speaker_id, "target_id": target_id or pin_prop,
+            "location_tag": f"{self.biome}:{(pin_prop or 'CLEARING').upper()}",
             "speaker_state": {
-                "fallow_locked": bool(speaker.fallow_locked),
-                "vitality": round(speaker.vitality, 2),
-                "thermal": round(speaker.thermal, 2),
-                "kula": speaker.kula,
+                "vitality": round(speaker.vitality, 2), "thermal": round(speaker.thermal, 2),
+                "season": self.season, "soft_grouped": soft_grouped, "kuramoto_r": round(self.kuramoto_r, 2),
             },
-            "pair_trust": pair_trust,
-            "witness_ids": self._witnesses_all(),
+            "pair_trust": pair_trust, "witness_ids": self._witnesses_all(),
             "active_motifs": [m["motif_id"] for m in self.store.list_motifs()[:3]],
-            "pose_id": pose_id,
-            "face_spec": face,
-            "membrane_kind": membrane_kind,
-            "glyph_seq": glyph_seq,
-            "compose_ms": compose_ms,
-            "predictive_hit": predictive_hit,
-            "backspace_count": backspace_count,
-            "outcome_tag": outcome_tag,
+            "pose_id": pose_id, "face_spec": face, "membrane_kind": membrane_kind,
+            "glyph_seq": glyph_seq, "compose_ms": compose_ms, "predictive_hit": predictive_hit,
+            "backspace_count": backspace_count, "outcome_tag": outcome_tag,
             "jepa_surprise": round(jepa_surprise, 3),
         })
-
+        self.bump_rev()
         return {
-            "event_id": event_id,
-            "tick": self.tick,
-            "outcome_tag": outcome_tag,
-            "comedy_highlight": comedy_highlight,
-            "jepa_surprise": round(jepa_surprise, 3),
-            "npc_replies": npc_replies,
+            "event_id": event_id, "tick": self.tick, "outcome_tag": outcome_tag,
+            "soft_grouped": soft_grouped, "comedy_highlight": comedy_highlight,
+            "jepa_surprise": round(jepa_surprise, 3), "npc_replies": npc_replies,
             "state": self.snapshot(),
         }
 
-    def _resolve_craft(
-        self,
-        speaker: ActorState,
-        glyph_seq: list[str],
-        membrane_kind: str,
-        face: dict[str, int],
-        pin_prop: Optional[str],
-        items_used: list[str],
-    ) -> tuple[str, bool, float, Optional[dict[str, Any]]]:
-        matched = None
+    def _resolve_social_share(self, speaker: ActorState, recipient_id: str, glyph_seq: list[str], items_used: list[str], soft_grouped: bool) -> tuple[str, bool, float, Optional[dict[str, Any]]]:
+        target = self.actors[recipient_id]
+        if "spoiled_food" in items_used and self.satchel.get("spoiled_food", 0) > 0:
+            self._take_item("spoiled_food", 1)
+            target.face_spec = {"eye": 4, "brow": 1, "mouth": 3, "accent": 5}
+            speaker.trust[recipient_id] = max(0.0, speaker.trust.get(recipient_id, 0.5) - 0.08)
+            rep = self._emit_npc_reply(recipient_id, speaker.actor_id, ["TOXIN", "CLOWN", "SIDE_EYE"], "ROOT_BARRIER", target.face_spec, "EWW_SPOILED_PRANK")
+            return "COMEDY_SPOILED_OFFERING", True, 0.86, rep
+
+        gift_item = next((it for it in items_used if self.satchel.get(it, 0) > 0), None)
+        if not gift_item and any(g in glyph_seq for g in ("MEAL", "FISH", "SPROUT", "KULA")):
+            gift_item = next((it for it in ("berry_stew", "fish", "meat", "berry", "smoked_fish") if self.satchel.get(it, 0) > 0), None)
+
+        if gift_item:
+            ok, taken_fresh = self._take_item(gift_item, 1, prefer_freshest=True)
+            if ok:
+                max_life = SHELF_LIFE.get(gift_item, -1)
+                target.vitality = min(1.0, target.vitality + 0.30)
+                if max_life > 0 and taken_fresh >= max_life:
+                    speaker.trust[recipient_id] = min(1.0, speaker.trust.get(recipient_id, 0.5) + 0.24)
+                    self.store.add_reciprocity_credit(speaker.actor_id, recipient_id, 2.0, self.tick)
+                    target.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 3}
+                    rep = self._emit_npc_reply(recipient_id, speaker.actor_id, ["UMBILICAL", "KULA", "VITALITY"], "AURA_SKIN", target.face_spec, "THANKFUL_SOCIAL_STORAGE")
+                    return "SHARED_FRESH_SURPLUS_SOCIAL_STORAGE", False, 0.55, rep
+                if max_life > 1 and taken_fresh == 1:
+                    speaker.trust[recipient_id] = min(1.0, speaker.trust.get(recipient_id, 0.5) + 0.16)
+                    self.store.add_reciprocity_credit(speaker.actor_id, recipient_id, 1.25, self.tick)
+                    target.face_spec = {"eye": 5, "brow": 0, "mouth": 1, "accent": 1}
+                    rep = self._emit_npc_reply(recipient_id, speaker.actor_id, ["PUNCTURE", "MEAL", "SALUTE"], "AURA_SKIN", target.face_spec, "HURRY_ATE_BEFORE_SPOIL")
+                    return "HURRY_SHARE_BEFORE_SPOIL", True, 0.65, rep
+
+        target.vitality = min(1.0, target.vitality + 0.20)
+        speaker.trust[recipient_id] = min(1.0, speaker.trust.get(recipient_id, 0.5) + 0.12)
+        self.store.add_reciprocity_credit(speaker.actor_id, recipient_id, 0.75, self.tick)
+        target.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 2}
+        rep = self._emit_npc_reply(recipient_id, speaker.actor_id, ["VITALITY", "RESONANCE"], "AURA_SKIN", target.face_spec, "GRATEFUL_REPLY")
+        return "GIFT_SHARED", False, 0.30, rep
+
+    def _resolve_barter(self, speaker: ActorState, partner_id: str, items_used: list[str], face: dict[str, int], soft_grouped: bool) -> tuple[str, bool, float, Optional[dict[str, Any]]]:
+        partner = self.actors.get(partner_id, self.actors["kael"])
+        offer = next((it for it in items_used if self.satchel.get(it, 0) > 0), None)
+        if not offer:
+            offer = next((it for it in ("dyed_cloak", "woven_tunic", "ceremonial_sash", "fur_parka", "kula_vessel", "tribal_drum", "cedar_flute", "smoked_fish", "pelt", "berry") if self.satchel.get(it, 0) > 0), None)
+        if not offer:
+            return "BARTER_NO_ITEM", False, 0.25, None
+
+        transferred = self.store.transfer_crafted_good(offer, speaker.actor_id, partner.actor_id, self.tick)
+        has_art_mark = bool(transferred and transferred.get("mark_custom_id"))
+        if transferred and transferred.get("ecology_grade") == "POACHED":
+            self.store.adjust_notoriety(speaker.actor_id, +1)
+            partner.face_spec = {"eye": 4, "brow": 3, "mouth": 4, "accent": 4}
+            rep = self._emit_npc_reply(
+                partner.actor_id, speaker.actor_id, ["SIDE_EYE", "TOXIN", "RED_FLAG"],
+                "ROOT_BARRIER", partner.face_spec, "BARTER_POACHED_STIGMA"
+            )
+            return "BARTER_POACHED_OUTFIT_REJECTED", True, 0.88, rep
+        if offer == "berry" and face.get("brow") == 4:
+            partner.face_spec = {"eye": 4, "brow": 3, "mouth": 2, "accent": 0}
+            rep = self._emit_npc_reply(partner.actor_id, speaker.actor_id, ["SIDE_EYE", "BARTER", "NEGATE"], "ROOT_BARRIER", partner.face_spec, "BARTER_REJECTED")
+            return "BARTER_COMEDIC_REJECT", True, 0.74, rep
+
+        self._take_item(offer, 1, prefer_freshest=True)
+        reward = "clay" if offer in ("smoked_fish", "pelt") else ("herb" if offer == "berry" else "fish")
+        reward_qty = 3 if has_art_mark else 2
+        self._add_item(reward, reward_qty)
+        speaker.trust[partner.actor_id] = min(1.0, speaker.trust.get(partner.actor_id, 0.5) + (0.20 if has_art_mark else 0.10))
+        self._award_skill(speaker.actor_id, "craft_art", 5.0 if has_art_mark else 3.0, soft_grouped)
+
+        partner.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 3 if has_art_mark else 2}
+        rep = self._emit_npc_reply(
+            partner.actor_id, speaker.actor_id, ["TRIBAL_PACT", "KULA", "SUMMON" if has_art_mark else "SALUTE"],
+            "AURA_SKIN", partner.face_spec, "ART_BARTER_ACCEPTED" if has_art_mark else "BARTER_ACCEPTED"
+        )
+        return ("BARTER_ART_MARK_DEAL" if has_art_mark else "BARTER_DEAL_SEALED"), has_art_mark, (0.68 if has_art_mark else 0.38), rep
+
+    def _resolve_craft(self, speaker: ActorState, glyph_seq: list[str], membrane_kind: str, face: dict[str, int], pin_prop: Optional[str], items_used: list[str], soft_grouped: bool) -> tuple[str, bool, float, Optional[dict[str, Any]]]:
+        glyph_hints = {
+            "MEAL": "berry_stew", "FISH": "smoked_fish", "MEND": "herbal_salve",
+            "KULA": "kula_vessel", "RESONANCE": "tribal_drum", "BOAT": "dugout_canoe",
+            "HEARTH": "biochar", "BREATH": "cedar_flute", "PHASE_BRAID": "gourd_rattle",
+            "SUMMON": "shell_chimes", "SPROUT": "woven_tunic", "ENCLAVE": "fur_parka",
+        }
+        candidates: list[tuple[int, dict[str, Any]]] = []
+        used_set = set(items_used)
+
         for recipe in self.recipes.values():
             if recipe["station"] and pin_prop != recipe["station"] and "HEARTH" not in glyph_seq:
                 continue
-            if all(self.satchel.get(inp, 0) > 0 for inp in recipe["inputs"]):
-                if not items_used or any(i in recipe["inputs"] for i in items_used):
-                    matched = recipe
-                    break
+            needed: dict[str, int] = {}
+            for inp in recipe["inputs"]:
+                needed[inp] = needed.get(inp, 0) + 1
+            if not all(self.satchel.get(k, 0) >= v for k, v in needed.items()):
+                continue
 
+            req_set = set(needed.keys())
+            score = 0
+            if used_set:
+                if used_set == req_set:
+                    score += 100
+                elif used_set.issubset(req_set):
+                    score += 50 + len(used_set) * 10 - len(req_set)
+                elif used_set & req_set:
+                    score += 10
+                else:
+                    continue
+            for g in glyph_seq:
+                if glyph_hints.get(g) == recipe["id"]:
+                    score += 30
+            candidates.append((score, recipe))
+
+        candidates.sort(key=lambda pair: pair[0], reverse=True)
+        matched = candidates[0][1] if candidates else None
         if not matched:
             return "CRAFT_MISSING_INGREDIENTS", False, 0.35, None
 
         for inp in matched["inputs"]:
-            self.satchel[inp] -= 1
+            self._take_item(inp, 1, prefer_freshest=False)
 
-        # Chaotic Craft trigger: Berry Stew while Melting/Shock/Smug or with CLOWN
         is_chaotic = (
             matched["id"] == "berry_stew"
             and ("CLOWN" in glyph_seq or face.get("eye") in (4, 5) or face.get("brow") == 4)
         )
         if is_chaotic:
-            self.satchel["burnt_stew"] = self.satchel.get("burnt_stew", 0) + 1
+            self._add_item("burnt_stew", 1)
             self.store.upsert_motif(
-                motif_id="motif_burnt_stew",
-                label="Burnt Stew Incident",
-                origin_tick=self.tick,
-                glyph_sig=["MEAL", "HEARTH", "CLOWN"],
-                norm_kind="INSIDE_JOKE",
-                salience=0.95,
+                motif_id="motif_burnt_stew", label="Burnt Stew Incident",
+                origin_tick=self.tick, glyph_sig=["MEAL", "HEARTH", "CLOWN"],
+                norm_kind="INSIDE_JOKE", salience=0.95,
             )
             zor = self.actors["zor"]
             zor.face_spec = {"eye": 0, "brow": 4, "mouth": 1, "accent": 3}
-            reply = self._emit_npc_reply(
-                "zor", speaker.actor_id, ["MEAL", "HEARTH", "CLOWN"], "AURA_SKIN", zor.face_spec, "LAUGH_BURNT_STEW"
-            )
+            reply = self._emit_npc_reply("zor", speaker.actor_id, ["MEAL", "HEARTH", "CLOWN"], "AURA_SKIN", zor.face_spec, "LAUGH_BURNT_STEW")
             return "CHAOTIC_CRAFT_BURNT_STEW", True, 0.92, reply
 
         out_id = matched["id"]
-        self.satchel[out_id] = self.satchel.get(out_id, 0) + 1
+        self._add_item(out_id, 1)
+        skill_key = matched.get("skill", "craft_art")
+        skill_rec = self._award_skill(speaker.actor_id, skill_key, 7.0, soft_grouped)
+        skill_bonus = round(1.0 + (skill_rec["skills"][skill_key] / 200.0), 2)
+
+        mark_id = (self.active_outfit_pattern_id if matched.get("wearable") else self.active_mark_id) if matched.get("stampable") else None
+        ecology_grade = "NORMAL"
+        if matched.get("wearable"):
+            if matched.get("sustainable"):
+                ecology_grade = "STEWARD"
+            else:
+                woods_mood = self.store.ensure_ecology_domain("woods")["mood"]
+                ecology_grade = "POACHED" if woods_mood in ("WARY", "COLLAPSED", "SILENT") else "NORMAL"
+            speaker.worn_outfit_id = out_id
+            speaker.worn_outfit_pattern = mark_id
+
+        if matched.get("stampable"):
+            self.store.record_crafted_good(
+                recipe_id=out_id, maker_id=speaker.actor_id, created_tick=self.tick,
+                mark_custom_id=mark_id, quality=round(skill_bonus + (0.25 if mark_id else 0.0), 2),
+                ecology_grade=ecology_grade, uses_left=int(matched.get("max_uses", 6)),
+            )
+
         if membrane_kind == "DASHED_SHELL":
             lina = self.actors["lina"]
             lina.face_spec = {"eye": 1, "brow": 0, "mouth": 1, "accent": 3}
-            reply = self._emit_npc_reply(
-                "lina", speaker.actor_id, ["CRAFT", "RESONANCE", "SALUTE"], "AURA_SKIN", lina.face_spec, "COOP_CRAFT_HELP"
-            )
+            reply = self._emit_npc_reply("lina", speaker.actor_id, ["CRAFT", "RESONANCE", "SALUTE"], "AURA_SKIN", lina.face_spec, "COOP_CRAFT_HELP")
             return f"COOP_CRAFTED_{out_id.upper()}", False, 0.50, reply
 
-        return f"CRAFTED_{out_id.upper()}", False, 0.30, None
+        return f"CRAFTED_{out_id.upper()}" + ("_STAMPED" if mark_id else ""), False, 0.32, None
 
-    def _emit_npc_reply(
-        self,
-        speaker_id: str,
-        target_id: str,
-        glyph_seq: list[str],
-        membrane_kind: str,
-        face_spec: dict[str, int],
-        outcome_tag: str,
-    ) -> dict[str, Any]:
+    def _emit_npc_reply(self, speaker_id: str, target_id: str, glyph_seq: list[str], membrane_kind: str, face_spec: dict[str, int], outcome_tag: str) -> dict[str, Any]:
         ev = {
-            "tick": self.tick,
-            "speaker_id": speaker_id,
-            "target_id": target_id,
-            "location_tag": "CLEARING",
-            "speaker_state": {
-                "vitality": round(self.actors[speaker_id].vitality, 2),
-                "thermal": round(self.actors[speaker_id].thermal, 2),
-            },
-            "witness_ids": self._witnesses_all(),
-            "pose_id": "REACT",
-            "face_spec": face_spec,
-            "membrane_kind": membrane_kind,
-            "glyph_seq": glyph_seq,
-            "outcome_tag": outcome_tag,
-            "jepa_surprise": 0.4,
+            "tick": self.tick, "speaker_id": speaker_id, "target_id": target_id,
+            "location_tag": self.biome,
+            "speaker_state": {"vitality": round(self.actors[speaker_id].vitality, 2), "thermal": round(self.actors[speaker_id].thermal, 2), "season": self.season},
+            "witness_ids": self._witnesses_all(), "pose_id": "REACT",
+            "face_spec": face_spec, "membrane_kind": membrane_kind,
+            "glyph_seq": glyph_seq, "outcome_tag": outcome_tag, "jepa_surprise": 0.4,
         }
         ev["event_id"] = self.store.record_event(ev)
         return ev

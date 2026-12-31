@@ -195,6 +195,8 @@ def make_handler(sim: ChibiTribesSim, hub: RoomBroadcaster | None = None):
                             "embodied_tone": result.get("embodied_tone"),
                             "witness_ids": result.get("witness_ids", []),
                             "outcome_tag": result["outcome_tag"],
+                            "jepa_surprise": result.get("jepa_surprise", 0.0),
+                            "comedy_highlight": bool(result.get("comedy_highlight", False)),
                             "npc_replies": result.get("npc_replies", []),
                         })
                         self._send_json(result)
@@ -247,6 +249,9 @@ def make_handler(sim: ChibiTribesSim, hub: RoomBroadcaster | None = None):
                             "instrument": res["instrument"],
                             "note_glyph": body.get("note_glyph", "RESONANCE"),
                             "is_trickster_clunker": bool(body.get("is_trickster_clunker", False)),
+                            "outcome_tag": res.get("outcome_tag"),
+                            "jepa_surprise": res.get("jepa_surprise", 0.0),
+                            "comedy_highlight": bool(res.get("comedy_highlight", False)),
                             "npc_replies": res.get("npc_replies", []),
                         })
                         self._send_json(res)

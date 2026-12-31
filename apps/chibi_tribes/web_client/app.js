@@ -23,7 +23,7 @@ import {
   getChibiHitAnchors,
   PAD_PALETTE,
 } from "./face_renderer.js";
-import { renderFourPanelComic, shareOrDownloadComic } from "./comic_exporter.js";
+import { renderFourPanelComic, shareOrDownloadComic, SCENE_SNAPSHOT_SIZE } from "./comic_exporter.js";
 
 const transport = new HttpSyncTransport("");
 
@@ -39,6 +39,21 @@ const POSE_TO_MEMBRANE = Object.fromEntries(POSTURES.map((p) => [p.id, p.membran
 const GLYPH_ROLE_COLORS = { world: "#57e2c2", verbs: "#d9b25f", tactics: "#e4665c" };
 const FLARE_HOLD_MS = 400;
 const PET_POS = [0.40, 0.68];
+const SCENE_CAPTURE_SURPRISE = 0.65;
+const MAX_SCENE_SNAPSHOTS = 8;
+const ECOLOGY_VEIN_COLORS = {
+  GENEROUS: "#57e2c2",
+  WARY: "#f0a943",
+  SILENT: "#6e7378",
+  COLLAPSED: "#6e7378",
+};
+const ECOLOGY_VEIN_ANCHORS = [
+  { domain: "woods", x: 0.14, y: 0.84, tendrils: 6, spread: 1.0 },
+  { domain: "woods", x: 0.24, y: 0.20, tendrils: 4, spread: 0.85 },
+  { domain: "river", x: 0.82, y: 0.52, tendrils: 6, spread: 0.9 },
+  { domain: "river", x: 0.80, y: 0.24, tendrils: 4, spread: 0.75 },
+  { domain: "river", x: 0.80, y: 0.76, tendrils: 4, spread: 0.75 },
+];
 const SATCHEL_ICONS = {
   berry: "🍓", herb: "🌿", water: "💧", wood: "🪵", clay: "🧱",
   fish: "🐟", hide: "🦌", pelt: "🦊", meat: "🍖",
@@ -110,6 +125,8 @@ let flareRipples = []; // { x, y, startedAt, membrane }
 let radialPicker = null; // { kind, el }
 let bubbleChips = {}; // actor_id -> { echo: {x,y,r}, remix: {x,y,r}, until }
 let petHit = null; // { x, y, r } canvas-space hit circle for camp pet
+let sceneSnapshots = []; // rolling 180x135 clearing scene frames for the 4-panel comic
+let pendingSnapshots = []; // metadata queued in handlers, flushed after next rendered frame
 
 const clearingCanvas = document.getElementById("clearingCanvas");
 const clearingCtx = clearingCanvas.getContext("2d");
@@ -321,6 +338,148 @@ function pushMeme(customId) {
   renderComposeBar();
 }
 
+function isDramaticBeat(meta) {
+  if (!meta) return false;
+  const tag = String(meta.outcome_tag || meta.caption || "").toUpperCase();
+  const surprise = Number(meta.jepa_surprise || 0);
+  const anthemLock = tag.includes("BONFIRE_ANTHEM") || tag.includes("FULL_MOON_BONFIRE_ANTHEM");
+  const ritualHeal = tag.startsWith("RITUAL_HEALED") || tag.includes("_HEALED_");
+  return surprise >= SCENE_CAPTURE_SURPRISE || anthemLock || ritualHeal;
+}
+
+function queueSceneSnapshot(meta) {
+  if (!meta) return;
+  const tick = Number(meta.tick || 0);
+  const speakerId = meta.speaker_id || mySeatId;
+  const outcome = meta.outcome_tag || meta.caption || "BEAT";
+  const key = `${tick}|${speakerId}|${outcome}`;
+  if (pendingSnapshots.some((p) => p.key === key)) return;
+  if (sceneSnapshots.some((s) => s.key === key)) return;
+  pendingSnapshots.push({
+    key,
+    tick,
+    speaker_id: speakerId,
+    outcome_tag: outcome,
+    caption: meta.caption || outcome,
+    glyph_seq: Array.isArray(meta.glyph_seq) ? [...meta.glyph_seq] : [],
+  });
+}
+
+function maybeQueueSceneSnapshot(res, speakerId, glyphSeq = []) {
+  if (!res) return;
+  const pick = (beat, fallbackSpeaker, fallbackGlyphs) => ({
+    tick: beat.tick ?? res.tick ?? simState?.tick ?? 0,
+    speaker_id: beat.speaker_id || fallbackSpeaker || mySeatId,
+    outcome_tag: beat.outcome_tag || beat.caption || "BEAT",
+    glyph_seq: [...(beat.glyph_seq || fallbackGlyphs || [])],
+    jepa_surprise: Number(beat.jepa_surprise || res.jepa_surprise || 0),
+  });
+  if (isDramaticBeat(res)) {
+    queueSceneSnapshot(pick(res, speakerId, glyphSeq));
+    return;
+  }
+  const replies = Array.isArray(res.npc_replies) ? res.npc_replies : [];
+  for (const rep of replies) {
+    if (isDramaticBeat(rep)) {
+      queueSceneSnapshot(pick(rep, rep.speaker_id || speakerId, rep.glyph_seq || glyphSeq));
+    }
+  }
+}
+
+function flushPendingSnapshots() {
+  if (!pendingSnapshots.length || !simState) return;
+  const { width: sw, height: sh } = SCENE_SNAPSHOT_SIZE;
+  const seenThisPass = new Set();
+  while (pendingSnapshots.length) {
+    const meta = pendingSnapshots.shift();
+    if (seenThisPass.has(meta.key)) continue;
+    if (sceneSnapshots.some((s) => s.key === meta.key)) continue;
+    seenThisPass.add(meta.key);
+    try {
+      const snap = document.createElement("canvas");
+      snap.width = sw;
+      snap.height = sh;
+      const sctx = snap.getContext("2d");
+      sctx.imageSmoothingEnabled = false;
+      sctx.drawImage(clearingCanvas, 0, 0, sw, sh);
+      sceneSnapshots.push({ ...meta, image: snap, capturedAt: performance.now() });
+    } catch {
+      // Same-origin clearingCanvas cannot taint; skip the frame safely if it ever does.
+    }
+  }
+  if (sceneSnapshots.length > MAX_SCENE_SNAPSHOTS) {
+    sceneSnapshots = sceneSnapshots.slice(-MAX_SCENE_SNAPSHOTS);
+  }
+}
+
+function hexToRgba(hex, alpha) {
+  const clean = String(hex || "#6e7378").replace("#", "");
+  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
+  const num = parseInt(full, 16) || 0;
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function drawEcologyRootVeins(ctx, w, h, ts, ecologyRelations) {
+  const ecology = ecologyRelations || {};
+  const cx = w * 0.5;
+  const cy = h * 0.54;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ECOLOGY_VEIN_ANCHORS.forEach((anchor, aIdx) => {
+    const rel = ecology[anchor.domain] || {};
+    const mood = rel.mood || "GENEROUS";
+    const col = ECOLOGY_VEIN_COLORS[mood] || ECOLOGY_VEIN_COLORS.SILENT;
+    const vigor = Math.max(0.35, Math.min(1.25, 0.55 + 0.45 * Number(rel.herd_stock ?? 0.75)));
+    const dim = mood === "COLLAPSED" || mood === "SILENT";
+    const ax = anchor.x * w;
+    const ay = anchor.y * h;
+    for (let i = 0; i < anchor.tendrils; i++) {
+      const frac = (i + 0.5) / anchor.tendrils;
+      const targetAng = Math.atan2(cy - ay, cx - ax) + (frac - 0.5) * 1.15 * anchor.spread;
+      const reach = (0.18 + frac * 0.16) * Math.max(w, h) * vigor;
+      const ex = ax + Math.cos(targetAng) * reach;
+      const ey = ay + Math.sin(targetAng) * reach;
+      const midAng = targetAng + Math.sin(ts / 1100 + aIdx * 1.3 + i) * 0.22;
+      const c1x = ax + Math.cos(midAng) * reach * 0.5;
+      const c1y = ay + Math.sin(midAng) * reach * 0.5;
+      const branchAng = midAng + (i % 2 === 0 ? 0.55 : -0.55);
+      const bx = c1x + Math.cos(branchAng) * reach * 0.28;
+      const by = c1y + Math.sin(branchAng) * reach * 0.28;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo(c1x, c1y, ex, ey);
+      ctx.moveTo(c1x, c1y);
+      ctx.quadraticCurveTo((c1x + bx) / 2, (c1y + by) / 2, bx, by);
+      if (dim) {
+        ctx.setLineDash([3, 5]);
+        ctx.strokeStyle = hexToRgba(col, 0.45);
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = hexToRgba(col, 0.22);
+        ctx.lineWidth = 5;
+        ctx.stroke();
+        ctx.strokeStyle = hexToRgba(col, 0.82);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        if (mood === "GENEROUS") {
+          const p = (ts / 1400 + frac + aIdx * 0.13) % 1;
+          const px2 = (1 - p) * (1 - p) * ax + 2 * (1 - p) * p * c1x + p * p * ex;
+          const py2 = (1 - p) * (1 - p) * ay + 2 * (1 - p) * p * c1y + p * p * ey;
+          ctx.fillStyle = hexToRgba(col, 0.9);
+          ctx.fillRect(Math.round(px2), Math.round(py2), 2, 2);
+        }
+      }
+    }
+  });
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
 function indexCustomPixels(state) {
   (state?.custom_glyphs || []).forEach((g) => {
     if (g.custom_id && Array.isArray(g.pixels)) {
@@ -418,6 +577,20 @@ function connectLiveRoomSync() {
         setBanner(`🐾 Camp pet suggests ${msg.suggested_root || "MEAL"} (${msg.suggested_pose || "OPEN"})`);
       } else if (msg.kind === "move" && msg.actor_id && msg.actor_id !== mySeatId) {
         spawnParticles(msg.x, msg.y, "#c9b38c", 4, 0.008);
+      }
+      if (msg.kind === "utterance" || msg.kind === "bonfire_jam") {
+        maybeQueueSceneSnapshot(
+          {
+            tick: msg.tick ?? simState.tick,
+            speaker_id: msg.speaker_id || msg.actor_id,
+            outcome_tag: msg.outcome_tag,
+            jepa_surprise: msg.jepa_surprise,
+            glyph_seq: msg.glyph_seq || [],
+            npc_replies: msg.npc_replies || [],
+          },
+          msg.speaker_id || msg.actor_id || mySeatId,
+          msg.glyph_seq || [],
+        );
       }
       if (Array.isArray(msg.npc_replies)) {
         msg.npc_replies.forEach((rep) => pushNpcBubble(rep));
@@ -645,6 +818,7 @@ async function toggleFullMoonBonfire() {
       actor_id: mySeatId, instrument_id: myInst, note_glyph: "RESONANCE", face_spec: currentFace,
     });
     simState = res.state;
+    maybeQueueSceneSnapshot(res, mySeatId, ["RESONANCE"]);
     playInstrument(myInst, 0, 0, currentFace, 0.95);
     spawnParticles(0.50, 0.54, "#ffe066", 12);
     startBonfireCircleLoop(() => simState, (step) => { beatPulseStep = step; });
@@ -683,6 +857,9 @@ function pushNpcBubble(rep) {
     until: performance.now() + 4800,
   };
   commEvents.push(rep);
+  if (Number(rep?.jepa_surprise || 0) >= SCENE_CAPTURE_SURPRISE) {
+    maybeQueueSceneSnapshot(rep, rep.speaker_id, rep.glyph_seq || []);
+  }
 }
 
 async function sendCurrentUtterance(predictiveHit = false, isFlare = false) {
@@ -710,6 +887,7 @@ async function sendCurrentUtterance(predictiveHit = false, isFlare = false) {
 
   simState = res.state;
   indexCustomPixels(simState);
+  maybeQueueSceneSnapshot(res, mySeatId, glyphsToSend);
   const resolvedMembrane = res.membrane_kind || selectedMembrane;
   const resolvedPose = res.pose_id || selectedPose;
   const emojis = glyphsToSend.map((c) => glyphLookup[c] || c).join(" ");
@@ -755,6 +933,7 @@ async function sendCurrentUtterance(predictiveHit = false, isFlare = false) {
 async function advanceSeasonCycle() {
   const res = await transport.advanceSeason();
   simState = res.state;
+  maybeQueueSceneSnapshot(res, mySeatId, ["CYCLE"]);
   (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
   playMembraneProsody("OSMOTIC_VEIL", currentFace, ["CYCLE"]);
   setBanner(res.notes.join(" • "));
@@ -825,6 +1004,7 @@ function renderBonfireBar() {
       actor_id: mySeatId, instrument_id: inst, note_glyph: "RESONANCE", face_spec: currentFace,
     });
     simState = res.state;
+    maybeQueueSceneSnapshot(res, mySeatId, ["RESONANCE"]);
     (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
     liveBubbles[mySeatId] = { emojis: `${instEmojiLookup[inst]} 🎵`, membrane: "SANCTUARY_SHELL", until: performance.now() + 2600 };
     setBanner(`${res.outcome_tag}`);
@@ -843,6 +1023,7 @@ function renderBonfireBar() {
       actor_id: mySeatId, note_glyph: "CLOWN", face_spec: currentFace, is_trickster_clunker: true,
     });
     simState = res.state;
+    maybeQueueSceneSnapshot(res, mySeatId, ["CLOWN"]);
     (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
     setBanner("🤡 Trickster syncopation wobbled the bonfire!");
     document.getElementById("comicBtn").classList.add("highlight");
@@ -1312,8 +1493,9 @@ function drawLoop(ts) {
       clearingCtx.restore();
     }
 
-    // 3. Spirit-Sight Cords & Dream Omen
+    // 3. Spirit-Sight Ecology Root Veins, Cords & Dream Omen
     if (simState.spirit_sight_active) {
+      drawEcologyRootVeins(clearingCtx, w, h, ts, simState.ecology_relations);
       const me = renderPos[mySeatId] || simState.actors[mySeatId];
       (simState.reciprocity_credits || []).forEach((c) => {
         const other = renderPos[c.debtor_id] || simState.actors[c.debtor_id];
@@ -1554,6 +1736,9 @@ function drawLoop(ts) {
       const tint = simState.cold_hearth_stage > 0 ? "rgba(20, 32, 56, 0.28)" : LIGHTING_TINT[simState.day_phase];
       if (tint) { clearingCtx.fillStyle = tint; clearingCtx.fillRect(0, 0, w, h); }
     }
+
+    // 10. Flush queued 180x135 scene snapshots for the 4-panel comic (post-render)
+    flushPendingSnapshots();
   }
   requestAnimationFrame(drawLoop);
 }
@@ -1598,6 +1783,7 @@ function openPetroglyphModal() {
   document.getElementById("runTribunalBtn").addEventListener("click", async () => {
     const res = await transport.runTribunal();
     simState = res.state;
+    maybeQueueSceneSnapshot(res, mySeatId, ["TRIBUNAL"]);
     (res.npc_replies || []).forEach((rep) => pushNpcBubble(rep));
     setBanner("🎭 Fool's Tribunal pardoned old grudges & carved a new Petroglyph!");
     renderAll(); openPetroglyphModal();
@@ -1714,9 +1900,14 @@ function openCampModal() {
 
 function openComicModal() {
   const stamp = `DAY ${simState.day} ${simState.season} • ${simState.biome.replace("_", " ")}`;
-  const canvas = renderFourPanelComic(commEvents, glyphLookup, stamp);
+  const canvas = renderFourPanelComic(commEvents, glyphLookup, stamp, sceneSnapshots);
   const body = document.getElementById("modalBody");
+  const sceneCount = Math.min(4, sceneSnapshots.length);
+  const sceneHint = sceneSnapshots.length >= 4
+    ? `${sceneCount}/4 live clearing scene snapshots`
+    : `${sceneCount}/4 scene snapshots — portrait fallback until 4 dramatic beats`;
   body.innerHTML = `<img src="${canvas.toDataURL("image/png")}" alt="4-Panel Pixel Comic" />
+    <div class="vessel-hint" style="margin:4px 0;white-space:normal;">🎞️ ${sceneHint}</div>
     <button class="btn-pill" id="shareComicAction">Share / Save PNG</button>`;
   document.getElementById("modalTitle").textContent = "4-Panel Pixel Comic";
   document.getElementById("modalBackdrop").classList.add("open");

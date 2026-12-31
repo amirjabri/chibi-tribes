@@ -1291,6 +1291,7 @@ class ChibiTribesSim:
             "instrument": actor.instrument,
             "kuramoto_r": round(self.kuramoto_r, 3),
             "comedy_highlight": comedy,
+            "jepa_surprise": 0.78 if comedy else 0.42,
             "npc_replies": replies,
             "state": self.snapshot(),
         }

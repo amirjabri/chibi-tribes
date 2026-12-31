@@ -1,9 +1,13 @@
 /**
- * 1-Tap 4-Panel Pixel Comic PNG Generator (960x720) + Mobile Share Sheet hook (v3).
+ * 1-Tap 4-Panel Pixel Comic PNG Generator (960x720) + Mobile Share Sheet hook (v3),
+ * extended with scene-aware clearing snapshots (Milestone 2).
  */
 import { drawChibiHead } from "./face_renderer.js";
 
-export function renderFourPanelComic(beats, glyphLookup, headerStamp = "CHIBI TRIBES • CAMPFIRE CHRONICLE") {
+export const SCENE_SNAPSHOT_SIZE = { width: 180, height: 135 };
+const SCENE_CAPTION_H = 30;
+
+export function renderFourPanelComic(beats, glyphLookup, headerStamp = "CHIBI TRIBES • CAMPFIRE CHRONICLE", sceneFrames = []) {
   const canvas = document.createElement("canvas");
   canvas.width = 960;
   canvas.height = 720;
@@ -21,6 +25,8 @@ export function renderFourPanelComic(beats, glyphLookup, headerStamp = "CHIBI TR
   ctx.fillText(headerStamp, 28, 44);
 
   const recent = beats.slice(-4);
+  const scenePanels = Array.isArray(sceneFrames) ? sceneFrames.slice(-4) : [];
+  const useScenes = scenePanels.length === 4 && scenePanels.every((f) => f && f.image);
   const panels = [
     [24, 64, 444, 290],
     [492, 64, 444, 290],
@@ -28,21 +34,60 @@ export function renderFourPanelComic(beats, glyphLookup, headerStamp = "CHIBI TR
     [492, 374, 444, 290],
   ];
 
-  panels.forEach(([px, py, pw, ph], idx) => {
-    ctx.fillStyle = "#173024";
-    ctx.fillRect(px, py, pw, ph);
-    ctx.strokeStyle = "#8a723d";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(px, py, pw, ph);
+  const drawWaiting = (idx, px, py, ph) => {
+    ctx.fillStyle = "#6c8577";
+    ctx.font = "16px monospace";
+    ctx.fillText(`PANEL ${idx + 1} — WAITING FOR DRAMA...`, px + 24, py + ph / 2);
+  };
 
-    const beat = recent[idx];
-    if (!beat) {
-      ctx.fillStyle = "#6c8577";
-      ctx.font = "16px monospace";
-      ctx.fillText(`PANEL ${idx + 1} — WAITING FOR DRAMA...`, px + 24, py + ph / 2);
-      return;
+  const drawScenePanel = (snap, beat, idx, px, py, pw, ph) => {
+    const viewW = pw - 8;
+    const viewH = ph - SCENE_CAPTION_H - 6;
+    const { width: sw, height: sh } = SCENE_SNAPSHOT_SIZE;
+    const scale = Math.min(viewW / sw, viewH / sh);
+    const dw = Math.floor(sw * scale);
+    const dh = Math.floor(sh * scale);
+    const dx = px + Math.floor((pw - dw) / 2);
+    const dy = py + 3 + Math.floor((viewH - dh) / 2);
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = "#0b1a12";
+    ctx.fillRect(px + 2, py + 2, pw - 4, ph - 4);
+    try {
+      ctx.drawImage(snap.image, dx, dy, dw, dh);
+    } catch {
+      ctx.restore();
+      return false;
     }
+    ctx.restore();
 
+    const capY = py + ph - SCENE_CAPTION_H;
+    ctx.fillStyle = "rgba(9, 19, 14, 0.94)";
+    ctx.fillRect(px + 2, capY, pw - 4, SCENE_CAPTION_H - 2);
+    ctx.strokeStyle = "#d9b25f";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(px + 2, capY);
+    ctx.lineTo(px + pw - 2, capY);
+    ctx.stroke();
+
+    const speaker = (snap.speaker_id || beat?.speaker_id || "mira").toUpperCase();
+    const tick = snap.tick ?? beat?.tick ?? idx + 1;
+    const tag = snap.outcome_tag || snap.caption || beat?.outcome_tag || "BEAT";
+    ctx.fillStyle = "#d9b25f";
+    ctx.font = "bold 13px monospace";
+    ctx.fillText(`#${tick} ${speaker} • ${tag}`.slice(0, 48), px + 10, capY + 12);
+    const glyphSeq = snap.glyph_seq && snap.glyph_seq.length
+      ? snap.glyph_seq
+      : (beat?.glyph_seq || []);
+    const emojis = glyphSeq.map((g) => glyphLookup[g] || g).join(" ");
+    ctx.fillStyle = "#57e2c2";
+    ctx.font = "bold 13px monospace";
+    ctx.fillText((emojis || "✨").slice(0, 44), px + 10, capY + 25);
+    return true;
+  };
+
+  const drawPortraitPanel = (beat, idx, px, py, pw, ph) => {
     ctx.fillStyle = "#d9b25f";
     ctx.font = "bold 15px monospace";
     ctx.fillText(`#${beat.tick || idx + 1}  ${(beat.speaker_id || "mira").toUpperCase()}`, px + 16, py + 26);
@@ -66,6 +111,23 @@ export function renderFourPanelComic(beats, glyphLookup, headerStamp = "CHIBI TR
     ctx.fillStyle = "#57e2c2";
     ctx.font = "bold 14px monospace";
     ctx.fillText(beat.outcome_tag || "SPOKE", px + 16, py + ph - 18);
+  };
+
+  panels.forEach(([px, py, pw, ph], idx) => {
+    ctx.fillStyle = "#173024";
+    ctx.fillRect(px, py, pw, ph);
+    ctx.strokeStyle = "#8a723d";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(px, py, pw, ph);
+
+    const beat = recent[idx];
+    const snap = useScenes ? scenePanels[idx] : null;
+    if (snap && drawScenePanel(snap, beat, idx, px, py, pw, ph)) return;
+    if (!beat) {
+      drawWaiting(idx, px, py, ph);
+      return;
+    }
+    drawPortraitPanel(beat, idx, px, py, pw, ph);
   });
 
   ctx.fillStyle = "#a6b9ad";

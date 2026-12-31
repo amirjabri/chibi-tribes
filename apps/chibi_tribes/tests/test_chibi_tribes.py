@@ -2,10 +2,13 @@
 from http.server import ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
+import struct
 import threading
 import unittest
 from unittest import mock
 import urllib.request
+import zlib
 
 from apps.chibi_tribes.comm_store import CommStore
 from apps.chibi_tribes.glyph_ir import (
@@ -1005,6 +1008,169 @@ class TestCampfireDirectorMilestone5(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class TestWireCodecParityMilestone6(unittest.TestCase):
+    # Python-generated 22-byte vectors; must match web_client/wire_codec.js verbatim.
+    VECTORS = [
+        (
+            "baseline_sanctuary",
+            {
+                "lamport_clock": 305, "speaker_hash16": 4386, "target_hash16": 13124,
+                "pose_id": 1, "eye": 2, "brow": 3, "mouth": 4, "accent": 5,
+                "membrane_kind": "SANCTUARY_SHELL",
+                "glyph_ids": [52, 54, 55, 62], "world_pin_id": 4,
+            },
+            "010000013111223344012345443436373e04b83c4161",
+        ),
+        (
+            "zeroed_aura",
+            {
+                "lamport_clock": 0, "speaker_hash16": 0, "target_hash16": 0,
+                "pose_id": 0, "eye": 0, "brow": 0, "mouth": 0, "accent": 0,
+                "membrane_kind": "AURA_SKIN", "glyph_ids": [], "world_pin_id": 0,
+            },
+            "01000000000000000000000000ffffffff00b194714e",
+        ),
+        (
+            "custom_high_root",
+            {
+                "lamport_clock": 4294967295, "speaker_hash16": 43981, "target_hash16": 1,
+                "pose_id": 255, "eye": 5, "brow": 5, "mouth": 5, "accent": 6,
+                "membrane_kind": "ROOT_BARRIER",
+                "glyph_ids": [0, 63, 64, 127], "world_pin_id": 200,
+            },
+            "01ffffffffabcd0001ff555624003f407fc8063634a7",
+        ),
+        (
+            "dashed_boundary",
+            {
+                "lamport_clock": 42, "speaker_hash16": 3855, "target_hash16": 61680,
+                "pose_id": 3, "eye": 1, "brow": 0, "mouth": 1, "accent": 2,
+                "membrane_kind": "DASHED_SHELL",
+                "glyph_ids": [0, 4], "world_pin_id": 255,
+            },
+            "010000002a0f0ff0f0031012120004ffffff2fc4e882",
+        ),
+        (
+            "osmotic_veil_high_glyph",
+            {
+                "lamport_clock": 7, "speaker_hash16": 1, "target_hash16": 2,
+                "pose_id": 2, "eye": 4, "brow": 1, "mouth": 3, "accent": 6,
+                "membrane_kind": "OSMOTIC_VEIL",
+                "glyph_ids": [200], "world_pin_id": 0,
+            },
+            "01000000070001000202413631c8ffffff00975c8ddf",
+        ),
+        (
+            "mask_truncation_root",
+            {
+                "lamport_clock": 8589934591, "speaker_hash16": 74565, "target_hash16": 109517,
+                "pose_id": 511, "eye": 31, "brow": 47, "mouth": 63, "accent": 79,
+                "membrane_kind": "ROOT_BARRIER",
+                "glyph_ids": [53], "world_pin_id": 511,
+            },
+            "01ffffffff2345abcdffffff2135ffffffffc188a933",
+        ),
+    ]
+
+    @staticmethod
+    def _masked(fields):
+        f = dict(fields)
+        f["lamport_clock"] = int(f.get("lamport_clock", 0)) & 0xFFFFFFFF
+        f["speaker_hash16"] = int(f.get("speaker_hash16", 0)) & 0xFFFF
+        f["target_hash16"] = int(f.get("target_hash16", 0)) & 0xFFFF
+        f["pose_id"] = int(f.get("pose_id", 0)) & 0xFF
+        f["eye"] = int(f.get("eye", 0)) & 0xF
+        f["brow"] = int(f.get("brow", 0)) & 0xF
+        f["mouth"] = int(f.get("mouth", 0)) & 0xF
+        f["accent"] = int(f.get("accent", 0)) & 0xF
+        f["world_pin_id"] = int(f.get("world_pin_id", 0)) & 0xFF
+        f["glyph_ids"] = tuple(f.get("glyph_ids", []))
+        return f
+
+    def test_wire_vectors_match_python_and_js(self):
+        js_text = (
+            Path(__file__).resolve().parents[1] / "web_client" / "wire_codec.js"
+        ).read_text(encoding="utf-8")
+        for label, fields, hexstr in self.VECTORS:
+            raw = pack_utterance_binary(WireUtterance(**fields))
+            self.assertEqual(len(raw), 22, label)
+            self.assertLessEqual(len(raw), 24, label)
+            self.assertEqual(raw.hex(), hexstr, label)
+            expected = WireUtterance(**self._masked(fields))
+            self.assertEqual(unpack_utterance_binary(raw), expected, label)
+            self.assertEqual(pack_utterance_binary(expected), raw, label)
+            self.assertIn(hexstr, js_text, f"JS hex drift for {label}")
+            self.assertIn(f'"{label}"', js_text)
+            self.assertLessEqual(len(bytes.fromhex(hexstr)), 24)
+    def test_wire_codec_error_bounds(self):
+        base_fields = dict(self.VECTORS[0][1])
+        raw = bytearray(pack_utterance_binary(WireUtterance(**base_fields)))
+        corrupt_body = bytearray(raw)
+        corrupt_body[17] ^= 0x01
+        with self.assertRaises(ValueError):
+            unpack_utterance_binary(bytes(corrupt_body))
+        corrupt_crc = bytearray(raw)
+        corrupt_crc[-1] ^= 0x80
+        with self.assertRaises(ValueError):
+            unpack_utterance_binary(bytes(corrupt_crc))
+        with self.assertRaises(ValueError):
+            unpack_utterance_binary(bytes(raw[:-1]))
+        with self.assertRaises(ValueError):
+            unpack_utterance_binary(bytes(raw) + b"\x00")
+        bad_version = bytearray(raw)
+        bad_version[0] = 2
+        bad_version[18:22] = struct.pack("!I", zlib.crc32(bytes(bad_version[:18])) & 0xFFFFFFFF)
+        with self.assertRaises(ValueError):
+            unpack_utterance_binary(bytes(bad_version))
+        bad_membrane = bytearray(raw)
+        bad_membrane[12] = (5 << 4) | (bad_membrane[12] & 0x0F)
+        bad_membrane[18:22] = struct.pack(
+            "!I", zlib.crc32(bytes(bad_membrane[:18])) & 0xFFFFFFFF
+        )
+        with self.assertRaises((KeyError, ValueError)):
+            unpack_utterance_binary(bytes(bad_membrane))
+        with self.assertRaises(ValueError):
+            pack_utterance_binary(
+                WireUtterance(**dict(base_fields, glyph_ids=(0, 1, 2, 3, 4)))
+            )
+        with self.assertRaises(Exception):
+            pack_utterance_binary(WireUtterance(**dict(base_fields, glyph_ids=(256,))))
+        with self.assertRaises(Exception):
+            pack_utterance_binary(
+                WireUtterance(**dict(base_fields, membrane_kind="NO_SUCH_MEMBRANE"))
+            )
+
+    def test_p2p_scaffolds_present_and_default_transport_unchanged(self):
+        root = Path(__file__).resolve().parents[1] / "web_client"
+        wire_js = (root / "wire_codec.js").read_text(encoding="utf-8")
+        transport_js = (root / "transport.js").read_text(encoding="utf-8")
+        for token in (
+            "WIRE_VERSION = 1", "WIRE_SIZE = 22", "0xEDB88320",
+            "packUtteranceBinary", "unpackUtteranceBinary",
+            "verifyWireParityVectors", "MEMBRANE_CODES", "WIRE_PARITY_VECTORS",
+        ):
+            self.assertIn(token, wire_js)
+        for token in (
+            "ENVELOPE_FIELDS", "Ed25519EnvelopeSigner", "isSupported",
+            'exportKey("raw"', "importKey(", "prev_hash", "payload_b64",
+            "author_pubkey", "event_id", "sig", "_postSignedEnvelope",
+            "envelopeSigner = options.envelopeSigner || null",
+            "envelopeStatus", "verifyEnvelope", "isEnvelope",
+        ):
+            self.assertIn(token, transport_js)
+        # Default _post stays plain JSON; no envelope wrapping on the LAN path
+        self.assertIn("body: JSON.stringify(payload)", transport_js)
+        self.assertNotIn("JSON.stringify(envelope)", transport_js)
+        for method in (
+            "sendUtterance(payload)", "fetchPassport()", "emitPetCue(payload)",
+            "subscribeSync(", "disconnectSync(",
+        ):
+            self.assertIn(method, transport_js)
+        fallback = ChibiTribesSim(prefer_core=False)
+        self.assertEqual(fallback.core_bridge.total_kula(), 12.0)
+        self.assertFalse(fallback.core_bridge.snapshot()["uses_core"])
 
 
 if __name__ == "__main__":
